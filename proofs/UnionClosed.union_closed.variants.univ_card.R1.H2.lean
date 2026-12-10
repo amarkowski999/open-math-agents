@@ -1,2651 +1,2648 @@
 import OMAReductions.R_UnionClosed_union_closed_variants_univ_card_R1
-import Mathlib
 
-/-!
-Proof of the four-element minimum case on the twelve-coordinate universe
-(Vuckovic and Zivkovic 2017, Table I, rows 7, 8, 12, 16, 26, 27, 28, 29, 30, 31, 32)
-using kernel-verified reflective Farkas LP duality branch-and-bound certificates.
--/
+/-! The minimum-four case of the twelve-element union-closed sets theorem, following the eleven four-element-compatible rows (rows 7, 8, 12, 16, 26, 27, 28, 29, 30, 31, and 32) of Vuckovic and Zivkovic (2017), Table I. -/
 
-namespace H2Proof
+namespace FranklFour
 open Finset UnionClosed
-open scoped Classical
 
--- ============================================================================
--- Section 1: Binary-tree integer vector (VTree) and lookup tree (CTree)
--- ============================================================================
+@[simp] theorem nat_add_eq (a b : ℕ) : Nat.add a b = a + b := rfl
+@[simp] theorem nat_sub_eq (a b : ℕ) : Nat.sub a b = a - b := rfl
+@[simp] theorem nat_mul_eq (a b : ℕ) : Nat.mul a b = a * b := rfl
+@[simp] theorem nat_div_eq (a b : ℕ) : Nat.div a b = a / b := rfl
+@[simp] theorem nat_mod_eq (a b : ℕ) : Nat.mod a b = a % b := rfl
 
-inductive VTree : ℕ → Type
-  | leaf : ℤ → VTree 0
-  | node {d : ℕ} : VTree d → VTree d → VTree (d + 1)
+def ltNat (a n : ℕ) : Bool := !Nat.ble n a
 
-def VTree.ofFun : (d : ℕ) → (ℕ → ℤ) → VTree d
-  | 0, f => .leaf (f 0)
-  | d + 1, f => .node (VTree.ofFun d (fun i => f (2 * i))) (VTree.ofFun d (fun i => f (2 * i + 1)))
-
-def VTree.scale : {d : ℕ} → ℤ → VTree d → VTree d
-  | 0, s, .leaf x => .leaf (s * x)
-  | _ + 1, s, .node l r => .node (l.scale s) (r.scale s)
-
-def VTree.addAt : {d : ℕ} → VTree d → ℕ → ℤ → VTree d
-  | 0, .leaf x, _, δ => .leaf (x + δ)
-  | _ + 1, .node l r, i, δ =>
-    if i % 2 = 0 then .node (l.addAt (i / 2) δ) r
-    else .node l (r.addAt (i / 2) δ)
-
-def VTree.addList {d : ℕ} (t : VTree d) (xs : List ℕ) (δ : ℤ) : VTree d :=
-  xs.foldl (fun acc a => acc.addAt a δ) t
-
-def VTree.dot : {d : ℕ} → VTree d → (ℕ → ℤ) → ℤ
-  | 0, .leaf x, v => x * v 0
-  | _ + 1, .node l r, v => l.dot (fun i => v (2 * i)) + r.dot (fun i => v (2 * i + 1))
-
-def VTree.negSum : {d : ℕ} → VTree d → ℤ
-  | 0, .leaf x => if x < 0 then x else 0
-  | _ + 1, .node l r => l.negSum + r.negSum
-
-lemma sum_range_two_mul (n : ℕ) (f : ℕ → ℤ) :
-    ∑ i ∈ Finset.range (2 * n), f i =
-      (∑ i ∈ Finset.range n, f (2 * i)) + (∑ i ∈ Finset.range n, f (2 * i + 1)) := by
-  induction n with
-  | zero => simp
-  | succ n ih =>
-    rw [Nat.mul_succ, Finset.sum_range_succ, Finset.sum_range_succ, ih,
-        Finset.sum_range_succ, Finset.sum_range_succ]
-    ring
-
-lemma VTree.dot_ofFun (d : ℕ) (f v : ℕ → ℤ) :
-    (VTree.ofFun d f).dot v = ∑ i ∈ Finset.range (2 ^ d), f i * v i := by
-  induction d generalizing f v with
-  | zero => simp [VTree.ofFun, VTree.dot]
-  | succ d ih =>
-    simp only [VTree.ofFun, VTree.dot, ih]
-    rw [pow_succ', sum_range_two_mul]
-
-lemma VTree.dot_scale {d : ℕ} (s : ℤ) (t : VTree d) (v : ℕ → ℤ) :
-    (t.scale s).dot v = s * t.dot v := by
-  induction t generalizing v with
-  | leaf x => simp [VTree.scale, VTree.dot]; ring
-  | node l r ihl ihr => simp [VTree.scale, VTree.dot, ihl, ihr]; ring
-
-lemma VTree.dot_addAt {d : ℕ} (t : VTree d) (i : ℕ) (hi : i < 2 ^ d) (δ : ℤ) (v : ℕ → ℤ) :
-    (t.addAt i δ).dot v = t.dot v + δ * v i := by
-  induction t generalizing i v with
-  | leaf x =>
-    have h0 : i = 0 := by omega
-    subst h0; simp [VTree.addAt, VTree.dot]; ring
-  | @node d l r ihl ihr =>
-    simp only [VTree.addAt]
-    split_ifs with h
-    · have hlt : i / 2 < 2 ^ d := by rw [pow_succ'] at hi; omega
-      have heq : 2 * (i / 2) = i := by omega
-      simp only [VTree.dot, ihl (i / 2) hlt (fun j => v (2 * j)), heq]
-      ring
-    · have hlt : i / 2 < 2 ^ d := by rw [pow_succ'] at hi; omega
-      have heq : 2 * (i / 2) + 1 = i := by omega
-      simp only [VTree.dot, ihr (i / 2) hlt (fun j => v (2 * j + 1)), heq]
-      ring
-
-lemma VTree.dot_addList {d : ℕ} (t : VTree d) (xs : List ℕ) (hxs : ∀ a ∈ xs, a < 2 ^ d)
-    (δ : ℤ) (v : ℕ → ℤ) :
-    (t.addList xs δ).dot v = t.dot v + δ * (xs.map v).sum := by
-  induction xs generalizing t with
-  | nil => simp [VTree.addList]
-  | cons a tl ih =>
-    simp only [VTree.addList, List.foldl_cons, List.map_cons, List.sum_cons]
-    have ha : a < 2 ^ d := hxs a (List.mem_cons_self ..)
-    have htl : ∀ x ∈ tl, x < 2 ^ d := fun x hx => hxs x (List.mem_cons_of_mem _ hx)
-    change ((t.addAt a δ).addList tl δ).dot v = _
-    rw [ih (t.addAt a δ) htl, VTree.dot_addAt t a ha δ v]
-    ring
-
-lemma VTree.negSum_le_dot {d : ℕ} (t : VTree d) (v : ℕ → ℤ) (hbit : ∀ i, v i = 0 ∨ v i = 1) :
-    t.negSum ≤ t.dot v := by
-  induction t generalizing v with
-  | leaf x =>
-    simp only [VTree.negSum, VTree.dot]
-    rcases hbit 0 with h | h <;> rw [h] <;> split_ifs <;> omega
-  | node l r ihl ihr =>
-    simp only [VTree.negSum, VTree.dot]
-    exact add_le_add (ihl _ (fun i => hbit _)) (ihr _ (fun i => hbit _))
-
-inductive CTree (α : Type) : ℕ → Type
-  | leaf : Option α → CTree α 0
-  | node {d : ℕ} : CTree α d → CTree α d → CTree α (d + 1)
-
-def CTree.empty {α : Type} : (d : ℕ) → CTree α d
-  | 0 => .leaf none
-  | d + 1 => .node (CTree.empty d) (CTree.empty d)
-
-def CTree.get? {α : Type} : {d : ℕ} → CTree α d → ℕ → Option α
-  | 0, .leaf x, _ => x
-  | _ + 1, .node l r, i => if i % 2 = 0 then l.get? (i / 2) else r.get? (i / 2)
-
-def CTree.set {α : Type} : {d : ℕ} → CTree α d → ℕ → α → CTree α d
-  | 0, .leaf _, _, x => .leaf (some x)
-  | _ + 1, .node l r, i, x =>
-    if i % 2 = 0 then .node (l.set (i / 2) x) r
-    else .node l (r.set (i / 2) x)
-
-def CTree.ofListAux {α : Type} {d : ℕ} : List α → ℕ → CTree α d → CTree α d
-  | [], _, acc => acc
-  | x :: xs, idx, acc => CTree.ofListAux xs (idx + 1) (acc.set idx x)
-
-def CTree.ofList {α : Type} (d : ℕ) (xs : List α) : CTree α d :=
-  CTree.ofListAux xs 0 (CTree.empty d)
-
-lemma CTree.empty_get? {α : Type} (d i : ℕ) : (CTree.empty (α := α) d).get? i = none := by
-  induction d generalizing i with
-  | zero => rfl
-  | succ d ih => simp [CTree.empty, CTree.get?, ih]
-
-lemma CTree.set_preserves {α : Type} {d : ℕ} (P : α → Prop) (t : CTree α d) (i : ℕ) (x : α)
-    (ht : ∀ j y, t.get? j = some y → P y) (hx : P x) :
-    ∀ j y, (t.set i x).get? j = some y → P y := by
-  induction t generalizing i with
-  | leaf o =>
-    intro j y h; simp only [CTree.set, CTree.get?, Option.some.injEq] at h; subst h; exact hx
-  | node l r ihl ihr =>
-    intro j y h
-    simp only [CTree.set] at h
-    split_ifs at h with hi
-    · simp only [CTree.get?] at h
-      split_ifs at h with hj
-      · exact ihl (i / 2) (fun k z hz => ht (2 * k) z (by simp [CTree.get?, hz])) (j / 2) y h
-      · exact ht j y (by simp [CTree.get?, hj, h])
-    · simp only [CTree.get?] at h
-      split_ifs at h with hj
-      · exact ht j y (by simp [CTree.get?, hj, h])
-      · exact ihr (i / 2) (fun k z hz => ht (2 * k + 1) z (by
-          simp only [CTree.get?, show ¬ (2 * k + 1) % 2 = 0 by omega, ↓reduceIte,
-            show (2 * k + 1) / 2 = k by omega, hz])) (j / 2) y h
-
-lemma CTree.ofListAux_preserves {α : Type} {d : ℕ} (P : α → Prop) (xs : List α) (idx : ℕ)
-    (acc : CTree α d) (hacc : ∀ j y, acc.get? j = some y → P y) (hxs : ∀ x ∈ xs, P x) :
-    ∀ j y, (CTree.ofListAux xs idx acc).get? j = some y → P y := by
-  induction xs generalizing idx acc with
-  | nil => exact hacc
-  | cons x tl ih =>
-    exact ih (idx + 1) (acc.set idx x)
-      (CTree.set_preserves P acc idx x hacc (hxs x (List.mem_cons_self ..)))
-      (fun z hz => hxs z (List.mem_cons_of_mem _ hz))
-
-lemma CTree.ofList_preserves {α : Type} (d : ℕ) (P : α → Prop) (xs : List α) (hxs : ∀ x ∈ xs, P x) :
-    ∀ j y, (CTree.ofList d xs).get? j = some y → P y :=
-  CTree.ofListAux_preserves P xs 0 (CTree.empty d)
-    (fun j y h => by rw [CTree.empty_get?] at h; cases h) hxs
-
--- ============================================================================
--- Section 2: Reflective Farkas LP Branch-and-Bound Verifier
--- ============================================================================
-
-inductive Term where
-  | j (m a b : ℕ)
-  | f (m a g : ℕ)
-  | z (m a : ℕ)
-  | o (m a : ℕ)
-  | c (m idx : ℕ)
-
-def decodeTerm (p : ℕ) : Term :=
-  let m := (p >>> 17) + 1
-  let tag := (p >>> 14) &&& 7
-  if tag = 0 then .j m (p &&& 127) ((p >>> 7) &&& 127)
-  else if tag = 1 then .f m (p &&& 127) ((p >>> 7) &&& 127)
-  else if tag = 2 then .z m (p &&& 127)
-  else if tag = 3 then .o m (p &&& 127)
-  else .c m (p &&& 16383)
-
-inductive BnbTree where
-  | lf (sc : ℕ) (ts : List ℕ)
-  | br (var : ℕ) (lo hi : BnbTree)
-
-def popcount : ℕ → ℕ → ℕ
-  | 0, _ => 0
-  | n + 1, m => (if m % 2 = 1 then 1 else 0) + popcount n (m / 2)
-
-def isSmall (r k a : ℕ) : Bool :=
-  !(k == 0 && a == 0) && popcount r a + k < 4
-
-def isFixed (r k : ℕ) (FiMasks : List ℕ) (a : ℕ) : Bool :=
-  if k == 0 then FiMasks.contains a else a == 2 ^ r - 1
-
-def checkLeafLoop (r k : ℕ) (genMasks FiMasks : List ℕ) {cd : ℕ} (fmap : CTree (List ℕ × ℤ) cd)
-    (zeros ones : List ℕ) : VTree r → ℤ → List Term → Bool
-  | t, B, [] => decide (B < t.negSum)
-  | t, B, .j m a b :: rest =>
-    if a < 2 ^ r && b < 2 ^ r then
-      let mz : ℤ := m
-      checkLeafLoop r k genMasks FiMasks fmap zeros ones
-        (((t.addAt a mz).addAt b mz).addAt (a ||| b) (-mz)) (B + mz) rest
-    else false
-  | t, B, .f m a g :: rest =>
-    if a < 2 ^ r && genMasks.contains g then
-      let mz : ℤ := m
-      checkLeafLoop r k genMasks FiMasks fmap zeros ones
-        ((t.addAt a mz).addAt (a ||| g) (-mz)) B rest
-    else false
-  | t, B, .z m a :: rest =>
-    if a < 2 ^ r && (isSmall r k a || zeros.contains a) then
-      checkLeafLoop r k genMasks FiMasks fmap zeros ones (t.addAt a (m : ℤ)) B rest
-    else false
-  | t, B, .o m a :: rest =>
-    if a < 2 ^ r && (isFixed r k FiMasks a || ones.contains a) then
-      let mz : ℤ := m
-      checkLeafLoop r k genMasks FiMasks fmap zeros ones (t.addAt a (-mz)) (B - mz) rest
-    else false
-  | t, B, .c m idx :: rest =>
-    match fmap.get? idx with
-    | none => false
-    | some (xs, rhs) =>
-      let mz : ℤ := m
-      checkLeafLoop r k genMasks FiMasks fmap zeros ones (t.addList xs mz) (B + mz * rhs) rest
-
-def checkLeaf (r k : ℕ) (objTree : VTree r) (target : ℤ) (genMasks FiMasks : List ℕ)
-    {cd : ℕ} (fmap : CTree (List ℕ × ℤ) cd) (zeros ones : List ℕ) (sc : ℕ) (ts : List ℕ) : Bool :=
-  checkLeafLoop r k genMasks FiMasks fmap zeros ones (objTree.scale (sc : ℤ)) ((sc : ℤ) * (target - 1)) (ts.map decodeTerm)
-
-def checkTree (r k : ℕ) (objTree : VTree r) (target : ℤ) (genMasks FiMasks : List ℕ)
-    {cd : ℕ} (fmap : CTree (List ℕ × ℤ) cd) : List ℕ → List ℕ → BnbTree → Bool
-  | zeros, ones, .lf sc ts => checkLeaf r k objTree target genMasks FiMasks fmap zeros ones sc ts
-  | zeros, ones, .br v lo hi =>
-    checkTree r k objTree target genMasks FiMasks fmap (v :: zeros) ones lo &&
-    checkTree r k objTree target genMasks FiMasks fmap zeros (v :: ones) hi
-
-lemma lor_lt_two_pow {r a b : ℕ} (ha : a < 2 ^ r) (hb : b < 2 ^ r) : (a ||| b) < 2 ^ r := by
-  apply Nat.lt_pow_two_of_testBit
-  intro i hi
-  rw [Nat.testBit_or, Nat.testBit_lt_two_pow (lt_of_lt_of_le ha (Nat.pow_le_pow_right (by omega) hi)),
-      Nat.testBit_lt_two_pow (lt_of_lt_of_le hb (Nat.pow_le_pow_right (by omega) hi))]
-  rfl
-
-lemma checkLeafLoop_sound {r k cd : ℕ} {genMasks FiMasks : List ℕ} {fmap : CTree (List ℕ × ℤ) cd}
-    {zeros ones : List ℕ} {v : ℕ → ℤ}
-    (hbit : ∀ i, v i = 0 ∨ v i = 1)
-    (hjoin : ∀ a < 2 ^ r, ∀ b < 2 ^ r, v a + v b - v (a ||| b) ≤ 1)
-    (hforce : ∀ a < 2 ^ r, ∀ g ∈ genMasks, g < 2 ^ r ∧ v a - v (a ||| g) ≤ 0)
-    (hsmall : ∀ a < 2 ^ r, isSmall r k a = true → v a ≤ 0)
-    (hfixed : ∀ a < 2 ^ r, isFixed r k FiMasks a = true → -v a ≤ -1)
-    (hzeros : ∀ a ∈ zeros, v a ≤ 0)
-    (hones : ∀ a ∈ ones, -v a ≤ -1)
-    (hfmap : ∀ idx p, fmap.get? idx = some p → (∀ a ∈ p.1, a < 2 ^ r) ∧ (p.1.map v).sum ≤ p.2)
-    (t : VTree r) (B : ℤ) (ts : List Term)
-    (htB : t.dot v ≤ B)
-    (hchk : checkLeafLoop r k genMasks FiMasks fmap zeros ones t B ts = true) : False := by
-  induction ts generalizing t B with
-  | nil =>
-    simp only [checkLeafLoop, decide_eq_true_eq] at hchk
-    have hns := VTree.negSum_le_dot t v hbit
-    omega
-  | cons tm rest ih =>
-    cases tm with
-    | j m a b =>
-      simp only [checkLeafLoop] at hchk
-      split_ifs at hchk with hab
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
-      have hu : (a ||| b) < 2 ^ r := lor_lt_two_pow hab.1 hab.2
-      have hj : v a + v b - v (a ||| b) ≤ 1 := hjoin a hab.1 b hab.2
-      have hm : (0 : ℤ) ≤ (m : ℤ) := Int.natCast_nonneg m
-      have hdot : (((t.addAt a (m : ℤ)).addAt b (m : ℤ)).addAt (a ||| b) (-(m : ℤ))).dot v ≤ B + (m : ℤ) := by
-        rw [VTree.dot_addAt _ _ hu, VTree.dot_addAt _ _ hab.2, VTree.dot_addAt _ _ hab.1]
-        nlinarith
-      exact ih _ _ hdot hchk
-    | f m a g =>
-      simp only [checkLeafLoop] at hchk
-      split_ifs at hchk with hag
-      simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_eq_mem] at hag
-      have ⟨hg, hf⟩ := hforce a hag.1 g hag.2
-      have hu : (a ||| g) < 2 ^ r := lor_lt_two_pow hag.1 hg
-      have hm : (0 : ℤ) ≤ (m : ℤ) := Int.natCast_nonneg m
-      have hdot : ((t.addAt a (m : ℤ)).addAt (a ||| g) (-(m : ℤ))).dot v ≤ B := by
-        rw [VTree.dot_addAt _ _ hu, VTree.dot_addAt _ _ hag.1]
-        nlinarith
-      exact ih _ _ hdot hchk
-    | z m a =>
-      simp only [checkLeafLoop] at hchk
-      split_ifs at hchk with haz
-      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.contains_eq_mem] at haz
-      have hva : v a ≤ 0 := haz.2.elim (hsmall a haz.1) (hzeros a)
-      have hm : (0 : ℤ) ≤ (m : ℤ) := Int.natCast_nonneg m
-      have hdot : (t.addAt a (m : ℤ)).dot v ≤ B := by
-        rw [VTree.dot_addAt _ _ haz.1]; nlinarith
-      exact ih _ _ hdot hchk
-    | o m a =>
-      simp only [checkLeafLoop] at hchk
-      split_ifs at hchk with hao
-      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.contains_eq_mem] at hao
-      have hva : -v a ≤ -1 := hao.2.elim (hfixed a hao.1) (hones a)
-      have hm : (0 : ℤ) ≤ (m : ℤ) := Int.natCast_nonneg m
-      have hdot : (t.addAt a (-(m : ℤ))).dot v ≤ B - (m : ℤ) := by
-        rw [VTree.dot_addAt _ _ hao.1]; nlinarith
-      exact ih _ _ hdot hchk
-    | c m idx =>
-      simp only [checkLeafLoop] at hchk
-      cases hget : fmap.get? idx with
-      | none => rw [hget] at hchk; cases hchk
-      | some p =>
-        rw [hget] at hchk
-        have ⟨hxs, hle⟩ := hfmap idx p hget
-        have hm : (0 : ℤ) ≤ (m : ℤ) := Int.natCast_nonneg m
-        have hdot : (t.addList p.1 (m : ℤ)).dot v ≤ B + (m : ℤ) * p.2 := by
-          rw [VTree.dot_addList _ _ hxs]; nlinarith
-        exact ih _ _ hdot hchk
-
-lemma checkTree_sound {r k cd : ℕ} {objTree : VTree r} {target : ℤ} {genMasks FiMasks : List ℕ}
-    {fmap : CTree (List ℕ × ℤ) cd} {v : ℕ → ℤ}
-    (hbit : ∀ i, v i = 0 ∨ v i = 1)
-    (hjoin : ∀ a < 2 ^ r, ∀ b < 2 ^ r, v a + v b - v (a ||| b) ≤ 1)
-    (hforce : ∀ a < 2 ^ r, ∀ g ∈ genMasks, g < 2 ^ r ∧ v a - v (a ||| g) ≤ 0)
-    (hsmall : ∀ a < 2 ^ r, isSmall r k a = true → v a ≤ 0)
-    (hfixed : ∀ a < 2 ^ r, isFixed r k FiMasks a = true → -v a ≤ -1)
-    (hfmap : ∀ idx p, fmap.get? idx = some p → (∀ a ∈ p.1, a < 2 ^ r) ∧ (p.1.map v).sum ≤ p.2)
-    (zeros ones : List ℕ) (tree : BnbTree)
-    (hzeros : ∀ a ∈ zeros, v a ≤ 0) (hones : ∀ a ∈ ones, -v a ≤ -1)
-    (hchk : checkTree r k objTree target genMasks FiMasks fmap zeros ones tree = true) :
-    target ≤ objTree.dot v := by
-  induction tree generalizing zeros ones with
-  | lf sc ts =>
-    by_contra! hbad
-    have hle : objTree.dot v ≤ target - 1 := by omega
-    have hm : (0 : ℤ) ≤ (sc : ℤ) := Int.natCast_nonneg sc
-    have htB : (objTree.scale (sc : ℤ)).dot v ≤ (sc : ℤ) * (target - 1) := by
-      rw [VTree.dot_scale]; nlinarith
-    exact checkLeafLoop_sound hbit hjoin hforce hsmall hfixed hzeros hones hfmap _ _ (ts.map decodeTerm) htB hchk
-  | br var lo hi ihlo ihhi =>
-    simp only [checkTree, Bool.and_eq_true] at hchk
-    rcases hbit var with hv0 | hv1
-    · exact ihlo (var :: zeros) ones
-        (fun a ha => by rcases List.mem_cons.mp ha with rfl | h; omega; exact hzeros a h)
-        hones hchk.1
-    · exact ihhi zeros (var :: ones) hzeros
-        (fun a ha => by rcases List.mem_cons.mp ha with rfl | h; omega; exact hones a h)
-        hchk.2
-
--- ============================================================================
--- Section 3: Bitmasks, decode, Patterns, and Forbidden-Cut Certificates
--- ============================================================================
-
-def decode {b : ℕ} (e : Fin b ↪ Fin 12) (m : ℕ) : Finset (Fin 12) :=
-  (univ.filter (fun i : Fin b => m.testBit i.val)).map e
-
-lemma decode_zero {b : ℕ} (e : Fin b ↪ Fin 12) : decode e 0 = ∅ := by
-  ext x; simp [decode]
-
-lemma decode_all_ones {b : ℕ} (e : Fin b ↪ Fin 12) : decode e (2 ^ b - 1) = univ.map e := by
-  ext x
-  simp only [decode, mem_map, mem_filter, mem_univ, true_and]
-  constructor
-  · rintro ⟨i, _, rfl⟩; exact ⟨i, rfl⟩
-  · rintro ⟨i, rfl⟩; exact ⟨i, by rw [Nat.testBit_two_pow_sub_one]; exact decide_eq_true i.isLt, rfl⟩
-
-lemma decode_or {b : ℕ} (e : Fin b ↪ Fin 12) (m₁ m₂ : ℕ) :
-    decode e (m₁ ||| m₂) = decode e m₁ ∪ decode e m₂ := by
-  ext x
-  simp only [decode, mem_union, mem_map, mem_filter, mem_univ, true_and, Nat.testBit_or, Bool.or_eq_true]
-  constructor
-  · rintro ⟨i, h | h, rfl⟩
-    · exact Or.inl ⟨i, h, rfl⟩
-    · exact Or.inr ⟨i, h, rfl⟩
-  · rintro (⟨i, h, rfl⟩ | ⟨i, h, rfl⟩)
-    · exact ⟨i, Or.inl h, rfl⟩
-    · exact ⟨i, Or.inr h, rfl⟩
-
-lemma popcount_eq_card (b m : ℕ) :
-    popcount b m = ((univ : Finset (Fin b)).filter (fun i => m.testBit i.val)).card := by
-  induction b generalizing m with
-  | zero => simp [popcount]
-  | succ b ih =>
-    rw [popcount, ih (m / 2), Fin.univ_succ, filter_cons]
-    let embS : Fin b ↪ Fin (b + 1) := ⟨Fin.succ, Fin.succ_injective _⟩
-    have hstep : (univ.map embS).filter (fun i : Fin (b + 1) => m.testBit i.val) =
-        (univ.filter (fun i : Fin b => (m / 2).testBit i.val)).map embS := by
-      ext i
-      simp only [mem_filter, mem_map, mem_univ, true_and, embS, Function.Embedding.coeFn_mk]
-      constructor
-      · rintro ⟨⟨j, rfl⟩, h⟩
-        refine ⟨j, ?_, rfl⟩
-        rw [Nat.testBit_div_two]
-        simpa [Nat.testBit_succ] using h
-      · rintro ⟨j, h, rfl⟩
-        refine ⟨⟨j, rfl⟩, ?_⟩
-        rw [Nat.testBit_div_two] at h
-        simpa [Nat.testBit_succ] using h
-    have h0 : m.testBit 0 = decide (m % 2 = 1) := Nat.testBit_zero m
-    by_cases hm : m % 2 = 1
-    · have ht : m.testBit (0 : Fin (b + 1)).val = true := by simpa [h0] using hm
-      rw [if_pos ht, card_cons, hstep, card_map, if_pos hm]
+theorem ltNat_eq (a n : ℕ) : ltNat a n = true ↔ a < n := by
+  dsimp only [ltNat]
+  cases h : Nat.ble n a with
+  | true =>
+      have hle := Nat.ble_eq.mp h
+      simp only [Bool.not_true, Bool.false_eq_true, false_iff]
       omega
-    · have hf : ¬ m.testBit (0 : Fin (b + 1)).val = true := by simp [h0, hm]
-      rw [if_neg hf, hstep, card_map, if_neg hm, zero_add]
+  | false =>
+      simp only [Bool.not_false, true_iff]
+      by_contra hge
+      have ht : Nat.ble n a = true := Nat.ble_eq.mpr (by omega)
+      rw [h] at ht; exact Bool.noConfusion ht
 
-lemma decode_card {b : ℕ} (e : Fin b ↪ Fin 12) (m : ℕ) :
-    (decode e m).card = popcount b m := by
-  rw [decode, card_map, popcount_eq_card]
+def unpackBytes : ℕ → ℕ → List ℕ
+  | 0, _ => []
+  | k + 1, w =>
+      cond (Nat.beq w 0) []
+        (Nat.sub (Nat.mod w 256) 1 :: unpackBytes k (Nat.div w 256))
 
-lemma decode_inj {b : ℕ} (e : Fin b ↪ Fin 12) {m₁ m₂ : ℕ} (h₁ : m₁ < 2 ^ b) (h₂ : m₂ < 2 ^ b)
-    (heq : decode e m₁ = decode e m₂) : m₁ = m₂ := by
+def unpackPerms : ℕ → ℕ → List ℕ
+  | 0, _ => []
+  | k + 1, w =>
+      cond (Nat.beq w 0) []
+        (Nat.sub (Nat.mod w 4294967296) 1 :: unpackPerms k (Nat.div w 4294967296))
+
+def unpackForbs : ℕ → ℕ → List (List ℕ)
+  | 0, _ => []
+  | k + 1, w =>
+      cond (Nat.beq w 0) []
+        (unpackBytes 7 (Nat.mod w 18446744073709551616) ::
+          unpackForbs k (Nat.div w 18446744073709551616))
+
+def pow2 : ℕ → ℕ
+  | 0 => 1
+  | 1 => 2
+  | 2 => 4
+  | 3 => 8
+  | 4 => 16
+  | 5 => 32
+  | 6 => 64
+  | 7 => 128
+  | 8 => 256
+  | 9 => 512
+  | k => 1 <<< k
+
+theorem pow2_eq (d : ℕ) : pow2 d = 1 <<< d := by
+  rcases d with _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | k <;> rfl
+
+def decode (b m : ℕ) : Finset (Fin b) :=
+  univ.filter (fun a : Fin b => m.testBit a.val)
+
+def HasCopy (b : ℕ) (M : List ℕ) (F : Finset (Finset (Fin 12))) : Prop :=
+  ∃ e : Fin b ↪ Fin 12, ∀ m ∈ M, (decode b m).map e ∈ F
+
+def expandMasks (init : List ℕ) (pairs : List (ℕ × ℕ)) : List ℕ :=
+  pairs.foldl (fun acc p => if p.1 ∈ acc ∧ p.2 ∈ acc then (p.1 ||| p.2) :: acc else acc) (0 :: init)
+
+theorem foldl_expand_mem {b : ℕ} {F : Finset (Finset (Fin 12))} (e : Fin b ↪ Fin 12)
+    (closed : IsUnionClosed F) :
+    ∀ (pairs : List (ℕ × ℕ)) (acc : List ℕ),
+      (∀ m ∈ acc, (decode b m).map e ∈ F) →
+      ∀ m ∈ pairs.foldl (fun a p => if p.1 ∈ a ∧ p.2 ∈ a then (p.1 ||| p.2) :: a else a) acc,
+        (decode b m).map e ∈ F
+  | [], acc, hacc => hacc
+  | p :: ps, acc, hacc => by
+    dsimp only [List.foldl]
+    apply foldl_expand_mem e closed ps
+    split_ifs with hp
+    · intro m hm
+      rcases List.mem_cons.mp hm with rfl | h
+      · rw [decode, FranklLocal.decode_union, map_union]
+        exact closed _ (hacc p.1 hp.1) _ (hacc p.2 hp.2)
+      · exact hacc m h
+    · exact hacc
+
+theorem expandMasks_mem {b : ℕ} {F : Finset (Finset (Fin 12))} (e : Fin b ↪ Fin 12)
+    (closed : IsUnionClosed F) (empty : ∅ ∈ F)
+    (init : List ℕ) (hinit : ∀ m ∈ init, (decode b m).map e ∈ F)
+    (pairs : List (ℕ × ℕ)) :
+    ∀ m ∈ expandMasks init pairs, (decode b m).map e ∈ F := by
+  apply foldl_expand_mem e closed pairs (0 :: init)
+  intro m hm
+  rcases List.mem_cons.mp hm with rfl | h
+  · have hz : decode b 0 = ∅ := by ext a; simp [decode]
+    simpa [hz] using empty
+  · exact hinit m h
+
+def bitAt : ℕ → ℕ → Bool
+  | m, 0 => Nat.beq (Nat.mod m 2) 1
+  | m, k + 1 => bitAt (Nat.div m 2) k
+
+theorem bitAt_eq_testBit : ∀ m a, bitAt m a = m.testBit a
+  | m, 0 => by
+      simp only [bitAt, nat_mod_eq]
+      rw [Nat.testBit_zero]
+      rcases Nat.mod_two_eq_zero_or_one m with h | h <;> rw [h] <;> decide
+  | m, k + 1 => by
+      simp only [bitAt, nat_div_eq]
+      rw [Nat.testBit_succ]
+      exact bitAt_eq_testBit (m / 2) k
+
+theorem bitAt_eq_false_of_lt : ∀ i m, m < 2 ^ i → bitAt m i = false
+  | 0, m, hm => by
+      have hz : m = 0 := by omega
+      subst hz; rfl
+  | k + 1, m, hm => by
+      simp only [bitAt, nat_div_eq]
+      rw [Nat.pow_succ] at hm
+      exact bitAt_eq_false_of_lt k (m / 2) (by omega)
+
+theorem shiftLeft_succ (d : ℕ) : (1 <<< (d + 1)) = (1 <<< d) + (1 <<< d) := by
+  simp [Nat.shiftLeft_eq, Nat.pow_succ]
+  omega
+
+theorem lor_comm_nat (a b : ℕ) : (a ||| b) = (b ||| a) :=
+  Nat.eq_of_testBit_eq fun i => by rw [Nat.testBit_lor, Nat.testBit_lor, Bool.or_comm]
+
+theorem lor_lt : ∀ d u g, u < 1 <<< d → g < 1 <<< d → (u ||| g) < 1 <<< d
+  | 0, u, g, hu, hg => by
+      have hu0 : u = 0 := by have : 1 <<< 0 = 1 := rfl; omega
+      have hg0 : g = 0 := by have : 1 <<< 0 = 1 := rfl; omega
+      subst hu0 hg0; decide
+  | d + 1, u, g, hu, hg => by
+      have hsh := shiftLeft_succ d
+      have hdiv : (u ||| g) / 2 = (u / 2) ||| (g / 2) :=
+        Nat.eq_of_testBit_eq fun i => by
+          rw [← Nat.testBit_succ, Nat.testBit_lor, Nat.testBit_lor, Nat.testBit_succ, Nat.testBit_succ]
+      have hih := lor_lt d (u / 2) (g / 2) (by omega) (by omega)
+      have hdm := Nat.div_add_mod (u ||| g) 2
+      omega
+
+theorem bitAt_add_pow : ∀ d i x, x < 1 <<< d →
+    bitAt (x + (1 <<< d)) i = cond (Nat.beq i d) true (bitAt x i)
+  | 0, 0, x, hx => by
+      have hx0 : x = 0 := by have : 1 <<< 0 = 1 := rfl; omega
+      subst hx0; rfl
+  | 0, k + 1, x, hx => by
+      have hx0 : x = 0 := by have : 1 <<< 0 = 1 := rfl; omega
+      subst hx0; rfl
+  | d + 1, 0, x, _ => by
+      have hsh := shiftLeft_succ d
+      simp only [bitAt, nat_mod_eq]
+      have hm : (x + (1 <<< (d + 1))) % 2 = x % 2 := by omega
+      rw [hm]; rfl
+  | d + 1, k + 1, x, hx => by
+      have hsh := shiftLeft_succ d
+      simp only [bitAt, nat_div_eq]
+      have hd : (x + (1 <<< (d + 1))) / 2 = x / 2 + (1 <<< d) := by omega
+      rw [hd, bitAt_add_pow d k (x / 2) (by omega)]
+      rfl
+
+theorem testBit_one_shift (s a : ℕ) : (1 <<< s).testBit a = Nat.beq s a := by
+  have h0 : 0 < 1 <<< s := by rw [Nat.shiftLeft_eq, one_mul]; exact Nat.two_pow_pos s
+  have h := bitAt_add_pow s a 0 h0
+  rw [zero_add, bitAt_eq_testBit, bitAt_eq_testBit, Nat.zero_testBit] at h
+  rw [h]
+  by_cases hsa : s = a
+  · subst hsa; simp
+  · have h1 : Nat.beq a s = false := Bool.eq_false_iff.mpr (fun hh => hsa (Nat.beq_eq.mp hh).symm)
+    have h2 : Nat.beq s a = false := Bool.eq_false_iff.mpr (fun hh => hsa (Nat.beq_eq.mp hh))
+    rw [h1, h2]; rfl
+
+theorem nodup_map_of_inj {α β : Type} {f : α → β} {l : List α}
+    (hl : l.Nodup) (hinj : ∀ x ∈ l, ∀ y ∈ l, f x = f y → x = y) : (l.map f).Nodup := by
+  induction l with
+  | nil => simp
+  | cons a tl ih =>
+    rw [List.nodup_cons] at hl
+    rw [List.map_cons, List.nodup_cons]
+    refine ⟨?_, ih hl.2 (fun x hx y hy hxy =>
+      hinj x (List.mem_cons_of_mem a hx) y (List.mem_cons_of_mem a hy) hxy)⟩
+    intro hmem
+    obtain ⟨y, hy, hfy⟩ := List.mem_map.mp hmem
+    have hay : a = y := hinj a List.mem_cons_self y (List.mem_cons_of_mem a hy) hfy.symm
+    exact hl.1 (hay ▸ hy)
+
+theorem decode_nodup (b : ℕ) : ((List.range (1 <<< b)).map (decode b)).Nodup := by
+  apply nodup_map_of_inj List.nodup_range
+  intro m1 hm1 m2 hm2 heq
+  rw [List.mem_range, Nat.shiftLeft_eq, one_mul] at hm1 hm2
   apply Nat.eq_of_testBit_eq
   intro i
   by_cases hi : i < b
-  · have hmem : e ⟨i, hi⟩ ∈ decode e m₁ ↔ e ⟨i, hi⟩ ∈ decode e m₂ := by rw [heq]
-    simp only [decode, mem_map, mem_filter, mem_univ, true_and] at hmem
-    have hl : (∃ j : Fin b, m₁.testBit j.val = true ∧ e j = e ⟨i, hi⟩) ↔ m₁.testBit i = true := by
-      constructor
-      · rintro ⟨j, hj, he⟩; cases e.injective he; exact hj
-      · intro h; exact ⟨⟨i, hi⟩, h, rfl⟩
-    have hr : (∃ j : Fin b, m₂.testBit j.val = true ∧ e j = e ⟨i, hi⟩) ↔ m₂.testBit i = true := by
-      constructor
-      · rintro ⟨j, hj, he⟩; cases e.injective he; exact hj
-      · intro h; exact ⟨⟨i, hi⟩, h, rfl⟩
-    rw [hl, hr] at hmem
-    cases h1 : m₁.testBit i <;> cases h2 : m₂.testBit i <;> simp_all
-  · have hle : b ≤ i := by omega
-    rw [Nat.testBit_lt_two_pow (lt_of_lt_of_le h₁ (Nat.pow_le_pow_right (by omega) hle)),
-        Nat.testBit_lt_two_pow (lt_of_lt_of_le h₂ (Nat.pow_le_pow_right (by omega) hle))]
+  · have hmem := Finset.ext_iff.mp heq ⟨i, hi⟩
+    simp only [decode, mem_filter, mem_univ, true_and] at hmem
+    exact Bool.eq_iff_iff.mpr hmem
+  · have hpow : 2 ^ b ≤ 2 ^ i := Nat.pow_le_pow_right (by omega) (by omega)
+    rw [← bitAt_eq_testBit m1 i, ← bitAt_eq_testBit m2 i,
+        bitAt_eq_false_of_lt i m1 (lt_of_lt_of_le hm1 hpow),
+        bitAt_eq_false_of_lt i m2 (lt_of_lt_of_le hm2 hpow)]
 
-lemma decode_subset_of_or {b : ℕ} (e : Fin b ↪ Fin 12) {m₁ m₂ : ℕ} (h : (m₁ ||| m₂) = m₂) :
-    decode e m₁ ⊆ decode e m₂ := by
-  rw [← h, decode_or]; exact subset_union_left
+theorem decode_toFinset_univ (b : ℕ) :
+    ((List.range (1 <<< b)).map (decode b)).toFinset = univ := by
+  apply eq_univ_of_card
+  rw [List.toFinset_card_of_nodup (decode_nodup b), List.length_map, List.length_range,
+      Nat.shiftLeft_eq, one_mul, Fintype.card_finset, Fintype.card_fin]
 
-lemma decode_subset_of_and {b : ℕ} (e : Fin b ↪ Fin 12) {m₁ m₂ : ℕ} (h : (m₁ &&& m₂) = m₂) :
-    decode e m₂ ⊆ decode e m₁ := by
-  intro x hx
-  simp only [decode, mem_map, mem_filter, mem_univ, true_and] at hx ⊢
-  obtain ⟨i, hi, rfl⟩ := hx
-  refine ⟨i, ?_, rfl⟩
-  rw [← h, Nat.testBit_and, Bool.and_eq_true] at hi
-  exact hi.1
+def memListNat (x : ℕ) : List ℕ → Bool
+  | [] => false
+  | y :: ys => cond (Nat.beq x y) true (memListNat x ys)
 
--- Pattern table for the 11 rows of H2!
-def patR : ℕ → ℕ
-  | 7 => 6
-  | 8 => 7
-  | 12 => 6
-  | 16 => 5
-  | 26 => 6
-  | 27 => 6
-  | 28 => 5
-  | 29 => 6
-  | 30 => 5
-  | 31 => 6
-  | 32 => 4
-  | _ => 0
+theorem memListNat_true {x : ℕ} : ∀ {l : List ℕ}, memListNat x l = true → x ∈ l
+  | [], h => by simp [memListNat] at h
+  | y :: ys, h => by
+      dsimp only [memListNat] at h
+      by_cases hxy : x = y
+      · exact hxy ▸ List.mem_cons_self
+      · have hne : Nat.beq x y = false := Bool.eq_false_iff.mpr (fun hh => hxy (Nat.beq_eq.mp hh))
+        rw [hne, cond_false] at h
+        exact List.mem_cons_of_mem y (memListNat_true h)
 
-def patGens : ℕ → List ℕ
-  | 7 => [15, 23, 27, 39, 43, 51]
-  | 8 => [15, 23, 39, 71]
-  | 12 => [15, 23, 39]
-  | 16 => [15, 23, 27]
-  | 26 => [15, 23, 47]
-  | 27 => [15, 31, 47]
-  | 28 => [15, 23]
-  | 29 => [31, 47]
-  | 30 => [15, 31]
-  | 31 => [15, 51]
-  | 32 => [15]
-  | _ => []
+def isGen (genMask g : ℕ) : Bool :=
+  Nat.beq ((genMask >>> g) &&& 1) 1
 
-def HasPattern (F : Finset (Finset (Fin 12))) (pr : ℕ) : Prop :=
-  ∃ e : Fin (patR pr) ↪ Fin 12, ∀ g ∈ patGens pr, decode e g ∈ F
+def checkGenMask (n genMask : ℕ) (miExp : List ℕ) : Bool :=
+  (List.range n).all fun g => !(isGen genMask g) || memListNat g miExp
 
-def nodupNat : List ℕ → Bool
+theorem checkGenMask_sound {n genMask : ℕ} {miExp : List ℕ}
+    (hok : checkGenMask n genMask miExp = true) :
+    ∀ g < n, isGen genMask g = true → g ∈ miExp := by
+  intro g hg his
+  simp only [checkGenMask, List.all_eq_true, List.mem_range] at hok
+  have h := hok g hg
+  rw [his] at h
+  simpa using memListNat_true h
+
+theorem land_one_eq_mod (x : ℕ) : (x &&& 1) = x % 2 := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_land]
+  cases i with
+  | zero =>
+      have h1 : (1 : ℕ).testBit 0 = true := rfl
+      rw [h1, Bool.and_true, Nat.testBit_zero, Nat.testBit_zero, Nat.mod_mod]
+  | succ k =>
+      have h1 : (1 : ℕ).testBit (k + 1) = false := by
+        rw [← bitAt_eq_testBit]
+        exact bitAt_eq_false_of_lt (k + 1) 1 (by rw [Nat.pow_succ]; have := Nat.two_pow_pos k; omega)
+      rw [h1, Bool.and_false, ← bitAt_eq_testBit,
+          bitAt_eq_false_of_lt (k + 1) (x % 2) (lt_of_lt_of_le (Nat.mod_lt x (by decide)) (by
+            rw [Nat.pow_succ]; have := Nat.two_pow_pos k; omega))]
+
+theorem isGen_eq_testBit (m j : ℕ) : isGen m j = m.testBit j := by
+  dsimp only [isGen]
+  have ht : (m >>> j).testBit 0 = m.testBit (j + 0) := @Nat.testBit_shiftRight j 0 m
+  rw [Nat.add_zero] at ht
+  rw [← ht, Nat.testBit_zero, land_one_eq_mod]
+  rcases Nat.mod_two_eq_zero_or_one (m >>> j) with h | h <;> rw [h] <;> rfl
+
+theorem isGen_lor_shift (m bj j : ℕ) :
+    isGen (m ||| (1 <<< bj)) j = (isGen m j || Nat.beq bj j) := by
+  rw [isGen_eq_testBit, isGen_eq_testBit, Nat.testBit_lor, testBit_one_shift]
+
+def maskOfList : List ℕ → ℕ
+  | [] => 0
+  | x :: xs => (1 <<< x) ||| maskOfList xs
+
+theorem isGen_maskOfList_true {j : ℕ} : ∀ {l : List ℕ}, isGen (maskOfList l) j = true → j ∈ l
+  | [], h => by
+      have hz : isGen 0 j = false := by rw [isGen_eq_testBit, Nat.zero_testBit]
+      rw [maskOfList, hz] at h; exact Bool.noConfusion h
+  | x :: xs, h => by
+      dsimp only [maskOfList] at h
+      rw [lor_comm_nat, isGen_lor_shift, Bool.or_eq_true] at h
+      rcases h with hxs | hxj
+      · exact List.mem_cons_of_mem x (isGen_maskOfList_true hxs)
+      · exact (Nat.beq_eq.mp hxj).symm ▸ List.mem_cons_self
+
+def allLt (lim : ℕ) : List ℕ → Bool
   | [] => true
-  | x :: xs => !xs.contains x && nodupNat xs
+  | x :: xs => ltNat x lim && allLt lim xs
 
-lemma nodupNat_sound {xs : List ℕ} (h : nodupNat xs = true) : xs.Nodup := by
-  induction xs with
-  | nil => exact List.nodup_nil
-  | cons x tl ih =>
-    simp only [nodupNat, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
-      decide_eq_false_iff_not] at h
-    exact List.nodup_cons.mpr ⟨h.1, ih h.2⟩
+theorem allLt_iff (lim : ℕ) : ∀ (l : List ℕ), allLt lim l = true ↔ ∀ x ∈ l, x < lim
+  | [] => by simp [allLt]
+  | x :: xs => by
+      dsimp only [allLt]
+      rw [Bool.and_eq_true, ltNat_eq, allLt_iff lim xs, List.forall_mem_cons]
 
-def Kmask (r k : ℕ) : ℕ := ((1 <<< k) - 1) <<< r
+def anyOrEq (im km : ℕ) : List ℕ → Bool
+  | [] => false
+  | u :: us => cond (Nat.beq im (km ||| u)) true (anyOrEq im km us)
 
-lemma testBit_one_shl (p t : ℕ) : (1 <<< p).testBit t = decide (p = t) := by
-  rw [Nat.shiftLeft_eq, one_mul, Nat.testBit_two_pow]
+theorem anyOrEq_true {im km : ℕ} : ∀ {l : List ℕ}, anyOrEq im km l = true → ∃ u ∈ l, im = (km ||| u)
+  | [], h => by simp [anyOrEq] at h
+  | u :: us, h => by
+      dsimp only [anyOrEq] at h
+      by_cases heq : im = (km ||| u)
+      · exact ⟨u, List.mem_cons_self, heq⟩
+      · have hne : Nat.beq im (km ||| u) = false :=
+          Bool.eq_false_iff.mpr (fun hh => heq (Nat.beq_eq.mp hh))
+        rw [hne, cond_false] at h
+        obtain ⟨u', hu', heq'⟩ := anyOrEq_true h
+        exact ⟨u', List.mem_cons_of_mem u hu', heq'⟩
 
-def mapMaskAux : List ℕ → ℕ → ℕ → ℕ
-  | [], _, _ => 0
-  | p :: ps, i, g => (if g.testBit i then 1 <<< p else 0) ||| mapMaskAux ps (i + 1) g
+def getNib : ℕ → ℕ → ℕ
+  | p, 0 => Nat.mod p 16
+  | p, k + 1 => getNib (Nat.div p 16) k
 
-def mapMask (phi : List ℕ) (g : ℕ) : ℕ := mapMaskAux phi 0 g
+def injBelow (n bj p : ℕ) : Bool :=
+  (List.range bj).all (fun i => ltNat (getNib p i) n) &&
+  (List.range bj).all (fun i =>
+    (List.range i).all (fun j => !Nat.beq (getNib p i) (getNib p j)))
 
-lemma testBit_mapMaskAux (ps : List ℕ) (i g t : ℕ) :
-    (mapMaskAux ps i g).testBit t = true ↔
-      ∃ j : Fin ps.length, g.testBit (i + j.val) = true ∧ ps[j] = t := by
-  induction ps generalizing i with
-  | nil => simp [mapMaskAux]
-  | cons p tl ih =>
-    simp only [mapMaskAux, Nat.testBit_or, Bool.or_eq_true, ih (i + 1)]
-    constructor
-    · rintro (h | ⟨j, hj, hp⟩)
-      · split_ifs at h with hg
-        · rw [testBit_one_shl, decide_eq_true_eq] at h
-          exact ⟨⟨0, by simp⟩, by simpa using hg, by simpa using h⟩
-        · simp at h
-      · exact ⟨⟨j.val + 1, by simp [j.isLt]⟩, by rwa [show i + (j.val + 1) = (i + 1) + j.val by omega], by simpa using hp⟩
-    · rintro ⟨⟨idx, hidx⟩, hg, hp⟩
-      cases idx with
-      | zero =>
-        left
-        simp only [Nat.add_zero] at hg
-        change p = t at hp
-        rw [if_pos hg, testBit_one_shl, decide_eq_true_eq]
-        exact hp
-      | succ j =>
-        right
-        refine ⟨⟨j, Nat.lt_of_succ_lt_succ hidx⟩, ?_, ?_⟩
-        · rwa [show (i + 1) + j = i + (j + 1) by omega]
-        · simpa using hp
+def inImgNat (bj mj p a : ℕ) : Bool :=
+  (List.range bj).any fun i => bitAt mj i && Nat.beq (getNib p i) a
 
-lemma decode_comp_emb {m n : ℕ} (e_ext : Fin n ↪ Fin 12) (phi : List ℕ)
-    (hlen : phi.length = m) (hnd : phi.Nodup) (hlt : ∀ x ∈ phi, x < n) :
-    ∃ e' : Fin m ↪ Fin 12, ∀ g' : ℕ, decode e' g' = decode e_ext (mapMask phi g') := by
-  let f : Fin m → Fin n := fun i => ⟨phi[i.val]'(hlen ▸ i.isLt), hlt _ (List.getElem_mem _)⟩
-  have hf_inj : Function.Injective f := by
-    intro a b hab
-    have hval : phi[a.val]'(hlen ▸ a.isLt) = phi[b.val]'(hlen ▸ b.isLt) := congrArg Fin.val hab
-    have hidx := (List.Nodup.getElem_inj_iff hnd).mp hval
-    exact Fin.ext hidx
-  refine ⟨⟨fun i => e_ext (f i), e_ext.injective.comp hf_inj⟩, ?_⟩
-  intro g'
-  ext x
-  simp only [decode, mem_map, mem_filter, mem_univ, true_and, mapMask, testBit_mapMaskAux, Nat.zero_add]
-  constructor
-  · rintro ⟨i, hi, rfl⟩
-    exact ⟨f i, ⟨⟨i.val, hlen ▸ i.isLt⟩, hi, rfl⟩, rfl⟩
-  · rintro ⟨y, ⟨j, hj, hpy⟩, rfl⟩
-    refine ⟨⟨j.val, hlen ▸ j.isLt⟩, hj, ?_⟩
-    exact congrArg e_ext (Fin.ext hpy)
+def imgBits : ℕ → ℕ → ℕ → ℕ
+  | 0, _, _ => 0
+  | bj + 1, mj, p =>
+      let rest := imgBits bj (Nat.div mj 2) (Nat.div p 16)
+      cond (Nat.beq (Nat.mod mj 2) 1) (rest ||| (1 <<< (Nat.mod p 16))) rest
 
--- Extension of e : Fin r ↪ Fin 12 with disjoint K : Finset (Fin 12) to Fin (r + K.card) ↪ Fin 12
-lemma extEmb {r : ℕ} (e : Fin r ↪ Fin 12) (K : Finset (Fin 12))
-    (hdisj : Disjoint (univ.map e) K) :
-    ∃ e_ext : Fin (r + K.card) ↪ Fin 12,
-      (∀ a < 2 ^ r, decode e_ext a = decode e a) ∧
-      (∀ a < 2 ^ r, decode e_ext (Kmask r K.card ||| a) = K ∪ decode e a) := by
-  let eK : Fin K.card ≃ ↥K := (Fintype.equivFinOfCardEq (Fintype.card_coe K)).symm
-  let f : Fin (r + K.card) → Fin 12 := fun i =>
-    if h : i.val < r then e ⟨i.val, h⟩ else (eK ⟨i.val - r, by omega⟩).val
-  have hf_inj : Function.Injective f := by
+theorem testBit_imgBits : ∀ bj mj p a,
+    (imgBits bj mj p).testBit a = inImgNat bj mj p a
+  | 0, _, _, _ => by simp [imgBits, inImgNat]
+  | bj + 1, mj, p, a => by
+      simp only [imgBits, inImgNat, nat_div_eq, nat_mod_eq,
+        List.range_succ_eq_map, List.any_cons, List.any_map]
+      dsimp only [bitAt, getNib, Function.comp_def]
+      simp only [nat_div_eq, nat_mod_eq]
+      have ih := testBit_imgBits bj (mj / 2) (p / 16) a
+      dsimp only [inImgNat] at ih
+      cases hb : Nat.beq (mj % 2) 1 with
+      | false =>
+          simp only [cond_false, Bool.false_and, Bool.false_or]
+          exact ih
+      | true =>
+          simp only [cond_true, Bool.true_and, Nat.testBit_lor, ih, testBit_one_shift]
+          exact Bool.or_comm _ _
+
+def topMask (b : ℕ) : ℕ → ℕ
+  | 0 => 0
+  | k + 1 => topMask b k ||| (1 <<< Nat.add b k)
+
+theorem testBit_topMask (b : ℕ) : ∀ k a, a < b + k →
+    (topMask b k).testBit a = Nat.ble b a
+  | 0, a, ha => by
+      dsimp only [topMask]
+      rw [Nat.zero_testBit]
+      symm; exact Bool.eq_false_iff.mpr (fun hh => by have := Nat.ble_eq.mp hh; omega)
+  | k + 1, a, ha => by
+      simp only [topMask, nat_add_eq]
+      rw [Nat.testBit_lor, testBit_one_shift]
+      by_cases heq : a = b + k
+      · subst heq
+        rw [Nat.beq_eq.mpr rfl, Bool.or_true, eq_comm]
+        exact Nat.ble_eq.mpr (by omega)
+      · have hne : Nat.beq (b + k) a = false :=
+          Bool.eq_false_iff.mpr (fun hh => heq (Nat.beq_eq.mp hh).symm)
+        rw [hne, Bool.or_false]
+        exact testBit_topMask b k a (by omega)
+
+def checkMj (lim genMask : ℕ) (S : List ℕ) (km im : ℕ) : Bool :=
+  (ltNat im lim && isGen genMask im) || anyOrEq im km S
+
+def checkWitnessFast (b k bj genMask : ℕ) (Mj S : List ℕ) (p : ℕ) : Bool :=
+  let lim := pow2 b
+  let km := topMask b k
+  injBelow (Nat.add b k) bj p &&
+  allLt lim S &&
+  Mj.all fun mj => checkMj lim genMask S km (imgBits bj mj p)
+
+def checkWitnessBatchList (b k bj genMask : ℕ) (Mj : List ℕ) : List (List ℕ) → List ℕ → Bool
+  | [], _ => true
+  | S :: rest, p :: ps =>
+      checkWitnessFast b k bj genMask Mj S p &&
+      checkWitnessBatchList b k bj genMask Mj rest ps
+  | _ :: _, [] => false
+
+theorem comb_embedding {b k : ℕ} (e : Fin b ↪ Fin 12) (eK : Fin k ↪ Fin 12)
+    (disj : Disjoint (univ.map e) (univ.map eK)) :
+    ∃ ec : Fin (b + k) ↪ Fin 12,
+      (Fin.castAddEmb k).trans ec = e ∧ (Fin.natAddEmb b).trans ec = eK := by
+  let fn : Fin (b + k) → Fin 12 := fun a =>
+    if h : a.val < b then e ⟨a.val, h⟩ else eK ⟨a.val - b, by omega⟩
+  have hinj : Function.Injective fn := by
     intro x y hxy
-    simp only [f] at hxy
+    dsimp [fn] at hxy
     split_ifs at hxy with hx hy hy
-    · have hv : x.val = y.val := congrArg (Fin.val : Fin r → ℕ) (e.injective hxy)
-      exact Fin.ext hv
+    · have hval : (⟨x.val, hx⟩ : Fin b) = ⟨y.val, hy⟩ := e.injective hxy
+      exact Fin.ext (congrArg (Fin.val : Fin b → ℕ) hval)
     · exfalso
-      have h1 : e ⟨x.val, hx⟩ ∈ univ.map e := mem_map.mpr ⟨_, mem_univ _, rfl⟩
-      have h2 : e ⟨x.val, hx⟩ ∈ K := hxy ▸ (eK _).property
-      exact Finset.disjoint_left.mp hdisj h1 h2
+      exact Finset.disjoint_left.mp disj (mem_map_of_mem e (mem_univ _))
+        (hxy ▸ mem_map_of_mem eK (mem_univ _))
     · exfalso
-      have h1 : e ⟨y.val, hy⟩ ∈ univ.map e := mem_map.mpr ⟨_, mem_univ _, rfl⟩
-      have h2 : e ⟨y.val, hy⟩ ∈ K := hxy.symm ▸ (eK _).property
-      exact Finset.disjoint_left.mp hdisj h1 h2
-    · have hv : x.val - r = y.val - r := congrArg Fin.val (eK.injective (Subtype.ext hxy))
+      exact Finset.disjoint_left.mp disj (hxy.symm ▸ mem_map_of_mem e (mem_univ _))
+        (mem_map_of_mem eK (mem_univ _))
+    · have hval : (⟨x.val - b, _⟩ : Fin k) = ⟨y.val - b, _⟩ := eK.injective hxy
+      have hv : x.val - b = y.val - b := congrArg (Fin.val : Fin k → ℕ) hval
       exact Fin.ext (by omega)
-  let e_ext : Fin (r + K.card) ↪ Fin 12 := ⟨f, hf_inj⟩
-  have hlow : ∀ a < 2 ^ r, decode e_ext a = decode e a := by
-    intro a ha
-    ext x
-    simp only [decode, mem_map, mem_filter, mem_univ, true_and]
+  refine ⟨⟨fn, hinj⟩, ?_, ?_⟩
+  · ext i
+    change (fn (Fin.castAdd k i)).val = (e i).val
+    dsimp [fn]
+    rw [dif_pos i.isLt]
+  · ext j
+    change (fn (Fin.natAdd b j)).val = (eK j).val
+    dsimp [fn, Fin.natAdd]
+    have hnb : ¬ (b + j.val < b) := by omega
+    rw [dif_neg hnb]
+    congr 2
+    exact Fin.ext (by dsimp; omega)
+
+theorem testBit_false_of_lt_shift {b m a : ℕ} (hm : m < 1 <<< b) (hba : b ≤ a) :
+    m.testBit a = false := by
+  rw [Nat.shiftLeft_eq, one_mul] at hm
+  have hpow : 2 ^ b ≤ 2 ^ a := Nat.pow_le_pow_right (by omega) hba
+  rw [← bitAt_eq_testBit]
+  exact bitAt_eq_false_of_lt a m (lt_of_lt_of_le hm hpow)
+
+theorem witness_excludes_fast {b k bj : ℕ} {F : Finset (Finset (Fin 12))}
+    (e : Fin b ↪ Fin 12) (K : Finset (Fin 12))
+    (sub : K ⊆ univ \ (univ.map e)) (hk : K.card = k)
+    (genMask : ℕ) (hGenF : ∀ g < 1 <<< b, isGen genMask g = true → (decode b g).map e ∈ F)
+    (Mj : List ℕ) (hno : ¬ HasCopy bj Mj F)
+    (S : List ℕ) (p : ℕ)
+    (hw : checkWitnessFast b k bj genMask Mj S p = true) :
+    ¬ (∀ u ∈ S, K ∪ (decode b u).map e ∈ F) := by
+  intro hall
+  simp only [checkWitnessFast, checkMj, injBelow, nat_add_eq, pow2_eq] at hw
+  rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true,
+      List.all_eq_true, List.all_eq_true, List.all_eq_true, allLt_iff] at hw
+  obtain ⟨⟨⟨hbndL, hdistL⟩, hSLt⟩, hmjAll⟩ := hw
+  have hbnd : ∀ i : Fin bj, getNib p i.val < b + k := fun i =>
+    (ltNat_eq _ _).mp (hbndL i.val (List.mem_range.mpr i.isLt))
+  let f : Fin bj → Fin (b + k) := fun i => ⟨getNib p i.val, hbnd i⟩
+  have hinj : Function.Injective f := by
+    intro x y hxy
+    have hv : getNib p x.val = getNib p y.val := congrArg Fin.val hxy
+    rcases lt_trichotomy x.val y.val with hlt | heq | hgt
+    · exfalso
+      have hd := hdistL y.val (List.mem_range.mpr y.isLt)
+      rw [List.all_eq_true] at hd
+      have hne := hd x.val (List.mem_range.mpr hlt)
+      rw [hv, Nat.beq_eq.mpr rfl] at hne
+      simp at hne
+    · exact Fin.ext heq
+    · exfalso
+      have hd := hdistL x.val (List.mem_range.mpr x.isLt)
+      rw [List.all_eq_true] at hd
+      have hne := hd y.val (List.mem_range.mpr hgt)
+      rw [hv, Nat.beq_eq.mpr rfl] at hne
+      simp at hne
+  have himg (mj : ℕ) (a : Fin (b + k)) :
+      a ∈ (decode bj mj).image f ↔ (imgBits bj mj p).testBit a.val = true := by
+    rw [testBit_imgBits]
+    simp only [inImgNat, List.any_eq_true, Bool.and_eq_true, List.mem_range,
+      bitAt_eq_testBit, Nat.beq_eq, mem_image, decode, mem_filter, mem_univ, true_and]
     constructor
-    · rintro ⟨i, hi, rfl⟩
-      have hlt : i.val < r := by
-        by_contra hge
-        have hle : r ≤ i.val := by omega
-        have := Nat.testBit_lt_two_pow (lt_of_lt_of_le ha (Nat.pow_le_pow_right (by omega) hle))
-        rw [this] at hi; cases hi
-      refine ⟨⟨i.val, hlt⟩, hi, ?_⟩
-      change e ⟨i.val, hlt⟩ = f i
-      simp only [f, dif_pos hlt]
-    · rintro ⟨i, hi, rfl⟩
-      refine ⟨⟨i.val, by omega⟩, hi, ?_⟩
-      change f ⟨i.val, by omega⟩ = e i
-      simp only [f, dif_pos i.isLt]
-  have hK : decode e_ext (Kmask r K.card) = K := by
-    ext x
-    simp only [decode, mem_map, mem_filter, mem_univ, true_and, Kmask, Nat.testBit_shiftLeft]
-    constructor
-    · rintro ⟨i, hi, rfl⟩
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hi
-      have hge : ¬ i.val < r := by omega
-      change f i ∈ K
-      simp only [f, dif_neg hge]
-      exact (eK _).property
-    · intro hx
-      let j : Fin K.card := eK.symm ⟨x, hx⟩
-      refine ⟨⟨r + j.val, by omega⟩, ?_, ?_⟩
-      · simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.add_sub_cancel_left]
-        refine ⟨Nat.le_add_right r j.val, ?_⟩
-        rw [show 1 <<< K.card = 2 ^ K.card by simp [Nat.shiftLeft_eq], Nat.testBit_two_pow_sub_one]
-        exact decide_eq_true j.isLt
-      · change f ⟨r + j.val, by omega⟩ = x
-        simp only [f, dif_neg (show ¬ (r + j.val < r) by omega)]
-        have hj : (⟨r + j.val - r, by omega⟩ : Fin K.card) = j := Fin.ext (by dsimp; omega)
-        rw [hj]; exact congrArg Subtype.val (eK.apply_symm_apply ⟨x, hx⟩)
-  refine ⟨e_ext, hlow, fun a ha => ?_⟩
-  rw [decode_or, hK, hlow a ha]
-
--- Helper: sum of {0,1}-valued function over a Nodup list
-lemma all_one_of_sum_gt {xs : List ℕ} {v : ℕ → ℤ} (hbit : ∀ i, v i = 0 ∨ v i = 1)
-    (hgt : (xs.length : ℤ) - 1 < (xs.map v).sum) : ∀ a ∈ xs, v a = 1 := by
-  induction xs with
-  | nil => intro a ha; cases ha
-  | cons x tl ih =>
-    simp only [List.length_cons, List.map_cons, List.sum_cons] at hgt
-    have htl_le : (tl.map v).sum ≤ (tl.length : ℤ) := by
-      clear ih hgt
-      induction tl with
-      | nil => simp
-      | cons y ys ihy =>
-        simp only [List.map_cons, List.sum_cons, List.length_cons]
-        rcases hbit y with h | h <;> omega
-    have hx : v x = 1 := by rcases hbit x with h | h <;> omega
-    have hgt' : (tl.length : ℤ) - 1 < (tl.map v).sum := by omega
-    intro a ha
-    rcases List.mem_cons.mp ha with rfl | h
-    · exact hx
-    · exact ih hgt' a h
-
-lemma two_ones_of_sum_ge_two {xs : List ℕ} {v : ℕ → ℤ} (hnd : xs.Nodup)
-    (hbit : ∀ i, v i = 0 ∨ v i = 1) (hge : 2 ≤ (xs.map v).sum) :
-    ∃ a ∈ xs, ∃ b ∈ xs, a < b ∧ v a = 1 ∧ v b = 1 := by
-  induction xs with
-  | nil => simp at hge
-  | cons x tl ih =>
-    simp only [List.nodup_cons] at hnd
-    simp only [List.map_cons, List.sum_cons] at hge
-    rcases hbit x with hx | hx
-    · rw [hx, zero_add] at hge
-      obtain ⟨a, ha, b, hb, hab, hva, hvb⟩ := ih hnd.2 hge
-      exact ⟨a, List.mem_cons_of_mem _ ha, b, List.mem_cons_of_mem _ hb, hab, hva, hvb⟩
-    · rw [hx] at hge
-      have hex : ∃ y ∈ tl, v y = 1 := by
-        by_contra! hall
-        have hzero : (tl.map v).sum = 0 := by
-          apply List.sum_eq_zero
-          intro z hz
-          obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hz
-          rcases hbit y with h | h
-          · exact h
-          · exact absurd h (hall y hy)
-        omega
-      obtain ⟨y, hy, hvy⟩ := hex
-      have hne : x ≠ y := fun heq => hnd.1 (heq ▸ hy)
-      rcases lt_or_gt_of_ne hne with hlt | hgt
-      · exact ⟨x, List.mem_cons_self .., y, List.mem_cons_of_mem _ hy, hlt, hx, hvy⟩
-      · exact ⟨y, List.mem_cons_of_mem _ hy, x, List.mem_cons_self .., hgt, hvy, hx⟩
-
-lemma filter_ones_length {xs : List ℕ} {v : ℕ → ℤ} (hbit : ∀ i, v i = 0 ∨ v i = 1) :
-    ((xs.filter (fun a => decide (v a = 1))).length : ℤ) = (xs.map v).sum := by
-  induction xs with
-  | nil => simp
-  | cons x tl ih =>
-    simp only [List.filter_cons, List.map_cons, List.sum_cons]
-    rcases hbit x with hx | hx
-    · simp [hx, ih]
-    · simp [hx, ih]; omega
-
--- Forbidden cut certificate type
-inductive FCutCert where
-  | d (xs : List ℕ) (pr : ℕ) (phi : List ℕ)
-  | q (xs : List ℕ) (pws : List (ℕ × ℕ × ℕ × List ℕ))
-  | t (xs : List ℕ) (t3 : ℕ) (inF : List ℕ) (pr : ℕ)
-  | v (xs : List ℕ) (f5 : ℕ) (inF : List ℕ)
-
-def FCutCert.toPair : FCutCert → List ℕ × ℤ
-  | .d xs _ _ => (xs, (xs.length : ℤ) - 1)
-  | .q xs _ => (xs, 1)
-  | .t xs _ inF pr => (xs, (if pr == 12 then 2 else 3) - (inF.length : ℤ))
-  | .v xs _ inF => (xs, 2 - (inF.length : ℤ))
-
-def checkDirect (r k : ℕ) (FiMasks allowedPrs : List ℕ) (xs : List ℕ) (pr : ℕ) (phi : List ℕ) : Bool :=
-  allowedPrs.contains pr &&
-  nodupNat xs &&
-  xs.all (· < 2 ^ r) &&
-  phi.length == patR pr &&
-  nodupNat phi &&
-  phi.all (· < r + k) &&
-  let km := Kmask r k
-  (patGens pr).all fun g =>
-    let m := mapMask phi g
-    FiMasks.contains m ||
-    xs.any (fun a => FiMasks.any (fun b => ((km ||| a) ||| b) == m)) ||
-    xs.any (fun a => xs.any (fun a2 => ((km ||| a) ||| a2) == m))
-
-def checkFCut (r k : ℕ) (FiMasks allowedPrs : List ℕ) : FCutCert → Bool
-  | .d xs pr phi => checkDirect r k FiMasks allowedPrs xs pr phi
-  | .q xs pws =>
-    nodupNat xs && xs.all (· < 2 ^ r) &&
-    xs.all fun a => xs.all fun b =>
-      !(a < b) || pws.any fun (a', b', pr, phi) =>
-        a' == a && b' == b && checkDirect r k FiMasks allowedPrs [a, b] pr phi
-  | .t xs t3 inF pr =>
-    (pr == 12 || pr == 8) && allowedPrs.contains pr &&
-    nodupNat xs && xs.all (· < 2 ^ r) && nodupNat inF &&
-    t3 < 2 ^ (r + k) && popcount (r + k) t3 == 3 &&
-    let km := Kmask r k
-    inF.all (fun y => FiMasks.contains y && y < 2 ^ (r + k) && popcount (r + k) y == 4 && (y &&& t3) == t3) &&
-    xs.all (fun a => let x := km ||| a; popcount (r + k) x == 4 && (x &&& t3) == t3 && !inF.contains x)
-  | .v xs f5 inF =>
-    allowedPrs.contains 16 &&
-    nodupNat xs && xs.all (· < 2 ^ r) && nodupNat inF &&
-    f5 < 2 ^ (r + k) && popcount (r + k) f5 == 5 &&
-    let km := Kmask r k
-    inF.all (fun y => FiMasks.contains y && y < 2 ^ (r + k) && popcount (r + k) y == 4 && (y ||| f5) == f5) &&
-    xs.all (fun a => let x := km ||| a; popcount (r + k) x == 4 && (x ||| f5) == f5 && !inF.contains x)
-
-lemma checkDirect_sound {r k : ℕ} {F : Finset (Finset (Fin 12))}
-    (closed : IsUnionClosed F)
-    {e : Fin r ↪ Fin 12} {K : Finset (Fin 12)} (hk : K.card = k)
-    {e_ext : Fin (r + k) ↪ Fin 12}
-    (hlow : ∀ a < 2 ^ r, decode e_ext a = decode e a)
-    (hhi : ∀ a < 2 ^ r, decode e_ext (Kmask r k ||| a) = K ∪ decode e a)
-    {FiMasks allowedPrs : List ℕ}
-    (hFi : ∀ b ∈ FiMasks, b < 2 ^ r ∧ decode e b ∈ F)
-    (hNoPrev : ∀ pr ∈ allowedPrs, ¬ HasPattern F pr)
-    {v : ℕ → ℤ} (hv : ∀ a < 2 ^ r, v a = if K ∪ decode e a ∈ F then 1 else 0)
-    (hbit : ∀ i, v i = 0 ∨ v i = 1)
-    {xs : List ℕ} {pr : ℕ} {phi : List ℕ}
-    (hchk : checkDirect r k FiMasks allowedPrs xs pr phi = true) :
-    (∀ a ∈ xs, a < 2 ^ r) ∧ (xs.map v).sum ≤ (xs.length : ℤ) - 1 := by
-  simp only [checkDirect, Bool.and_eq_true, List.contains_eq_mem, List.all_eq_true,
-    decide_eq_true_eq, beq_iff_eq] at hchk
-  obtain ⟨⟨⟨⟨⟨⟨hpr, hnd_xs⟩, hxs_lt⟩, hphi_len⟩, hnd_phi⟩, hphi_lt⟩, hgens⟩ := hchk
-  refine ⟨hxs_lt, ?_⟩
-  by_contra! hgt
-  have hall1 : ∀ a ∈ xs, v a = 1 := all_one_of_sum_gt hbit hgt
-  have hmemF : ∀ a ∈ xs, K ∪ decode e a ∈ F := by
-    intro a ha
-    have h1 := hall1 a ha
-    rw [hv a (hxs_lt a ha)] at h1
-    split_ifs at h1 with h
-    · exact h
-    · omega
-  obtain ⟨e', he'⟩ := decode_comp_emb e_ext phi hphi_len (nodupNat_sound hnd_phi) hphi_lt
-  apply hNoPrev pr hpr
-  refine ⟨e', fun g hg => ?_⟩
-  rw [he' g]
-  have hm := hgens g hg
-  simp only [Bool.or_eq_true, List.contains_eq_mem, decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at hm
-  rcases hm with (h1 | ⟨a, ha, b, hb, hEq⟩) | ⟨a, ha, a2, ha2, hEq⟩
-  · have ⟨hblt, hbF⟩ := hFi _ h1
-    rw [hlow _ hblt]; exact hbF
-  · rw [← hEq, decode_or, hhi a (hxs_lt a ha), hlow b (hFi b hb).1]
-    exact closed _ (hmemF a ha) _ (hFi b hb).2
-  · rw [← hEq, Nat.or_assoc, ← Nat.or_assoc (Kmask r k) a, show (Kmask r k ||| a) ||| a2 = (Kmask r k ||| a) ||| (Kmask r k ||| a2) by
-      apply Nat.eq_of_testBit_eq; intro i; simp [Nat.testBit_or]; cases (Kmask r k).testBit i <;> cases a.testBit i <;> cases a2.testBit i <;> rfl]
-    rw [decode_or, hhi a (hxs_lt a ha), hhi a2 (hxs_lt a2 ha2)]
-    exact closed _ (hmemF a ha) _ (hmemF a2 ha2)
-
--- Helper: 3 or 4 distinct 4-sets containing a 3-set T gives HasPattern F 12 or HasPattern F 8
-lemma hasPattern_shareTriple {F : Finset (Finset (Fin 12))} {T : Finset (Fin 12)} (hT : T.card = 3)
-    {pr : ℕ} (hpr : pr = 12 ∨ pr = 8)
-    {S : Finset (Finset (Fin 12))} (hSF : S ⊆ F)
-    (hS4 : ∀ A ∈ S, A.card = 4 ∧ T ⊆ A)
-    (hScard : (if pr = 12 then 3 else 4) ≤ S.card) : HasPattern F pr := by
-  let ext := S.image (fun A => A \ T)
-  have h1 : ∀ A ∈ S, ∃ x, A \ T = {x} ∧ x ∉ T ∧ A = insert x T := by
-    intro A hA
-    have ⟨hA4, hTA⟩ := hS4 A hA
-    have hc : (A \ T).card = 1 := by rw [card_sdiff_of_subset hTA, hA4, hT]
-    obtain ⟨x, hx⟩ := card_eq_one.mp hc
-    have hxmem : x ∈ A \ T := hx ▸ mem_singleton_self x
-    have hxA : x ∈ A := (mem_sdiff.mp hxmem).1
-    have hxT : x ∉ T := (mem_sdiff.mp hxmem).2
-    have hEq : A = insert x T := by
-      ext y; constructor
-      · intro hy
-        by_cases hyT : y ∈ T
-        · exact mem_insert_of_mem hyT
-        · have : y ∈ A \ T := mem_sdiff.mpr ⟨hy, hyT⟩
-          rw [hx, mem_singleton] at this; exact mem_insert.mpr (Or.inl this)
-      · intro hy
-        rcases mem_insert.mp hy with rfl | hyT
-        · exact hxA
-        · exact hTA hyT
-    exact ⟨x, hx, hxT, hEq⟩
-  let pick (A : Finset (Fin 12)) : Fin 12 := if h : (A \ T).Nonempty then h.choose else 0
-  have hpick : ∀ A ∈ S, pick A ∉ T ∧ A = insert (pick A) T := by
-    intro A hA
-    obtain ⟨x, hx, hxT, hEq⟩ := h1 A hA
-    have hne : (A \ T).Nonempty := ⟨x, hx ▸ mem_singleton_self x⟩
-    have hch : pick A = x := by
-      simp only [pick, dif_pos hne]
-      exact mem_singleton.mp (hx ▸ hne.choose_spec)
-    rw [hch]; exact ⟨hxT, hEq⟩
-  have hinj : Set.InjOn pick (S : Set (Finset (Fin 12))) := by
-    intro A hA B hB hAB
-    rw [(hpick A hA).2, (hpick B hB).2, hAB]
-  let X := S.image pick
-  have hXcard : (if pr = 12 then 3 else 4) ≤ X.card := by
-    rw [card_image_of_injOn hinj]; exact hScard
-  have hXdisj : Disjoint T X := by
-    rw [Finset.disjoint_right]
-    intro x hx
-    obtain ⟨A, hA, rfl⟩ := mem_image.mp hx
-    exact (hpick A hA).1
-  have hXmem : ∀ x ∈ X, insert x T ∈ F := by
-    intro x hx
-    obtain ⟨A, hA, rfl⟩ := mem_image.mp hx
-    rw [← (hpick A hA).2]; exact hSF hA
-  let eTeq : Fin 3 ≃ ↥T := (Fintype.equivFinOfCardEq (show Fintype.card ↥T = 3 by rw [Fintype.card_coe]; exact hT)).symm
-  let eT : Fin 3 ↪ Fin 12 := ⟨fun i => (eTeq i).val, fun a b h => eTeq.injective (Subtype.ext h)⟩
-  have heT : univ.map eT = T := by
-    ext x; simp only [mem_map, mem_univ, true_and]
-    constructor
-    · rintro ⟨i, rfl⟩; exact (eTeq i).property
-    · intro hx; exact ⟨eTeq.symm ⟨x, hx⟩, congrArg Subtype.val (eTeq.apply_symm_apply ⟨x, hx⟩)⟩
-  rcases hpr with rfl | rfl
-  · simp only [↓reduceIte] at hXcard
-    obtain ⟨X3, hX3sub, hX3card⟩ := exists_subset_card_eq hXcard
-    let eX3 : Fin 3 ≃ ↥X3 := (Fintype.equivFinOfCardEq (show Fintype.card ↥X3 = 3 by rw [Fintype.card_coe]; exact hX3card)).symm
-    let f : Fin 6 → Fin 12 := fun i =>
-      if h : i.val < 3 then eT ⟨i.val, h⟩ else (eX3 ⟨i.val - 3, by omega⟩).val
-    have hf_inj : Function.Injective f := by
-      intro a b hab
-      simp only [f] at hab
-      split_ifs at hab with ha hb hb
-      · have hv : a.val = b.val := congrArg (Fin.val : Fin 3 → ℕ) (eT.injective hab)
-        exact Fin.ext hv
-      · exfalso
-        have h1 : eT ⟨a.val, ha⟩ ∈ T := heT ▸ mem_map.mpr ⟨_, mem_univ _, rfl⟩
-        have h2 : eT ⟨a.val, ha⟩ ∈ X := hX3sub (hab ▸ (eX3 _).property)
-        exact Finset.disjoint_left.mp hXdisj h1 h2
-      · exfalso
-        have h1 : eT ⟨b.val, hb⟩ ∈ T := heT ▸ mem_map.mpr ⟨_, mem_univ _, rfl⟩
-        have h2 : eT ⟨b.val, hb⟩ ∈ X := hX3sub (hab.symm ▸ (eX3 _).property)
-        exact Finset.disjoint_left.mp hXdisj h1 h2
-      · have hv : a.val - 3 = b.val - 3 := congrArg Fin.val (eX3.injective (Subtype.ext hab))
-        exact Fin.ext (by omega)
-    let emb : Fin 6 ↪ Fin 12 := ⟨f, hf_inj⟩
-    have hdec : ∀ j : Fin 3, decode emb (7 ||| (1 <<< (3 + j.val))) = insert (eX3 j).val T := by
-      intro j
-      ext x
-      simp only [decode, mem_map, mem_filter, mem_univ, true_and, mem_insert,
-        Nat.testBit_or, Bool.or_eq_true, testBit_one_shl, decide_eq_true_eq]
-      constructor
-      · rintro ⟨i, hi | hi, rfl⟩
-        · right
-          have hlt : i.val < 3 := by
-            by_contra hge
-            have := Nat.testBit_lt_two_pow (lt_of_lt_of_le (show 7 < 2 ^ 3 by decide) (Nat.pow_le_pow_right (by omega) (by omega : 3 ≤ i.val)))
-            rw [this] at hi; cases hi
-          change f i ∈ T
-          simp only [f, dif_pos hlt]
-          exact heT ▸ mem_map.mpr ⟨⟨i.val, hlt⟩, mem_univ _, rfl⟩
-        · left
-          have hge : ¬ i.val < 3 := by omega
-          change f i = (eX3 j).val
-          simp only [f, dif_neg hge]
-          have hj : (⟨i.val - 3, by omega⟩ : Fin 3) = j := Fin.ext (by dsimp; omega)
-          rw [hj]
-      · rintro (rfl | hxT)
-        · refine ⟨⟨3 + j.val, by omega⟩, Or.inr rfl, ?_⟩
-          change f ⟨3 + j.val, by omega⟩ = (eX3 j).val
-          simp only [f, dif_neg (show ¬ (3 + j.val < 3) by omega)]
-          have hj : (⟨3 + j.val - 3, by omega⟩ : Fin 3) = j := Fin.ext (by dsimp; omega)
-          rw [hj]
-        · rw [← heT, mem_map] at hxT
-          obtain ⟨i, _, rfl⟩ := hxT
-          refine ⟨⟨i.val, by omega⟩, Or.inl ?_, ?_⟩
-          · change (7 : ℕ).testBit i.val = true; fin_cases i <;> rfl
-          · change f ⟨i.val, by omega⟩ = eT i; simp only [f, dif_pos i.isLt]
-    dsimp only [HasPattern, patR, patGens]
-    refine ⟨emb, fun g hg => ?_⟩
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
-    rcases hg with rfl | rfl | rfl
-    · rw [show (15 : ℕ) = 7 ||| (1 <<< (3 + (0 : Fin 3).val)) by rfl, hdec]
-      exact hXmem _ (hX3sub (eX3 0).property)
-    · rw [show (23 : ℕ) = 7 ||| (1 <<< (3 + (1 : Fin 3).val)) by rfl, hdec]
-      exact hXmem _ (hX3sub (eX3 1).property)
-    · rw [show (39 : ℕ) = 7 ||| (1 <<< (3 + (2 : Fin 3).val)) by rfl, hdec]
-      exact hXmem _ (hX3sub (eX3 2).property)
-  · simp only [show (8 : ℕ) ≠ 12 by decide, ↓reduceIte] at hXcard
-    obtain ⟨X4, hX4sub, hX4card⟩ := exists_subset_card_eq hXcard
-    let eX4 : Fin 4 ≃ ↥X4 := (Fintype.equivFinOfCardEq (show Fintype.card ↥X4 = 4 by rw [Fintype.card_coe]; exact hX4card)).symm
-    let f : Fin 7 → Fin 12 := fun i =>
-      if h : i.val < 3 then eT ⟨i.val, h⟩ else (eX4 ⟨i.val - 3, by omega⟩).val
-    have hf_inj : Function.Injective f := by
-      intro a b hab
-      simp only [f] at hab
-      split_ifs at hab with ha hb hb
-      · have hv : a.val = b.val := congrArg (Fin.val : Fin 3 → ℕ) (eT.injective hab)
-        exact Fin.ext hv
-      · exfalso
-        have h1 : eT ⟨a.val, ha⟩ ∈ T := heT ▸ mem_map.mpr ⟨_, mem_univ _, rfl⟩
-        have h2 : eT ⟨a.val, ha⟩ ∈ X := hX4sub (hab ▸ (eX4 _).property)
-        exact Finset.disjoint_left.mp hXdisj h1 h2
-      · exfalso
-        have h1 : eT ⟨b.val, hb⟩ ∈ T := heT ▸ mem_map.mpr ⟨_, mem_univ _, rfl⟩
-        have h2 : eT ⟨b.val, hb⟩ ∈ X := hX4sub (hab.symm ▸ (eX4 _).property)
-        exact Finset.disjoint_left.mp hXdisj h1 h2
-      · have hv : a.val - 3 = b.val - 3 := congrArg Fin.val (eX4.injective (Subtype.ext hab))
-        exact Fin.ext (by omega)
-    let emb : Fin 7 ↪ Fin 12 := ⟨f, hf_inj⟩
-    have hdec : ∀ j : Fin 4, decode emb (7 ||| (1 <<< (3 + j.val))) = insert (eX4 j).val T := by
-      intro j
-      ext x
-      simp only [decode, mem_map, mem_filter, mem_univ, true_and, mem_insert,
-        Nat.testBit_or, Bool.or_eq_true, testBit_one_shl, decide_eq_true_eq]
-      constructor
-      · rintro ⟨i, hi | hi, rfl⟩
-        · right
-          have hlt : i.val < 3 := by
-            by_contra hge
-            have := Nat.testBit_lt_two_pow (lt_of_lt_of_le (show 7 < 2 ^ 3 by decide) (Nat.pow_le_pow_right (by omega) (by omega : 3 ≤ i.val)))
-            rw [this] at hi; cases hi
-          change f i ∈ T
-          simp only [f, dif_pos hlt]
-          exact heT ▸ mem_map.mpr ⟨⟨i.val, hlt⟩, mem_univ _, rfl⟩
-        · left
-          have hge : ¬ i.val < 3 := by omega
-          change f i = (eX4 j).val
-          simp only [f, dif_neg hge]
-          have hj : (⟨i.val - 3, by omega⟩ : Fin 4) = j := Fin.ext (by dsimp; omega)
-          rw [hj]
-      · rintro (rfl | hxT)
-        · refine ⟨⟨3 + j.val, by omega⟩, Or.inr rfl, ?_⟩
-          change f ⟨3 + j.val, by omega⟩ = (eX4 j).val
-          simp only [f, dif_neg (show ¬ (3 + j.val < 3) by omega)]
-          have hj : (⟨3 + j.val - 3, by omega⟩ : Fin 4) = j := Fin.ext (by dsimp; omega)
-          rw [hj]
-        · rw [← heT, mem_map] at hxT
-          obtain ⟨i, _, rfl⟩ := hxT
-          refine ⟨⟨i.val, by omega⟩, Or.inl ?_, ?_⟩
-          · change (7 : ℕ).testBit i.val = true; fin_cases i <;> rfl
-          · change f ⟨i.val, by omega⟩ = eT i; simp only [f, dif_pos i.isLt]
-    dsimp only [HasPattern, patR, patGens]
-    refine ⟨emb, fun g hg => ?_⟩
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
-    rcases hg with rfl | rfl | rfl | rfl
-    · rw [show (15 : ℕ) = 7 ||| (1 <<< (3 + (0 : Fin 4).val)) by rfl, hdec]
-      exact hXmem _ (hX4sub (eX4 0).property)
-    · rw [show (23 : ℕ) = 7 ||| (1 <<< (3 + (1 : Fin 4).val)) by rfl, hdec]
-      exact hXmem _ (hX4sub (eX4 1).property)
-    · rw [show (39 : ℕ) = 7 ||| (1 <<< (3 + (2 : Fin 4).val)) by rfl, hdec]
-      exact hXmem _ (hX4sub (eX4 2).property)
-    · rw [show (71 : ℕ) = 7 ||| (1 <<< (3 + (3 : Fin 4).val)) by rfl, hdec]
-      exact hXmem _ (hX4sub (eX4 3).property)
-
--- Helper: 3 distinct 4-subsets of a 5-set U gives HasPattern F 16!
-lemma hasPattern_inFive {F : Finset (Finset (Fin 12))} {U : Finset (Fin 12)} (hU : U.card = 5)
-    {S : Finset (Finset (Fin 12))} (hSF : S ⊆ F)
-    (hS4 : ∀ A ∈ S, A.card = 4 ∧ A ⊆ U) (hScard : 3 ≤ S.card) : HasPattern F 16 := by
-  let pick (A : Finset (Fin 12)) : Fin 12 := if h : (U \ A).Nonempty then h.choose else 0
-  have hpick : ∀ A ∈ S, pick A ∈ U ∧ A = U.erase (pick A) := by
-    intro A hA
-    have ⟨hA4, hAU⟩ := hS4 A hA
-    have hc : (U \ A).card = 1 := by rw [card_sdiff_of_subset hAU, hU, hA4]
-    obtain ⟨x, hx⟩ := card_eq_one.mp hc
-    have hne : (U \ A).Nonempty := ⟨x, hx ▸ mem_singleton_self x⟩
-    have hch : pick A = x := by simp only [pick, dif_pos hne]; exact mem_singleton.mp (hx ▸ hne.choose_spec)
-    have hxU : x ∈ U := (mem_sdiff.mp (hx ▸ mem_singleton_self x)).1
-    have hxA : x ∉ A := (mem_sdiff.mp (hx ▸ mem_singleton_self x)).2
-    have hEq : A = U.erase x := by
-      ext y; simp only [mem_erase]
-      constructor
-      · intro hy; exact ⟨fun h => hxA (h ▸ hy), hAU hy⟩
-      · rintro ⟨hne, hyU⟩
-        by_contra hyA
-        have : y ∈ U \ A := mem_sdiff.mpr ⟨hyU, hyA⟩
-        rw [hx, mem_singleton] at this; exact hne this
-    rw [hch]; exact ⟨hxU, hEq⟩
-  have hinj : Set.InjOn pick (S : Set (Finset (Fin 12))) := by
-    intro A hA B hB hAB; rw [(hpick A hA).2, (hpick B hB).2, hAB]
-  let X := S.image pick
-  have hXsub : X ⊆ U := by
-    intro x hx; obtain ⟨A, hA, rfl⟩ := mem_image.mp hx; exact (hpick A hA).1
-  have hXcard : 3 ≤ X.card := by rw [card_image_of_injOn hinj]; exact hScard
-  obtain ⟨X3, hX3sub, hX3card⟩ := exists_subset_card_eq hXcard
-  have hX3U : X3 ⊆ U := hX3sub.trans hXsub
-  have hRcard : (U \ X3).card = 2 := by rw [card_sdiff_of_subset hX3U, hU, hX3card]
-  let eR : Fin 2 ≃ ↥(U \ X3) := (Fintype.equivFinOfCardEq (show Fintype.card ↥(U \ X3) = 2 by rw [Fintype.card_coe]; exact hRcard)).symm
-  let eX : Fin 3 ≃ ↥X3 := (Fintype.equivFinOfCardEq (show Fintype.card ↥X3 = 3 by rw [Fintype.card_coe]; exact hX3card)).symm
-  let f : Fin 5 → Fin 12 := fun i =>
-    if h : i.val < 2 then (eR ⟨i.val, h⟩).val else (eX ⟨i.val - 2, by omega⟩).val
-  have hf_inj : Function.Injective f := by
-    intro a b hab
-    simp only [f] at hab
-    split_ifs at hab with ha hb hb
-    · have hv : a.val = b.val := congrArg (Fin.val : Fin 2 → ℕ) (eR.injective (Subtype.ext hab))
-      exact Fin.ext hv
-    · exfalso; exact (mem_sdiff.mp (eR _).property).2 (hab ▸ (eX _).property)
-    · exfalso; exact (mem_sdiff.mp (eR _).property).2 (hab.symm ▸ (eX _).property)
-    · have hv : a.val - 2 = b.val - 2 := congrArg Fin.val (eX.injective (Subtype.ext hab))
-      exact Fin.ext (by omega)
-  let emb : Fin 5 ↪ Fin 12 := ⟨f, hf_inj⟩
-  have hsurj : univ.map emb = U := by
-    ext x
-    simp only [mem_map, mem_univ, true_and]
-    constructor
-    · rintro ⟨i, rfl⟩
-      change f i ∈ U
-      simp only [f]; split_ifs
-      · exact (mem_sdiff.mp (eR _).property).1
-      · exact hX3U (eX _).property
-    · intro hxU
-      by_cases hxX : x ∈ X3
-      · let j : Fin 3 := eX.symm ⟨x, hxX⟩
-        refine ⟨⟨2 + j.val, by omega⟩, ?_⟩
-        change f ⟨2 + j.val, by omega⟩ = x
-        simp only [f, dif_neg (show ¬ (2 + j.val < 2) by omega)]
-        have hj : (⟨2 + j.val - 2, by omega⟩ : Fin 3) = j := Fin.ext (by dsimp; omega)
-        rw [hj]; exact congrArg Subtype.val (eX.apply_symm_apply ⟨x, hxX⟩)
-      · let j : Fin 2 := eR.symm ⟨x, mem_sdiff.mpr ⟨hxU, hxX⟩⟩
-        refine ⟨⟨j.val, by omega⟩, ?_⟩
-        change f ⟨j.val, by omega⟩ = x
-        simp only [f, dif_pos j.isLt]
-        exact congrArg Subtype.val (eR.apply_symm_apply ⟨x, mem_sdiff.mpr ⟨hxU, hxX⟩⟩)
-  have hf_ge : ∀ j : Fin 3, emb ⟨2 + j.val, by omega⟩ = (eX j).val := by
-    intro j
-    change f ⟨2 + j.val, by omega⟩ = (eX j).val
-    simp only [f, dif_neg (show ¬ (2 + j.val < 2) by omega)]
-    have hj : (⟨2 + j.val - 2, by omega⟩ : Fin 3) = j := Fin.ext (by dsimp; omega)
-    rw [hj]
-  have hErase : ∀ j : Fin 3, decode emb (31 ^^^ (1 <<< (2 + j.val))) = U.erase (eX j).val := by
-    intro j
-    ext x
-    simp only [decode, mem_map, mem_filter, mem_univ, true_and, mem_erase]
-    constructor
-    · rintro ⟨i, hi, rfl⟩
-      have hne : i.val ≠ 2 + j.val := by
-        intro h; rw [h, Nat.testBit_xor, testBit_one_shl] at hi
-        have h31 : (31 : ℕ).testBit (2 + j.val) = true := by fin_cases j <;> decide
-        simp [h31] at hi
-      refine ⟨?_, hsurj ▸ mem_map.mpr ⟨i, mem_univ _, rfl⟩⟩
-      intro heq
-      have hi' : i = ⟨2 + j.val, by omega⟩ := emb.injective (by rw [heq, hf_ge j])
-      exact hne (congrArg Fin.val hi')
-    · rintro ⟨hne, hxU⟩
-      rw [← hsurj, mem_map] at hxU
-      obtain ⟨i, _, rfl⟩ := hxU
-      refine ⟨i, ?_, rfl⟩
-      have hne_i : i.val ≠ 2 + j.val := by
-        intro h; apply hne
-        have hi' : i = ⟨2 + j.val, by omega⟩ := Fin.ext h
-        rw [hi', hf_ge j]
-      rw [Nat.testBit_xor, testBit_one_shl]
-      have h31 : (31 : ℕ).testBit i.val = true := by fin_cases i <;> decide
-      simp [h31, show (2 + j.val = i.val) ↔ False by simp [hne_i.symm]]
-  have hErMem : ∀ j : Fin 3, U.erase (eX j).val ∈ F := by
-    intro j
-    have hxX : (eX j).val ∈ X := hX3sub (eX j).property
-    obtain ⟨A, hA, hAp⟩ := mem_image.mp hxX
-    rw [← hAp, ← (hpick A hA).2]; exact hSF hA
-  dsimp only [HasPattern, patR, patGens]
-  refine ⟨emb, fun g hg => ?_⟩
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
-  rcases hg with rfl | rfl | rfl
-  · rw [show (15 : ℕ) = 31 ^^^ (1 <<< (2 + (2 : Fin 3).val)) by rfl, hErase]
-    exact hErMem 2
-  · rw [show (23 : ℕ) = 31 ^^^ (1 <<< (2 + (1 : Fin 3).val)) by rfl, hErase]
-    exact hErMem 1
-  · rw [show (27 : ℕ) = 31 ^^^ (1 <<< (2 + (0 : Fin 3).val)) by rfl, hErase]
-    exact hErMem 0
-
-lemma checkFCut_sound {r k : ℕ} {F : Finset (Finset (Fin 12))}
-    (closed : IsUnionClosed F)
-    {e : Fin r ↪ Fin 12} {K : Finset (Fin 12)} (hk : K.card = k)
-    {e_ext : Fin (r + k) ↪ Fin 12}
-    (hlow : ∀ a < 2 ^ r, decode e_ext a = decode e a)
-    (hhi : ∀ a < 2 ^ r, decode e_ext (Kmask r k ||| a) = K ∪ decode e a)
-    {FiMasks allowedPrs : List ℕ}
-    (hFi : ∀ b ∈ FiMasks, b < 2 ^ r ∧ decode e b ∈ F)
-    (hNoPrev : ∀ pr ∈ allowedPrs, ¬ HasPattern F pr)
-    {v : ℕ → ℤ} (hv : ∀ a < 2 ^ r, v a = if K ∪ decode e a ∈ F then 1 else 0)
-    (hbit : ∀ i, v i = 0 ∨ v i = 1)
-    (fc : FCutCert)
-    (hchk : checkFCut r k FiMasks allowedPrs fc = true) :
-    (∀ a ∈ fc.toPair.1, a < 2 ^ r) ∧ (fc.toPair.1.map v).sum ≤ fc.toPair.2 := by
-  cases fc with
-  | d xs pr phi =>
-    exact checkDirect_sound closed hk hlow hhi hFi hNoPrev hv hbit hchk
-  | q xs pws =>
-    simp only [checkFCut, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-      decide_eq_true_eq, decide_eq_false_iff_not, List.any_eq_true, beq_iff_eq] at hchk
-    obtain ⟨⟨hnd, hlt⟩, hpairs⟩ := hchk
-    simp only [FCutCert.toPair]
-    refine ⟨hlt, ?_⟩
-    by_contra! hgt
-    obtain ⟨a, ha, b, hb, hab, hva, hvb⟩ := two_ones_of_sum_ge_two (nodupNat_sound hnd) hbit (by omega)
-    rcases hpairs a ha b hb with hnot | ⟨⟨a', b', pr, phi⟩, _, hpw⟩
-    · exact hnot hab
-    · dsimp only at hpw
-      obtain ⟨⟨ha', hb'⟩, hdir⟩ := hpw
-      have ⟨_, hle⟩ := checkDirect_sound closed hk hlow hhi hFi hNoPrev hv hbit hdir
-      simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, List.length_cons, List.length_nil] at hle
-      omega
-  | t xs t3 inF pr =>
-    simp only [checkFCut, Bool.and_eq_true, Bool.or_eq_true, List.contains_eq_mem, List.all_eq_true,
-      decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true', decide_eq_false_iff_not] at hchk
-    obtain ⟨⟨⟨⟨⟨⟨⟨hpr, hpr_mem⟩, hnd_xs⟩, hlt_xs⟩, hnd_inF⟩, ht3_lt⟩, ht3_c⟩, ⟨hinF, hxs⟩⟩ := hchk
-    simp only [FCutCert.toPair]
-    refine ⟨hlt_xs, ?_⟩
-    by_contra! hgt
-    let xs1 := xs.filter (fun a => decide (v a = 1))
-    have hxs1_len : (xs1.length : ℤ) = (xs.map v).sum := filter_ones_length hbit
-    have hxs1_nd : xs1.Nodup := (nodupNat_sound hnd_xs).filter _
-    let ms1 := xs1.map (fun a => Kmask r k ||| a)
-    have hKmask_lt : ∀ a < 2 ^ r, Kmask r k ||| a < 2 ^ (r + k) := by
-      intro a ha
-      apply lor_lt_two_pow
-      · simp only [Kmask, Nat.shiftLeft_eq, one_mul]
-        have : (2 ^ k - 1) * 2 ^ r < 2 ^ k * 2 ^ r := Nat.mul_lt_mul_of_pos_right (Nat.sub_lt (Nat.two_pow_pos k) (by omega)) (Nat.two_pow_pos r)
-        rw [pow_add, Nat.mul_comm (2 ^ r)]; exact this
-      · exact lt_of_lt_of_le ha (Nat.pow_le_pow_right (by omega) (Nat.le_add_right r k))
-    have hms1_inj : ∀ a < 2 ^ r, ∀ b < 2 ^ r, (Kmask r k ||| a) = (Kmask r k ||| b) → a = b := by
-      intro a ha b hb heq
-      apply Nat.eq_of_testBit_eq; intro i
-      by_cases hi : i < r
-      · have h := congrArg (fun n => n.testBit i) heq
-        simp only [Nat.testBit_or, Kmask, Nat.testBit_shiftLeft, show ¬ (r ≤ i) by omega, decide_false, Bool.false_and, Bool.false_or] at h
-        exact h
-      · rw [Nat.testBit_lt_two_pow (lt_of_lt_of_le ha (Nat.pow_le_pow_right (by omega) (by omega : r ≤ i))),
-            Nat.testBit_lt_two_pow (lt_of_lt_of_le hb (Nat.pow_le_pow_right (by omega) (by omega : r ≤ i)))]
-    have hms1_nd : ms1.Nodup := by
-      rw [List.nodup_map_iff_inj_on hxs1_nd]
-      intro a ha b hb heq
-      exact hms1_inj a (hlt_xs a (List.mem_of_mem_filter ha)) b (hlt_xs b (List.mem_of_mem_filter hb)) heq
-    let allM := inF ++ ms1
-    have hallM_nd : allM.Nodup := by
-      rw [List.nodup_append]
-      refine ⟨nodupNat_sound hnd_inF, hms1_nd, ?_⟩
-      intro y hy z hz heq
-      obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hz
-      have hxa := (hxs a (List.mem_of_mem_filter ha)).2
-      exact hxa (heq ▸ hy)
-    let S := allM.toFinset.image (decode e_ext)
-    have hallM_lt : ∀ m ∈ allM, m < 2 ^ (r + k) := by
-      intro m hm
-      rcases List.mem_append.mp hm with hm | hm
-      · exact (hinF m hm).1.1.2
-      · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hm
-        exact hKmask_lt a (hlt_xs a (List.mem_of_mem_filter ha))
-    have hScard : S.card = allM.length := by
-      rw [card_image_of_injOn, List.toFinset_card_of_nodup hallM_nd]
-      intro m₁ hm₁ m₂ hm₂ heq
-      exact decode_inj e_ext (hallM_lt m₁ (List.mem_toFinset.mp hm₁)) (hallM_lt m₂ (List.mem_toFinset.mp hm₂)) heq
-    have hSF : S ⊆ F := by
-      intro A hA
-      obtain ⟨m, hm, rfl⟩ := mem_image.mp hA
-      rcases List.mem_append.mp (List.mem_toFinset.mp hm) with hm | hm
-      · have hFi_m := hFi m (hinF m hm).1.1.1
-        rw [hlow m hFi_m.1]; exact hFi_m.2
-      · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hm
-        have ha_xs : a ∈ xs := List.mem_of_mem_filter ha
-        have hv1 : v a = 1 := of_decide_eq_true (List.mem_filter.mp ha).2
-        rw [hhi a (hlt_xs a ha_xs)]
-        rw [hv a (hlt_xs a ha_xs)] at hv1
-        split_ifs at hv1 with h; exact h; omega
-    have hS4 : ∀ A ∈ S, A.card = 4 ∧ decode e_ext t3 ⊆ A := by
-      intro A hA
-      obtain ⟨m, hm, rfl⟩ := mem_image.mp hA
-      rcases List.mem_append.mp (List.mem_toFinset.mp hm) with hm | hm
-      · have h := hinF m hm
-        exact ⟨by rw [decode_card, h.1.2], decode_subset_of_and e_ext h.2⟩
-      · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hm
-        have h := hxs a (List.mem_of_mem_filter ha)
-        exact ⟨by rw [decode_card, h.1.1], decode_subset_of_and e_ext h.1.2⟩
-    have hScard_ge : (if pr = 12 then 3 else 4) ≤ S.card := by
-      rw [hScard, List.length_append, List.length_map]
-      rcases hpr with rfl | rfl <;> simp at hgt ⊢ <;> omega
-    exact hNoPrev pr hpr_mem (hasPattern_shareTriple (by rw [decode_card, ht3_c]) hpr hSF hS4 hScard_ge)
-  | v xs f5 inF =>
-    simp only [checkFCut, Bool.and_eq_true, List.contains_eq_mem, List.all_eq_true,
-      decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true', decide_eq_false_iff_not] at hchk
-    obtain ⟨⟨⟨⟨⟨⟨h16, hnd_xs⟩, hlt_xs⟩, hnd_inF⟩, hf5_lt⟩, hf5_c⟩, ⟨hinF, hxs⟩⟩ := hchk
-    simp only [FCutCert.toPair]
-    refine ⟨hlt_xs, ?_⟩
-    by_contra! hgt
-    let xs1 := xs.filter (fun a => decide (v a = 1))
-    have hxs1_len : (xs1.length : ℤ) = (xs.map v).sum := filter_ones_length hbit
-    have hxs1_nd : xs1.Nodup := (nodupNat_sound hnd_xs).filter _
-    let ms1 := xs1.map (fun a => Kmask r k ||| a)
-    have hKmask_lt : ∀ a < 2 ^ r, Kmask r k ||| a < 2 ^ (r + k) := by
-      intro a ha
-      apply lor_lt_two_pow
-      · simp only [Kmask, Nat.shiftLeft_eq, one_mul]
-        have : (2 ^ k - 1) * 2 ^ r < 2 ^ k * 2 ^ r := Nat.mul_lt_mul_of_pos_right (Nat.sub_lt (Nat.two_pow_pos k) (by omega)) (Nat.two_pow_pos r)
-        rw [pow_add, Nat.mul_comm (2 ^ r)]; exact this
-      · exact lt_of_lt_of_le ha (Nat.pow_le_pow_right (by omega) (Nat.le_add_right r k))
-    have hms1_inj : ∀ a < 2 ^ r, ∀ b < 2 ^ r, (Kmask r k ||| a) = (Kmask r k ||| b) → a = b := by
-      intro a ha b hb heq
-      apply Nat.eq_of_testBit_eq; intro i
-      by_cases hi : i < r
-      · have h := congrArg (fun n => n.testBit i) heq
-        simp only [Nat.testBit_or, Kmask, Nat.testBit_shiftLeft, show ¬ (r ≤ i) by omega, decide_false, Bool.false_and, Bool.false_or] at h
-        exact h
-      · rw [Nat.testBit_lt_two_pow (lt_of_lt_of_le ha (Nat.pow_le_pow_right (by omega) (by omega : r ≤ i))),
-            Nat.testBit_lt_two_pow (lt_of_lt_of_le hb (Nat.pow_le_pow_right (by omega) (by omega : r ≤ i)))]
-    have hms1_nd : ms1.Nodup := by
-      rw [List.nodup_map_iff_inj_on hxs1_nd]
-      intro a ha b hb heq
-      exact hms1_inj a (hlt_xs a (List.mem_of_mem_filter ha)) b (hlt_xs b (List.mem_of_mem_filter hb)) heq
-    let allM := inF ++ ms1
-    have hallM_nd : allM.Nodup := by
-      rw [List.nodup_append]
-      refine ⟨nodupNat_sound hnd_inF, hms1_nd, ?_⟩
-      intro y hy z hz heq
-      obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hz
-      exact (hxs a (List.mem_of_mem_filter ha)).2 (heq ▸ hy)
-    let S := allM.toFinset.image (decode e_ext)
-    have hallM_lt : ∀ m ∈ allM, m < 2 ^ (r + k) := by
-      intro m hm
-      rcases List.mem_append.mp hm with hm | hm
-      · exact (hinF m hm).1.1.2
-      · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hm
-        exact hKmask_lt a (hlt_xs a (List.mem_of_mem_filter ha))
-    have hScard : S.card = allM.length := by
-      rw [card_image_of_injOn, List.toFinset_card_of_nodup hallM_nd]
-      intro m₁ hm₁ m₂ hm₂ heq
-      exact decode_inj e_ext (hallM_lt m₁ (List.mem_toFinset.mp hm₁)) (hallM_lt m₂ (List.mem_toFinset.mp hm₂)) heq
-    have hSF : S ⊆ F := by
-      intro A hA
-      obtain ⟨m, hm, rfl⟩ := mem_image.mp hA
-      rcases List.mem_append.mp (List.mem_toFinset.mp hm) with hm | hm
-      · have hFi_m := hFi m (hinF m hm).1.1.1
-        rw [hlow m hFi_m.1]; exact hFi_m.2
-      · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hm
-        have ha_xs : a ∈ xs := List.mem_of_mem_filter ha
-        have hv1 : v a = 1 := of_decide_eq_true (List.mem_filter.mp ha).2
-        rw [hhi a (hlt_xs a ha_xs)]
-        rw [hv a (hlt_xs a ha_xs)] at hv1
-        split_ifs at hv1 with h; exact h; omega
-    have hS4 : ∀ A ∈ S, A.card = 4 ∧ A ⊆ decode e_ext f5 := by
-      intro A hA
-      obtain ⟨m, hm, rfl⟩ := mem_image.mp hA
-      rcases List.mem_append.mp (List.mem_toFinset.mp hm) with hm | hm
-      · have h := hinF m hm
-        exact ⟨by rw [decode_card, h.1.2], decode_subset_of_or e_ext h.2⟩
-      · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hm
-        have h := hxs a (List.mem_of_mem_filter ha)
-        exact ⟨by rw [decode_card, h.1.1], decode_subset_of_or e_ext h.1.2⟩
-    have hScard_ge : 3 ≤ S.card := by
-      rw [hScard, List.length_append, List.length_map]
-      omega
-    exact hNoPrev 16 h16 (hasPattern_inFive (by rw [decode_card, hf5_c]) hSF hS4 hScard_ge)
-
--- ============================================================================
--- Section 4: Generalized Weighted Fiber Assembly
--- ============================================================================
-
-def maskWeight (r : ℕ) (w : Fin r → ℕ) (m : ℕ) : ℕ :=
-  ∑ i : Fin r, if m.testBit i.val then w i else 0
-
-def maskWeightFast : List ℕ → ℕ → ℕ
-  | [], _ => 0
-  | w0 :: ws, m => (if m % 2 = 1 then w0 else 0) + maskWeightFast ws (m / 2)
-
-lemma maskWeight_eq_fast (ws : List ℕ) (m : ℕ) :
-    maskWeight ws.length (fun i => ws[i]) m = maskWeightFast ws m := by
-  induction ws generalizing m with
-  | nil => simp [maskWeight, maskWeightFast]
-  | cons w0 tl ih =>
-    simp only [List.length_cons, maskWeight, maskWeightFast]
-    rw [Fin.sum_univ_succ]
-    have h0 : m.testBit 0 = decide (m % 2 = 1) := Nat.testBit_zero m
-    have hhead : (if m.testBit (0 : Fin (tl.length + 1)).val = true then (w0 :: tl)[(0 : Fin (tl.length + 1))] else 0) =
-        if m % 2 = 1 then w0 else 0 := by
-      change (if m.testBit 0 = true then w0 else 0) = _
-      rw [h0]; by_cases hm : m % 2 = 1 <;> simp [hm]
-    rw [hhead, ← ih (m / 2), maskWeight]
+    · rintro ⟨x, hbit, hfx⟩
+      exact ⟨x.val, x.isLt, hbit, congrArg Fin.val hfx⟩
+    · rintro ⟨i, hi, hbit, hp⟩
+      exact ⟨⟨i, hi⟩, hbit, Fin.ext hp⟩
+  obtain ⟨eK, eqK⟩ := FranklGlobal.coordinates K hk
+  have disj : Disjoint (univ.map e) (univ.map eK) := by
+    rw [eqK]
+    exact disjoint_sdiff_self_right.mono_right sub
+  obtain ⟨ec, hec1, hec2⟩ := comb_embedding e eK disj
+  apply hno
+  let g : Fin bj ↪ Fin (b + k) := ⟨f, hinj⟩
+  refine ⟨g.trans ec, ?_⟩
+  intro mj hmj
+  have hmap : (decode bj mj).map (g.trans ec) = ((decode bj mj).image f).map ec := by
+    rw [← map_map]
     congr 1
-    apply sum_congr rfl
-    intro i _
-    have hbit : m.testBit (i.succ).val = (m / 2).testBit i.val := by
-      rw [Fin.val_succ, Nat.testBit_succ, Nat.testBit_div_two]
-    rw [hbit]
-    simp [List.getElem_cons_succ]
+    ext x
+    simp [g]
+  rw [hmap]
+  have hmj' := hmjAll mj hmj
+  rw [Bool.or_eq_true] at hmj'
+  rcases hmj' with h1 | h2
+  · rw [Bool.and_eq_true, ltNat_eq] at h1
+    have hmLt : imgBits bj mj p < 1 <<< b := h1.1
+    have hmF : (decode b (imgBits bj mj p)).map e ∈ F := hGenF _ hmLt h1.2
+    have hset : (decode bj mj).image f = (decode b (imgBits bj mj p)).map (Fin.castAddEmb k) := by
+      ext a
+      rw [himg mj a]
+      by_cases hab : a.val < b
+      · constructor
+        · intro hbit
+          exact mem_map.mpr ⟨⟨a.val, hab⟩, mem_filter.mpr ⟨mem_univ _, hbit⟩, Fin.ext rfl⟩
+        · intro ha
+          obtain ⟨x, hx, heqx⟩ := mem_map.mp ha
+          have hval : x.val = a.val := congrArg Fin.val heqx
+          simp only [decode, mem_filter, mem_univ, true_and] at hx
+          exact hval ▸ hx
+      · rw [testBit_false_of_lt_shift hmLt (by omega)]
+        simp only [Bool.false_eq_true, false_iff]
+        intro ha
+        obtain ⟨x, _, heqx⟩ := mem_map.mp ha
+        have hval : x.val = a.val := congrArg Fin.val heqx
+        exact hab (hval ▸ x.isLt)
+    rw [hset, map_map, hec1]
+    exact hmF
+  · obtain ⟨u, hu, him⟩ := anyOrEq_true h2
+    have _ := hSLt u hu
+    have hset : (decode bj mj).image f =
+        (univ : Finset (Fin k)).map (Fin.natAddEmb b) ∪ (decode b u).map (Fin.castAddEmb k) := by
+      ext a
+      rw [himg mj a, him, Nat.testBit_lor, testBit_topMask b k a.val a.isLt, mem_union]
+      by_cases hba : b ≤ a.val
+      · rw [Nat.ble_eq.mpr hba, Bool.true_or]
+        simp only [true_iff]
+        refine Or.inl (mem_map.mpr ⟨⟨a.val - b, by omega⟩, mem_univ _, ?_⟩)
+        exact Fin.ext (by change b + (a.val - b) = a.val; omega)
+      · have hbl : Nat.ble b a.val = false :=
+          Bool.eq_false_iff.mpr (fun hh => hba (Nat.ble_eq.mp hh))
+        rw [hbl, Bool.false_or]
+        have hnotK : a ∉ (univ : Finset (Fin k)).map (Fin.natAddEmb b) := by
+          intro hmK
+          obtain ⟨j, _, heqj⟩ := mem_map.mp hmK
+          have hvj : b + j.val = a.val := congrArg Fin.val heqj
+          omega
+        simp only [hnotK, false_or]
+        constructor
+        · intro hbit
+          exact mem_map.mpr ⟨⟨a.val, by omega⟩, mem_filter.mpr ⟨mem_univ _, hbit⟩, Fin.ext rfl⟩
+        · intro ha
+          obtain ⟨x, hx, heqx⟩ := mem_map.mp ha
+          have hval : x.val = a.val := congrArg Fin.val heqx
+          simp only [decode, mem_filter, mem_univ, true_and] at hx
+          exact hval ▸ hx
+    rw [hset, map_union, map_map, map_map, hec2, hec1, eqK]
+    exact hall u hu
 
-def encodeBits : ℕ → (ℕ → Bool) → ℕ
-  | 0, _ => 0
-  | r + 1, P => (if P 0 then 1 else 0) + 2 * encodeBits r (fun i => P (i + 1))
+theorem list_indicator_le {α : Type} (P : α → Prop) [DecidablePred P] (S : List α)
+    (hnot : ¬ ∀ u ∈ S, P u) :
+    (S.map (fun u => if P u then (1 : ℤ) else 0)).sum ≤ (S.length : ℤ) - 1 := by
+  induction S with
+  | nil => exfalso; exact hnot (fun _ h => nomatch h)
+  | cons a tl ih =>
+    by_cases ha : P a
+    · have htl : ¬ ∀ u ∈ tl, P u := fun hall => hnot fun u hu => by
+        rcases List.mem_cons.mp hu with rfl | h
+        · exact ha
+        · exact hall u h
+      have hrec := ih htl
+      simp only [List.map_cons, List.sum_cons, List.length_cons, if_pos ha]
+      omega
+    · have hbound : (tl.map (fun u => if P u then (1 : ℤ) else 0)).sum ≤ (tl.length : ℤ) := by
+        clear ih hnot ha
+        induction tl with
+        | nil => simp
+        | cons x xs ih2 =>
+          by_cases hx : P x <;>
+            simp only [List.map_cons, List.sum_cons, List.length_cons, hx, ↓reduceIte] <;>
+            omega
+      simp only [List.map_cons, List.sum_cons, List.length_cons, if_neg ha]
+      omega
 
-lemma encodeBits_lt (r : ℕ) (P : ℕ → Bool) : encodeBits r P < 2 ^ r := by
-  induction r generalizing P with
-  | zero => simp [encodeBits]
-  | succ r ih =>
-    simp only [encodeBits, pow_succ']
-    have h := ih (fun i => P (i + 1))
-    cases P 0 <;> simp <;> omega
+theorem witness_sum_le_fast {b k bj : ℕ} {F : Finset (Finset (Fin 12))}
+    (e : Fin b ↪ Fin 12) (K : Finset (Fin 12))
+    (sub : K ⊆ univ \ (univ.map e)) (hk : K.card = k)
+    (D : Finset (Finset (Fin b))) (hD : ∀ U, U ∈ D ↔ K ∪ U.map e ∈ F)
+    (v : ℕ → ℤ) (hv : ∀ i, v i = if decode b i ∈ D then 1 else 0)
+    (genMask : ℕ) (hGenF : ∀ g < 1 <<< b, isGen genMask g = true → (decode b g).map e ∈ F)
+    (Mj : List ℕ) (hno : ¬ HasCopy bj Mj F)
+    (S : List ℕ) (p : ℕ)
+    (hw : checkWitnessFast b k bj genMask Mj S p = true) :
+    (S.map v).sum ≤ (S.length : ℤ) - 1 := by
+  have hnot := witness_excludes_fast e K sub hk genMask hGenF Mj hno S p hw
+  have hnotD : ¬ ∀ u ∈ S, decode b u ∈ D := fun hall =>
+    hnot (fun u hu => (hD _).mp (hall u hu))
+  have hle := list_indicator_le (fun u => decode b u ∈ D) S hnotD
+  have hmap : S.map v = S.map (fun u => if decode b u ∈ D then (1 : ℤ) else 0) :=
+    List.map_congr_left (fun u _ => hv u)
+  rwa [hmap]
 
-lemma testBit_encodeBits (r : ℕ) (P : ℕ → Bool) (i : ℕ) :
-    (encodeBits r P).testBit i = (decide (i < r) && P i) := by
-  induction r generalizing P i with
-  | zero => simp [encodeBits]
-  | succ r ih =>
-    cases i with
-    | zero =>
-      simp only [encodeBits, Nat.testBit_zero]
-      cases P 0 <;> simp
-    | succ j =>
-      simp only [encodeBits, Nat.testBit_succ]
-      have hdiv : ((if P 0 then 1 else 0) + 2 * encodeBits r (fun i => P (i + 1))) / 2 =
-          encodeBits r (fun i => P (i + 1)) := by cases P 0 <;> simp <;> omega
-      rw [hdiv, ih]
-      simp [Nat.succ_lt_succ_iff]
+theorem batch_witness_list {b k bj : ℕ} {F : Finset (Finset (Fin 12))}
+    (e : Fin b ↪ Fin 12) (K : Finset (Fin 12))
+    (sub : K ⊆ univ \ (univ.map e)) (hk : K.card = k)
+    (D : Finset (Finset (Fin b))) (hD : ∀ U, U ∈ D ↔ K ∪ U.map e ∈ F)
+    (v : ℕ → ℤ) (hv : ∀ i, v i = if decode b i ∈ D then 1 else 0)
+    (genMask : ℕ) (hGenF : ∀ g < 1 <<< b, isGen genMask g = true → (decode b g).map e ∈ F)
+    (Mj : List ℕ) (hno : ¬ HasCopy bj Mj F) :
+    ∀ (fLists : List (List ℕ)) (pList : List ℕ),
+      checkWitnessBatchList b k bj genMask Mj fLists pList = true →
+      ∀ S ∈ fLists, (S.map v).sum ≤ (S.length : ℤ) - 1
+  | [], _, _ => fun _ h => nomatch h
+  | _ :: _, [], hw => by simp [checkWitnessBatchList] at hw
+  | S :: rest, p :: ps, hw => by
+      dsimp only [checkWitnessBatchList] at hw
+      rw [Bool.and_eq_true] at hw
+      intro X hX
+      rcases List.mem_cons.mp hX with rfl | hrest
+      · exact witness_sum_le_fast e K sub hk D hD v hv genMask hGenF Mj hno X p hw.1
+      · exact batch_witness_list e K sub hk D hD v hv genMask hGenF Mj hno rest ps hw.2 X hrest
 
-lemma exists_mask_of_subset {r : ℕ} (e : Fin r ↪ Fin 12) (X : Finset (Fin 12)) :
-    ∃ m < 2 ^ r, decode e m = X ∩ univ.map e := by
-  let P (i : ℕ) : Bool := if h : i < r then decide (e ⟨i, h⟩ ∈ X) else false
-  refine ⟨encodeBits r P, encodeBits_lt r P, ?_⟩
-  ext x
-  simp only [decode, mem_map, mem_filter, mem_univ, true_and, mem_inter, testBit_encodeBits,
-    Bool.and_eq_true, decide_eq_true_eq]
-  constructor
-  · rintro ⟨i, ⟨hi, hPi⟩, rfl⟩
-    simp only [P, dif_pos i.isLt, decide_eq_true_eq] at hPi
-    exact ⟨hPi, i, rfl⟩
-  · rintro ⟨hxX, i, rfl⟩
-    refine ⟨i, ⟨i.isLt, ?_⟩, rfl⟩
-    simp [P, i.isLt, hxX]
+theorem unary_batch_list {b k bj : ℕ} {F : Finset (Finset (Fin 12))}
+    (e : Fin b ↪ Fin 12) (K : Finset (Fin 12))
+    (sub : K ⊆ univ \ (univ.map e)) (hk : K.card = k)
+    (D : Finset (Finset (Fin b))) (hD : ∀ U, U ∈ D ↔ K ∪ U.map e ∈ F)
+    (v : ℕ → ℤ) (hv : ∀ i, v i = if decode b i ∈ D then 1 else 0)
+    (genMask : ℕ) (hGenF : ∀ g < 1 <<< b, isGen genMask g = true → (decode b g).map e ∈ F)
+    (Mj : List ℕ) (hno : ¬ HasCopy bj Mj F)
+    (uList pList : List ℕ)
+    (hw : checkWitnessBatchList b k bj genMask Mj (uList.map (fun x => [x])) pList = true) :
+    ∀ u ∈ uList, v u ≤ 0 := by
+  intro u hu
+  have h := batch_witness_list e K sub hk D hD v hv genMask hGenF Mj hno
+    (uList.map (fun x => [x])) pList hw [u] (List.mem_map.mpr ⟨u, hu, rfl⟩)
+  simpa using h
 
-lemma maskWeight_eq_sum {r : ℕ} (e : Fin r ↪ Fin 12) (w : Fin r → ℕ) (d : ℕ) (m : ℕ) :
-    ∑ x ∈ decode e m, (if hx : ∃ i : Fin r, e i = x then w hx.choose else d) = maskWeight r w m := by
-  rw [decode, sum_map, maskWeight, ← sum_filter]
-  apply sum_congr rfl
+theorem forbs_append {v : ℕ → ℤ} {l1 l2 : List (List ℕ)}
+    (h1 : ∀ S ∈ l1, (S.map v).sum ≤ (S.length : ℤ) - 1)
+    (h2 : ∀ S ∈ l2, (S.map v).sum ≤ (S.length : ℤ) - 1) :
+    ∀ S ∈ l1 ++ l2, (S.map v).sum ≤ (S.length : ℤ) - 1 := by
+  intro S hS
+  rcases List.mem_append.mp hS with h | h
+  · exact h1 S h
+  · exact h2 S h
+
+theorem zeros_append {v : ℕ → ℤ} {l1 l2 : List ℕ}
+    (h1 : ∀ x ∈ l1, v x ≤ 0)
+    (h2 : ∀ x ∈ l2, v x ≤ 0) :
+    ∀ x ∈ l1 ++ l2, v x ≤ 0 := by
+  intro x hx
+  rcases List.mem_append.mp hx with h | h
+  · exact h1 x h
+  · exact h2 x h
+
+theorem exclude_list {b k : ℕ} {v : ℕ → ℤ}
+    (excl : ∀ i, 0 < k + (decode b i).card ∧ k + (decode b i).card < 4 → v i ≤ 0)
+    (sm : List ℕ)
+    (hsm : ∀ x ∈ sm, 0 < k + (decode b x).card ∧ k + (decode b x).card < 4) :
+    ∀ x ∈ sm, v x ≤ 0 :=
+  fun x hx => excl x (hsm x hx)
+
+theorem stable_top {v : ℕ → ℤ} {m : ℕ} (htop : 1 ≤ v m) : ∀ x ∈ ([m] : List ℕ), 1 ≤ v x := by
+  intro x hx
+  rcases List.mem_singleton.mp hx with rfl
+  exact htop
+
+theorem stable_list {v : ℕ → ℤ} {m k : ℕ} {mi : List ℕ}
+    (st : ∀ i, i = m ∨ (k = 0 ∧ i ∈ mi) → 1 ≤ v i)
+    (ones : List ℕ)
+    (hfx : ∀ x ∈ ones, x = m ∨ (k = 0 ∧ x ∈ mi)) :
+    ∀ x ∈ ones, 1 ≤ v x :=
+  fun x hx => st x (hfx x hx)
+
+-- Zero-slack base-2^24 polynomial Farkas verifier
+
+inductive FTree : Type
+  | fl : ℕ → FTree
+  | N : FTree → FTree → FTree
+
+def splitEO : List ℕ → List ℕ × List ℕ
+  | [] => ([], [])
+  | [x] => ([x], [])
+  | x :: y :: rest =>
+      match splitEO rest with
+      | (l1, l2) => (x :: l1, y :: l2)
+
+theorem splitEO_mem : ∀ (l : List ℕ) (e : ℕ),
+    (e ∈ (splitEO l).1 → e ∈ l) ∧ (e ∈ (splitEO l).2 → e ∈ l)
+  | [], _ => ⟨id, id⟩
+  | [_], _ => ⟨id, fun h => nomatch h⟩
+  | x :: y :: rest, e => by
+      obtain ⟨ih1, ih2⟩ := splitEO_mem rest e
+      dsimp only [splitEO]
+      rcases hsp : splitEO rest with ⟨l1, l2⟩
+      rw [hsp] at ih1 ih2
+      dsimp only at ih1 ih2 ⊢
+      constructor
+      · intro h
+        rcases List.mem_cons.mp h with rfl | hr
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem x (List.mem_cons_of_mem y (ih1 hr))
+      · intro h
+        rcases List.mem_cons.mp h with rfl | hr
+        · exact List.mem_cons_of_mem x List.mem_cons_self
+        · exact List.mem_cons_of_mem x (List.mem_cons_of_mem y (ih2 hr))
+
+def buildFT : ℕ → List ℕ → FTree
+  | 0, [] => FTree.fl 0
+  | 0, x :: _ => FTree.fl x
+  | _ + 1, [] => FTree.fl 0
+  | d + 1, x :: xs =>
+      match splitEO (x :: xs) with
+      | (l1, l2) => FTree.N (buildFT d l1) (buildFT d l2)
+
+def lookupFT : FTree → ℕ → ℕ
+  | FTree.fl e, _ => e
+  | FTree.N l r, idx =>
+      cond (Nat.beq (Nat.mod idx 2) 0) (lookupFT l (Nat.div idx 2)) (lookupFT r (Nat.div idx 2))
+
+theorem lookupFT_mem : ∀ (d : ℕ) (l : List ℕ) (idx sp : ℕ),
+    sp ≠ 0 → lookupFT (buildFT d l) idx = sp → sp ∈ l
+  | 0, [], _, sp, hne, h => by simp [buildFT, lookupFT] at h; exact (hne h.symm).elim
+  | 0, x :: _, _, _, _, h => by
+      dsimp only [buildFT, lookupFT] at h
+      exact h ▸ List.mem_cons_self
+  | _ + 1, [], _, sp, hne, h => by simp [buildFT, lookupFT] at h; exact (hne h.symm).elim
+  | d + 1, x :: xs, idx, sp, hne, h => by
+      obtain ⟨ih1, ih2⟩ := splitEO_mem (x :: xs) sp
+      dsimp only [buildFT] at h
+      rcases hsp : splitEO (x :: xs) with ⟨l1, l2⟩
+      rw [hsp] at h ih1 ih2
+      dsimp only [lookupFT] at h ih1 ih2
+      cases hb : Nat.beq (Nat.mod idx 2) 0 with
+      | true =>
+          rw [hb, cond_true] at h
+          exact ih1 (lookupFT_mem d l1 (Nat.div idx 2) sp hne h)
+      | false =>
+          rw [hb, cond_false] at h
+          exact ih2 (lookupFT_mem d l2 (Nat.div idx 2) sp hne h)
+
+def eqFTree : FTree → FTree → Bool
+  | FTree.fl a, FTree.fl b => Nat.beq a b
+  | FTree.N a0 a1, FTree.N b0 b1 => eqFTree a0 b0 && eqFTree a1 b1
+  | _, _ => false
+
+theorem eqFTree_eq : ∀ t1 t2, eqFTree t1 t2 = true → t1 = t2
+  | FTree.fl a, FTree.fl b, h => congrArg FTree.fl (Nat.beq_eq.mp h)
+  | FTree.N a0 a1, FTree.N b0 b1, h => by
+      dsimp only [eqFTree] at h
+      rw [Bool.and_eq_true] at h
+      rw [eqFTree_eq a0 b0 h.1, eqFTree_eq a1 b1 h.2]
+  | FTree.fl _, FTree.N _ _, h => by simp [eqFTree] at h
+  | FTree.N _ _, FTree.fl _, h => by simp [eqFTree] at h
+
+def packForbAux (n : ℕ) : List ℕ → Option ℕ
+  | [] => some 0
+  | u :: us =>
+      cond (ltNat u n)
+        (match packForbAux n us with
+         | none => none
+         | some r => some (Nat.add (Nat.add u 1) (Nat.mul 256 r)))
+        none
+
+def packForb (n : ℕ) (S : List ℕ) : ℕ :=
+  cond (Nat.ble 1 S.length && Nat.ble S.length 7)
+    (match packForbAux n S with
+     | none => 0
+     | some sp => sp)
+    0
+
+def addForbPack (yi : ℕ) : ℕ → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ
+  | 0, _, p, tp => (p, tp, 0)
+  | k + 1, sp, p, tp =>
+      cond (Nat.beq sp 0) (p, tp, 0)
+        (let u := Nat.sub (Nat.mod sp 256) 1
+         match addForbPack yi k (Nat.div sp 256)
+             (Nat.add p (Nat.mul yi (Nat.pow 16777216 u))) (Nat.add tp yi) with
+         | (p1, tp1, cnt) => (p1, tp1, Nat.add cnt 1))
+
+inductive BaseVec : Type
+  | BV : ℕ → ℕ → ℕ → ℕ → BaseVec
+
+def buildBaseVec : ℕ → (ℕ → ℕ × ℕ) → BaseVec
+  | 0, _ => BaseVec.BV 0 0 0 0
+  | i + 1, cFn =>
+      match buildBaseVec i cFn with
+      | BaseVec.BV bp bq tp tq =>
+          let c := cFn i
+          BaseVec.BV
+            (Nat.add bp (Nat.mul c.1 (Nat.pow 16777216 i)))
+            (Nat.add bq (Nat.mul c.2 (Nat.pow 16777216 i)))
+            (Nat.add tp c.1)
+            (Nat.add tq c.2)
+
+def eqBaseVec : BaseVec → BaseVec → Bool
+  | BaseVec.BV a1 a2 a3 a4, BaseVec.BV b1 b2 b3 b4 =>
+      (Nat.beq a1 b1 && Nat.beq a2 b2) && (Nat.beq a3 b3 && Nat.beq a4 b4)
+
+theorem eqBaseVec_eq : ∀ q1 q2, eqBaseVec q1 q2 = true → q1 = q2
+  | BaseVec.BV a1 a2 a3 a4, BaseVec.BV b1 b2 b3 b4, h => by
+      dsimp only [eqBaseVec] at h
+      rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true,
+          Nat.beq_eq, Nat.beq_eq, Nat.beq_eq, Nat.beq_eq] at h
+      rw [h.1.1, h.1.2, h.2.1, h.2.2]
+
+def pickBaseVec (n : ℕ) (cFn : ℕ → ℕ × ℕ) : Option BaseVec → BaseVec
+  | some bv => bv
+  | none => buildBaseVec n cFn
+
+def okOptBaseVec (n : ℕ) (cFn : ℕ → ℕ × ℕ) : Option BaseVec → Bool
+  | some bv => eqBaseVec (buildBaseVec n cFn) bv
+  | none => true
+
+theorem pickBaseVec_eq (n : ℕ) (cFn : ℕ → ℕ × ℕ) :
+    ∀ obv, okOptBaseVec n cFn obv = true → pickBaseVec n cFn obv = buildBaseVec n cFn
+  | none, _ => rfl
+  | some _, h => (eqBaseVec_eq _ _ h).symm
+
+inductive CTree : Type
+  | C : ℕ → CTree → CTree → CTree
+  | M : ℕ → ℕ → CTree
+  | W : ℕ → CTree
+
+inductive CertItem : Type
+  | CI : Option BaseVec → ℕ → ℕ → FTree → CTree → CertItem
+
+inductive OpSt : Type
+  | OS : ℕ → ℕ → ℕ → ℕ → ℕ → OpSt
+  | Bad : OpSt
+
+def stepOp (n genMask : ℕ) (fTree : FTree) (op : ℕ) : OpSt → OpSt
+  | OpSt.Bad => OpSt.Bad
+  | OpSt.OS p q tp tq rp =>
+      let knd := Nat.mod op 4
+      cond (Nat.beq knd 0) (OpSt.OS p q tp tq rp)
+        (cond (Nat.beq knd 1)
+          (let r1 := Nat.div op 4
+           let a := Nat.mod r1 128
+           let r2 := Nat.div r1 128
+           let c := Nat.mod r2 128
+           let yi := Nat.div r2 128
+           cond (ltNat a n && ltNat c n)
+             (OpSt.OS
+               (Nat.add (Nat.add p (Nat.mul yi (Nat.pow 16777216 a))) (Nat.mul yi (Nat.pow 16777216 c)))
+               (Nat.add q (Nat.mul yi (Nat.pow 16777216 (a ||| c))))
+               (Nat.add tp (Nat.mul 2 yi))
+               (Nat.add tq yi)
+               (Nat.add rp yi))
+             OpSt.Bad)
+          (cond (Nat.beq knd 2)
+            (let r1 := Nat.div op 4
+             let u := Nat.mod r1 128
+             let r2 := Nat.div r1 128
+             let g := Nat.mod r2 128
+             let yi := Nat.div r2 128
+             cond (ltNat u n && ltNat g n && isGen genMask g)
+               (OpSt.OS
+                 (Nat.add p (Nat.mul yi (Nat.pow 16777216 u)))
+                 (Nat.add q (Nat.mul yi (Nat.pow 16777216 (u ||| g))))
+                 (Nat.add tp yi)
+                 (Nat.add tq yi)
+                 rp)
+               OpSt.Bad)
+            (let r1 := Nat.div op 4
+             let idx := Nat.mod r1 16384
+             let yi := Nat.div r1 16384
+             let sp := lookupFT fTree idx
+             cond (Nat.beq sp 0) OpSt.Bad
+               (match addForbPack yi 7 sp p tp with
+                | (p1, tp1, cnt) =>
+                    OpSt.OS p1 q tp1 tq (Nat.add rp (Nat.mul yi (Nat.sub cnt 1)))))))
+
+def runOps (n genMask : ℕ) (fTree : FTree) : ℕ → ℕ → OpSt → OpSt
+  | 0, _, st => st
+  | k + 1, w, st =>
+      cond (Nat.beq w 0) st
+        (runOps n genMask fTree k (Nat.div w 268435456)
+          (stepOp n genMask fTree (Nat.mod w 268435456) st))
+
+def evalBounds : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ
+  | 0, _, _, _, _, lb1, lb2 => (lb1, lb2)
+  | k + 1, p, q, s0, s1, lb1, lb2 =>
+      let pj := Nat.mod p 16777216
+      let qj := Nat.mod q 16777216
+      let lb1' := cond (Nat.ble qj pj && Nat.beq (Nat.mod s1 2) 1) (Nat.add lb1 (Nat.sub pj qj)) lb1
+      let lb2' := cond (ltNat pj qj && Nat.beq (Nat.mod s0 2) 0) (Nat.add lb2 (Nat.sub qj pj)) lb2
+      evalBounds k (Nat.div p 16777216) (Nat.div q 16777216) (Nat.div s0 2) (Nat.div s1 2) lb1' lb2'
+
+def verifyLeaf (n bp bq tp tq tLbPos tLbNeg genMask : ℕ)
+    (fTree : FTree) (st0 st1 m wOp : ℕ) : Bool :=
+  cond (Nat.beq m 0) false
+    (let p0 := cond (Nat.beq m 1) bp (Nat.mul m bp)
+     let q0 := cond (Nat.beq m 1) bq (Nat.mul m bq)
+     let tp0 := cond (Nat.beq m 1) tp (Nat.mul m tp)
+     let tq0 := cond (Nat.beq m 1) tq (Nat.mul m tq)
+     match runOps n genMask fTree 128 wOp (OpSt.OS p0 q0 tp0 tq0 0) with
+     | OpSt.Bad => false
+     | OpSt.OS pF qF tpF tqF dPos =>
+         Nat.ble tpF 16777215 &&
+         Nat.ble tqF 16777215 &&
+         match evalBounds n pF qF st0 st1 0 0 with
+         | (lb1, lb2) =>
+             Nat.ble (Nat.add (Nat.add (Nat.add (Nat.mul m tLbPos) dPos) lb2) 1)
+                     (Nat.add lb1 (Nat.mul m (Nat.add tLbNeg 1))))
+
+def verifyCTree (n bp bq tp tq tLbPos tLbNeg genMask : ℕ)
+    (fTree : FTree) : ℕ → ℕ → CTree → Bool
+  | st0, st1, CTree.C bj l r =>
+      ltNat bj n &&
+      verifyCTree n bp bq tp tq tLbPos tLbNeg genMask fTree (st0 ||| (1 <<< bj)) st1 l &&
+      verifyCTree n bp bq tp tq tLbPos tLbNeg genMask fTree st0 (st1 ||| (1 <<< bj)) r
+  | st0, st1, CTree.M m wOp =>
+      verifyLeaf n bp bq tp tq tLbPos tLbNeg genMask fTree st0 st1 m wOp
+  | st0, st1, CTree.W wOp =>
+      verifyLeaf n bp bq tp tq tLbPos tLbNeg genMask fTree st0 st1 1 wOp
+
+def checkCertItem (n fd : ℕ) (cFn : ℕ → ℕ × ℕ) (tLbPos tLbNeg genMask : ℕ)
+    (forbs : List (List ℕ)) (zeros ones : List ℕ) : CertItem → Bool
+  | CertItem.CI obv st0 st1 ft ct =>
+      okOptBaseVec n cFn obv &&
+      Nat.beq (maskOfList zeros) st0 &&
+      Nat.beq (maskOfList ones) st1 &&
+      eqFTree (buildFT fd (forbs.map (packForb n))) ft &&
+      match pickBaseVec n cFn obv with
+      | BaseVec.BV bp bq tp tq =>
+          verifyCTree n bp bq tp tq tLbPos tLbNeg genMask ft st0 st1 ct
+
+-- Base-2^24 polynomial soundness proofs
+
+def B24 : ℕ := 16777216
+
+theorem nat_pow_B24 (u : ℕ) : Nat.pow 16777216 u = B24 ^ u := rfl
+
+def polySum (n : ℕ) (f : ℕ → ℕ) : ℕ :=
+  ∑ i ∈ Finset.range n, f i * B24 ^ i
+
+def linSum (v : ℕ → ℤ) (n : ℕ) (f : ℕ → ℕ) : ℤ :=
+  ∑ i ∈ Finset.range n, (f i : ℤ) * v i
+
+def totSum (n : ℕ) (f : ℕ → ℕ) : ℕ :=
+  ∑ i ∈ Finset.range n, f i
+
+def updFn (f : ℕ → ℕ) (u delta i : ℕ) : ℕ :=
+  if i = u then f i + delta else f i
+
+theorem polySum_upd {n u delta : ℕ} (f : ℕ → ℕ) (hu : u < n) :
+    polySum n (updFn f u delta) = polySum n f + delta * B24 ^ u := by
+  simp only [polySum, updFn]
+  have hmem : u ∈ Finset.range n := Finset.mem_range.mpr hu
+  rw [← Finset.add_sum_erase _ _ hmem, ← Finset.add_sum_erase _ _ hmem]
+  simp only [↓reduceIte, add_mul]
+  have heq : ∑ x ∈ (Finset.range n).erase u, (if x = u then f x + delta else f x) * B24 ^ x =
+      ∑ x ∈ (Finset.range n).erase u, f x * B24 ^ x := by
+    apply Finset.sum_congr rfl
+    intro x hx
+    rw [if_neg (Finset.ne_of_mem_erase hx)]
+  rw [heq]; ring
+
+theorem linSum_upd (v : ℕ → ℤ) {n u delta : ℕ} (f : ℕ → ℕ) (hu : u < n) :
+    linSum v n (updFn f u delta) = linSum v n f + (delta : ℤ) * v u := by
+  simp only [linSum, updFn]
+  have hmem : u ∈ Finset.range n := Finset.mem_range.mpr hu
+  rw [← Finset.add_sum_erase _ _ hmem, ← Finset.add_sum_erase _ _ hmem]
+  simp only [↓reduceIte, Nat.cast_add, add_mul]
+  have heq : ∑ x ∈ (Finset.range n).erase u, ((if x = u then f x + delta else f x : ℕ) : ℤ) * v x =
+      ∑ x ∈ (Finset.range n).erase u, (f x : ℤ) * v x := by
+    apply Finset.sum_congr rfl
+    intro x hx
+    rw [if_neg (Finset.ne_of_mem_erase hx)]
+  rw [heq]; ring
+
+theorem totSum_upd {n u delta : ℕ} (f : ℕ → ℕ) (hu : u < n) :
+    totSum n (updFn f u delta) = totSum n f + delta := by
+  simp only [totSum, updFn]
+  have hmem : u ∈ Finset.range n := Finset.mem_range.mpr hu
+  rw [← Finset.add_sum_erase _ _ hmem, ← Finset.add_sum_erase _ _ hmem]
+  simp only [↓reduceIte]
+  have heq : ∑ x ∈ (Finset.range n).erase u, (if x = u then f x + delta else f x) =
+      ∑ x ∈ (Finset.range n).erase u, f x := by
+    apply Finset.sum_congr rfl
+    intro x hx
+    rw [if_neg (Finset.ne_of_mem_erase hx)]
+  rw [heq]; omega
+
+theorem le_totSum {n i : ℕ} (f : ℕ → ℕ) (hi : i < n) : f i ≤ totSum n f :=
+  Finset.single_le_sum (fun _ _ => Nat.zero_le _) (Finset.mem_range.mpr hi)
+
+theorem polySum_succ' (k : ℕ) (f : ℕ → ℕ) :
+    polySum (k + 1) f = f 0 + B24 * polySum k (fun i => f (i + 1)) := by
+  rw [polySum, Finset.sum_range_succ', pow_zero, mul_one, add_comm]
+  congr 1
+  rw [polySum, Finset.mul_sum]
+  apply Finset.sum_congr rfl
   intro i _
-  have hex : ∃ j : Fin r, e j = e i := ⟨i, rfl⟩
-  rw [dif_pos hex]
-  have hch : hex.choose = i := e.injective hex.choose_spec
-  rw [hch]
+  rw [pow_succ]
+  ring
 
-lemma weight_from_fibers {r : ℕ} (hr : r < 12) (F : Finset (Finset (Fin 12))) (e : Fin r ↪ Fin 12)
-    (full : univ ∈ F)
-    (w : Fin r → ℕ) (d t : ℕ) (pd : 0 < d)
-    (balance : (∑ i : Fin r, w i) + d * (12 - r) = 2 * t)
+theorem linSum_succ' (v : ℕ → ℤ) (k : ℕ) (f : ℕ → ℕ) :
+    linSum v (k + 1) f = (f 0 : ℤ) * v 0 + linSum (fun i => v (i + 1)) k (fun i => f (i + 1)) := by
+  rw [linSum, linSum, Finset.sum_range_succ', add_comm]
+
+theorem buildBaseVec_spec (cFn : ℕ → ℕ × ℕ) :
+    ∀ n,
+      buildBaseVec n cFn =
+        BaseVec.BV
+          (polySum n (fun i => (cFn i).1))
+          (polySum n (fun i => (cFn i).2))
+          (totSum n (fun i => (cFn i).1))
+          (totSum n (fun i => (cFn i).2))
+  | 0 => rfl
+  | n + 1 => by
+      dsimp only [buildBaseVec]
+      rw [buildBaseVec_spec cFn n]
+      simp only [polySum, totSum, Finset.sum_range_succ, nat_pow_B24, nat_mul_eq, nat_add_eq]
+
+theorem packForbAux_spec (v : ℕ → ℤ) {n : ℕ} (hn : n ≤ 255) (yi : ℕ) :
+    ∀ (S : List ℕ) (fuel sp p tp : ℕ) (f : ℕ → ℕ),
+      S.length ≤ fuel →
+      packForbAux n S = some sp →
+      p = polySum n f → tp = totSum n f →
+      ∃ f1 : ℕ → ℕ,
+        addForbPack yi fuel sp p tp = (polySum n f1, totSum n f1, S.length) ∧
+        linSum v n f1 = linSum v n f + (yi : ℤ) * (S.map v).sum
+  | [], fuel, sp, p, tp, f, _, hpk, hp, htp => by
+      simp [packForbAux] at hpk
+      subst hpk
+      cases fuel with
+      | zero =>
+          exact ⟨f, by simp [addForbPack, hp, htp], by simp⟩
+      | succ k =>
+          exact ⟨f, by simp [addForbPack, hp, htp], by simp⟩
+  | u :: us, 0, _, _, _, _, hlen, _, _, _ => by
+      simp only [List.length_cons] at hlen; omega
+  | u :: us, k + 1, sp, p, tp, f, hlen, hpk, hp, htp => by
+      dsimp only [packForbAux] at hpk
+      cases hu : ltNat u n with
+      | false => rw [hu, cond_false] at hpk; simp at hpk
+      | true =>
+          rw [hu, cond_true] at hpk
+          rw [ltNat_eq] at hu
+          cases hrec : packForbAux n us with
+          | none => rw [hrec] at hpk; simp at hpk
+          | some r =>
+              rw [hrec] at hpk
+              simp only [Option.some.injEq, nat_add_eq, nat_mul_eq] at hpk
+              have hsp_pos : 0 < sp := by omega
+              have hsp_ne : Nat.beq sp 0 = false :=
+                Bool.eq_false_iff.mpr (fun hh => by have := Nat.beq_eq.mp hh; omega)
+              have hu_eq : sp % 256 - 1 = u := by omega
+              have hr_eq : sp / 256 = r := by omega
+              have hp' : Nat.add p (Nat.mul yi (Nat.pow 16777216 u)) = polySum n (updFn f u yi) := by
+                rw [nat_add_eq, nat_mul_eq, nat_pow_B24, hp, polySum_upd f hu]
+              have htp' : Nat.add tp yi = totSum n (updFn f u yi) := by
+                rw [nat_add_eq, htp, totSum_upd f hu]
+              have hlen' : us.length ≤ k := by simp only [List.length_cons] at hlen; omega
+              obtain ⟨f1, heq1, hlin1⟩ :=
+                packForbAux_spec v hn yi us k r _ _ (updFn f u yi) hlen' hrec hp' htp'
+              refine ⟨f1, ?_, ?_⟩
+              · dsimp only [addForbPack]
+                rw [hsp_ne, cond_false]
+                simp only [nat_mod_eq, nat_sub_eq, nat_div_eq, hu_eq, hr_eq]
+                rw [heq1]
+                simp only [nat_add_eq, List.length_cons]
+              · rw [hlin1, linSum_upd v f hu, List.map_cons, List.sum_cons]
+                ring
+
+theorem packForb_mem_spec (v : ℕ → ℤ) {n : ℕ} (hn : n ≤ 255) (yi : ℕ)
+    {forbs : List (List ℕ)}
+    (hforbs : ∀ S ∈ forbs, (S.map v).sum ≤ (S.length : ℤ) - 1)
+    {sp : ℕ} (hne : sp ≠ 0) (hmem : sp ∈ forbs.map (packForb n))
+    {p tp : ℕ} {f : ℕ → ℕ} (hp : p = polySum n f) (htp : tp = totSum n f) :
+    ∃ (f1 : ℕ → ℕ) (cnt : ℕ),
+      1 ≤ cnt ∧
+      addForbPack yi 7 sp p tp = (polySum n f1, totSum n f1, cnt) ∧
+      linSum v n f1 ≤ linSum v n f + (yi : ℤ) * ((cnt : ℤ) - 1) := by
+  obtain ⟨S, hS, heq⟩ := List.mem_map.mp hmem
+  dsimp only [packForb] at heq
+  cases hbnd : (Nat.ble 1 S.length && Nat.ble S.length 7) with
+  | false => rw [hbnd, cond_false] at heq; exact (hne heq.symm).elim
+  | true =>
+      rw [hbnd, cond_true] at heq
+      rw [Bool.and_eq_true, Nat.ble_eq, Nat.ble_eq] at hbnd
+      cases hpk : packForbAux n S with
+      | none => rw [hpk] at heq; exact (hne heq.symm).elim
+      | some sp' =>
+          rw [hpk] at heq
+          subst heq
+          obtain ⟨f1, heq1, hlin1⟩ :=
+            packForbAux_spec v hn yi S 7 sp' p tp f hbnd.2 hpk hp htp
+          refine ⟨f1, S.length, hbnd.1, heq1, ?_⟩
+          have hmul : (yi : ℤ) * (S.map v).sum ≤ (yi : ℤ) * ((S.length : ℤ) - 1) :=
+            mul_le_mul_of_nonneg_left (hforbs S hS) (Nat.cast_nonneg yi)
+          linarith
+
+def okOp (v : ℕ → ℤ) (n : ℕ) (bound : ℤ) : OpSt → Prop
+  | OpSt.Bad => True
+  | OpSt.OS p q tp tq rp =>
+      ∃ fP fQ : ℕ → ℕ,
+        p = polySum n fP ∧ q = polySum n fQ ∧
+        tp = totSum n fP ∧ tq = totSum n fQ ∧
+        linSum v n fP - linSum v n fQ - (rp : ℤ) ≤ bound
+
+theorem cond_okOp {v : ℕ → ℤ} {n : ℕ} {bound : ℤ} (c : Bool) {o1 o2 : OpSt}
+    (h1 : okOp v n bound o1) (h2 : okOp v n bound o2) :
+    okOp v n bound (cond c o1 o2) := by
+  cases c <;> assumption
+
+theorem stepOp_ok {v : ℕ → ℤ} {b fd : ℕ} (hn : (1 <<< b) ≤ 255)
+    (genMask : ℕ) (forbs : List (List ℕ))
+    (join : ∀ a c, v a + v c - v (a ||| c) ≤ 1)
+    (hgens : ∀ g < (1 <<< b), isGen genMask g = true → ∀ u, v u ≤ v (u ||| g))
+    (hforbs : ∀ S ∈ forbs, (S.map v).sum ≤ (S.length : ℤ) - 1)
+    (op : ℕ) {bound : ℤ} (st : OpSt)
+    (hst : okOp v (1 <<< b) bound st) :
+    okOp v (1 <<< b) bound
+      (stepOp (1 <<< b) genMask (buildFT fd (forbs.map (packForb (1 <<< b)))) op st) := by
+  cases st with
+  | Bad => trivial
+  | OS p q tp tq rp =>
+      obtain ⟨fP, fQ, hp, hq, htp, htq, hle⟩ := hst
+      dsimp only [stepOp]
+      apply cond_okOp
+      · exact ⟨fP, fQ, hp, hq, htp, htq, hle⟩
+      · apply cond_okOp
+        · set r1 := Nat.div op 4
+          set a := Nat.mod r1 128
+          set r2 := Nat.div r1 128
+          set c := Nat.mod r2 128
+          set yi := Nat.div r2 128
+          cases hbnd : (ltNat a (1 <<< b) && ltNat c (1 <<< b)) with
+          | false => trivial
+          | true =>
+              rw [cond_true]
+              rw [Bool.and_eq_true, ltNat_eq, ltNat_eq] at hbnd
+              have hac : (a ||| c) < 1 <<< b := lor_lt b a c hbnd.1 hbnd.2
+              refine ⟨updFn (updFn fP a yi) c yi, updFn fQ (a ||| c) yi, ?_, ?_, ?_, ?_, ?_⟩
+              · simp only [nat_add_eq, nat_mul_eq, nat_pow_B24]
+                rw [polySum_upd _ hbnd.2, polySum_upd _ hbnd.1, ← hp]
+              · simp only [nat_add_eq, nat_mul_eq, nat_pow_B24]
+                rw [polySum_upd _ hac, ← hq]
+              · rw [totSum_upd _ hbnd.2, totSum_upd _ hbnd.1, ← htp]
+                simp only [nat_add_eq, nat_mul_eq]; omega
+              · rw [totSum_upd _ hac, ← htq]; rfl
+              · rw [linSum_upd v _ hbnd.2, linSum_upd v _ hbnd.1, linSum_upd v _ hac]
+                simp only [nat_add_eq, Nat.cast_add]
+                have hyi : (0 : ℤ) ≤ (yi : ℤ) := Nat.cast_nonneg _
+                have hmul : (yi : ℤ) * (v a + v c - v (a ||| c)) ≤ (yi : ℤ) * 1 :=
+                  mul_le_mul_of_nonneg_left (join a c) hyi
+                linarith
+        · apply cond_okOp
+          · set r1 := Nat.div op 4
+            set u := Nat.mod r1 128
+            set r2 := Nat.div r1 128
+            set g := Nat.mod r2 128
+            set yi := Nat.div r2 128
+            cases hchk : (ltNat u (1 <<< b) && ltNat g (1 <<< b) && isGen genMask g) with
+            | false => trivial
+            | true =>
+                rw [cond_true]
+                rw [Bool.and_eq_true, Bool.and_eq_true, ltNat_eq, ltNat_eq] at hchk
+                obtain ⟨⟨hu, hg'⟩, hlk⟩ := hchk
+                have hug : (u ||| g) < 1 <<< b := lor_lt b u g hu hg'
+                refine ⟨updFn fP u yi, updFn fQ (u ||| g) yi, ?_, ?_, ?_, ?_, ?_⟩
+                · simp only [nat_add_eq, nat_mul_eq, nat_pow_B24]
+                  rw [polySum_upd _ hu, ← hp]
+                · simp only [nat_add_eq, nat_mul_eq, nat_pow_B24]
+                  rw [polySum_upd _ hug, ← hq]
+                · rw [totSum_upd _ hu, ← htp]; rfl
+                · rw [totSum_upd _ hug, ← htq]; rfl
+                · rw [linSum_upd v _ hu, linSum_upd v _ hug]
+                  have hyi : (0 : ℤ) ≤ (yi : ℤ) := Nat.cast_nonneg _
+                  have hmul : (yi : ℤ) * v u ≤ (yi : ℤ) * v (u ||| g) :=
+                    mul_le_mul_of_nonneg_left (hgens g hg' hlk u) hyi
+                  linarith
+          · set r1 := Nat.div op 4
+            set idx := Nat.mod r1 16384
+            set yi := Nat.div r1 16384
+            set sp := lookupFT (buildFT fd (forbs.map (packForb (1 <<< b)))) idx with hsp_def
+            cases hsp0 : Nat.beq sp 0 with
+            | true => trivial
+            | false =>
+                rw [cond_false]
+                have hne : sp ≠ 0 := fun hh => by rw [Nat.beq_eq.mpr hh] at hsp0; exact Bool.noConfusion hsp0
+                have hmem := lookupFT_mem fd (forbs.map (packForb (1 <<< b))) idx sp hne hsp_def.symm
+                obtain ⟨f1, cnt, hcnt1, hpack, hlin1⟩ :=
+                  packForb_mem_spec v hn yi hforbs hne hmem hp htp
+                rw [hpack]
+                dsimp only
+                refine ⟨f1, fQ, rfl, hq, rfl, htq, ?_⟩
+                simp only [nat_add_eq, nat_mul_eq, nat_sub_eq]
+                have hcast : ((rp + yi * (cnt - 1) : ℕ) : ℤ) =
+                    (rp : ℤ) + (yi : ℤ) * ((cnt : ℤ) - 1) := by
+                  rw [Nat.cast_add, Nat.cast_mul, Nat.cast_sub hcnt1]; rfl
+                rw [hcast]
+                linarith
+
+theorem runOps_ok {v : ℕ → ℤ} (b fd : ℕ) (hn : (1 <<< b) ≤ 255)
+    (genMask : ℕ) (forbs : List (List ℕ))
+    (join : ∀ a c, v a + v c - v (a ||| c) ≤ 1)
+    (hgens : ∀ g < (1 <<< b), isGen genMask g = true → ∀ u, v u ≤ v (u ||| g))
+    (hforbs : ∀ S ∈ forbs, (S.map v).sum ≤ (S.length : ℤ) - 1)
+    (bound : ℤ) :
+    ∀ (fuel w : ℕ) (st : OpSt),
+      okOp v (1 <<< b) bound st →
+      okOp v (1 <<< b) bound
+        (runOps (1 <<< b) genMask (buildFT fd (forbs.map (packForb (1 <<< b)))) fuel w st)
+  | 0, _, _, hst => hst
+  | k + 1, w, st, hst => by
+      dsimp only [runOps]
+      apply cond_okOp _ hst
+      exact runOps_ok b fd hn genMask forbs join hgens hforbs bound k (Nat.div w 268435456) _
+        (stepOp_ok hn genMask forbs join hgens hforbs (Nat.mod w 268435456) st hst)
+
+theorem eval_coord_step (pj qj s0 s1 lb1 lb2 : ℕ) (v0 : ℤ)
+    (hbit : v0 = 0 ∨ v0 = 1)
+    (hs0 : s0.testBit 0 = true → v0 ≤ 0)
+    (hs1 : s1.testBit 0 = true → 1 ≤ v0) :
+    let lb1' := cond (Nat.ble qj pj && Nat.beq (Nat.mod s1 2) 1) (Nat.add lb1 (Nat.sub pj qj)) lb1
+    let lb2' := cond (ltNat pj qj && Nat.beq (Nat.mod s0 2) 0) (Nat.add lb2 (Nat.sub qj pj)) lb2
+    ((lb1' : ℤ) - (lb2' : ℤ)) - ((lb1 : ℤ) - (lb2 : ℤ)) ≤ ((pj : ℤ) - (qj : ℤ)) * v0 := by
+  dsimp only
+  by_cases hle : qj ≤ pj
+  · have hble : Nat.ble qj pj = true := Nat.ble_eq.mpr hle
+    have hlt : ltNat pj qj = false :=
+      Bool.eq_false_iff.mpr (fun hh => by have := (ltNat_eq pj qj).mp hh; omega)
+    simp only [hble, hlt, Bool.true_and, Bool.false_and, cond_false, nat_mod_eq, nat_add_eq, nat_sub_eq]
+    rcases Nat.mod_two_eq_zero_or_one s1 with hs1_0 | hs1_1
+    · rw [hs1_0, show Nat.beq 0 1 = false from rfl, cond_false]
+      rcases hbit with rfl | rfl <;> omega
+    · have ht1 : s1.testBit 0 = true := by rw [Nat.testBit_zero, hs1_1]; rfl
+      have hv1 := hs1 ht1
+      rw [hs1_1, show Nat.beq 1 1 = true from rfl, cond_true, Nat.cast_add, Nat.cast_sub hle]
+      rcases hbit with rfl | rfl <;> omega
+  · have hgt : pj < qj := by omega
+    have hle' : pj ≤ qj := by omega
+    have hble : Nat.ble qj pj = false :=
+      Bool.eq_false_iff.mpr (fun hh => hle (Nat.ble_eq.mp hh))
+    have hlt : ltNat pj qj = true := (ltNat_eq pj qj).mpr hgt
+    simp only [hble, hlt, Bool.false_and, Bool.true_and, cond_false, nat_mod_eq, nat_add_eq, nat_sub_eq]
+    rcases Nat.mod_two_eq_zero_or_one s0 with hs0_0 | hs0_1
+    · rw [hs0_0, show Nat.beq 0 0 = true from rfl, cond_true, Nat.cast_add, Nat.cast_sub hle']
+      rcases hbit with rfl | rfl <;> omega
+    · have ht0 : s0.testBit 0 = true := by rw [Nat.testBit_zero, hs0_1]; rfl
+      have hv0 := hs0 ht0
+      rw [hs0_1, show Nat.beq 1 0 = false from rfl, cond_false]
+      rcases hbit with rfl | rfl <;> omega
+
+theorem evalBounds_spec :
+    ∀ (k : ℕ) (v : ℕ → ℤ) (fP fQ : ℕ → ℕ) (p q s0 s1 lb1 lb2 : ℕ),
+      (∀ i, v i = 0 ∨ v i = 1) →
+      (∀ i < k, fP i < B24) →
+      (∀ i < k, fQ i < B24) →
+      p = polySum k fP →
+      q = polySum k fQ →
+      (∀ j < k, s0.testBit j = true → v j ≤ 0) →
+      (∀ j < k, s1.testBit j = true → 1 ≤ v j) →
+      (((evalBounds k p q s0 s1 lb1 lb2).1 : ℤ) - ((evalBounds k p q s0 s1 lb1 lb2).2 : ℤ)) ≤
+        ((lb1 : ℤ) - (lb2 : ℤ)) + (linSum v k fP - linSum v k fQ)
+  | 0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ => by
+      simp [evalBounds, linSum]
+  | k + 1, v, fP, fQ, p, q, s0, s1, lb1, lb2, bit, hfP, hfQ, hp, hq, hs0, hs1 => by
+      have hp_d : p = fP 0 + 16777216 * polySum k (fun i => fP (i + 1)) := by
+        rw [hp, polySum_succ']; rfl
+      have hq_d : q = fQ 0 + 16777216 * polySum k (fun i => fQ (i + 1)) := by
+        rw [hq, polySum_succ']; rfl
+      have hp0 : fP 0 < 16777216 := hfP 0 (Nat.zero_lt_succ k)
+      have hq0 : fQ 0 < 16777216 := hfQ 0 (Nat.zero_lt_succ k)
+      have hp_m : Nat.mod p 16777216 = fP 0 := by rw [nat_mod_eq]; omega
+      have hp_v : Nat.div p 16777216 = polySum k (fun i => fP (i + 1)) := by rw [nat_div_eq]; omega
+      have hq_m : Nat.mod q 16777216 = fQ 0 := by rw [nat_mod_eq]; omega
+      have hq_v : Nat.div q 16777216 = polySum k (fun i => fQ (i + 1)) := by rw [nat_div_eq]; omega
+      dsimp only [evalBounds]
+      rw [hp_m, hq_m, hp_v, hq_v]
+      set lb1' := cond (Nat.ble (fQ 0) (fP 0) && Nat.beq (Nat.mod s1 2) 1) (Nat.add lb1 (Nat.sub (fP 0) (fQ 0))) lb1
+      set lb2' := cond (ltNat (fP 0) (fQ 0) && Nat.beq (Nat.mod s0 2) 0) (Nat.add lb2 (Nat.sub (fQ 0) (fP 0))) lb2
+      have hstep : ((lb1' : ℤ) - (lb2' : ℤ)) - ((lb1 : ℤ) - (lb2 : ℤ)) ≤
+          ((fP 0 : ℤ) - (fQ 0 : ℤ)) * v 0 :=
+        eval_coord_step (fP 0) (fQ 0) s0 s1 lb1 lb2 (v 0) (bit 0)
+          (hs0 0 (Nat.zero_lt_succ k)) (hs1 0 (Nat.zero_lt_succ k))
+      rw [sub_mul] at hstep
+      have hih := evalBounds_spec k (fun i => v (i + 1)) (fun i => fP (i + 1)) (fun i => fQ (i + 1))
+        (polySum k (fun i => fP (i + 1))) (polySum k (fun i => fQ (i + 1)))
+        (Nat.div s0 2) (Nat.div s1 2) lb1' lb2'
+        (fun i => bit (i + 1))
+        (fun i hi => hfP (i + 1) (Nat.succ_lt_succ hi))
+        (fun i hi => hfQ (i + 1) (Nat.succ_lt_succ hi))
+        rfl rfl
+        (fun j hj ht => hs0 (j + 1) (Nat.succ_lt_succ hj) (by rw [Nat.testBit_succ, ← nat_div_eq]; exact ht))
+        (fun j hj ht => hs1 (j + 1) (Nat.succ_lt_succ hj) (by rw [Nat.testBit_succ, ← nat_div_eq]; exact ht))
+      rw [linSum_succ', linSum_succ']
+      linarith
+
+theorem finset_sum_range_eq_list (g : ℕ → ℤ) :
+    ∀ n, (∑ i ∈ Finset.range n, g i) = ((List.range n).map g).sum
+  | 0 => rfl
+  | n + 1 => by
+      rw [Finset.sum_range_succ, List.range_succ, List.map_append, List.sum_append]
+      simp [finset_sum_range_eq_list g n]
+
+theorem verifyLeaf_sound {v : ℕ → ℤ} {b fd : ℕ} (hn : (1 <<< b) ≤ 255)
+    (cFn : ℕ → ℕ × ℕ) (tLbPos tLbNeg genMask : ℕ) (forbs : List (List ℕ))
+    (bit : ∀ i, v i = 0 ∨ v i = 1)
+    (join : ∀ a c, v a + v c - v (a ||| c) ≤ 1)
+    (hgens : ∀ g < (1 <<< b), isGen genMask g = true → ∀ u, v u ≤ v (u ||| g))
+    (hforbs : ∀ S ∈ forbs, (S.map v).sum ≤ (S.length : ℤ) - 1)
+    {st0 st1 : ℕ}
+    (hst0 : ∀ j < (1 <<< b), isGen st0 j = true → v j ≤ 0)
+    (hst1 : ∀ j < (1 <<< b), isGen st1 j = true → 1 ≤ v j)
+    (m wOp : ℕ)
+    (hok : verifyLeaf (1 <<< b)
+      (polySum (1 <<< b) (fun i => (cFn i).1))
+      (polySum (1 <<< b) (fun i => (cFn i).2))
+      (totSum (1 <<< b) (fun i => (cFn i).1))
+      (totSum (1 <<< b) (fun i => (cFn i).2))
+      tLbPos tLbNeg genMask (buildFT fd (forbs.map (packForb (1 <<< b))))
+      st0 st1 m wOp = true) :
+    (tLbPos : ℤ) - (tLbNeg : ℤ) ≤
+      ((List.range (1 <<< b)).map (fun i => (((cFn i).1 : ℤ) - ((cFn i).2 : ℤ)) * v i)).sum := by
+  by_contra! hbad
+  set n := 1 <<< b
+  have hbad1 : ((List.range n).map (fun i =>
+      (((cFn i).1 : ℤ) - ((cFn i).2 : ℤ)) * v i)).sum ≤
+    (tLbPos : ℤ) - (tLbNeg : ℤ) - 1 := Int.le_sub_one_of_lt hbad
+  have hlinBase : linSum v n (fun i => (cFn i).1) - linSum v n (fun i => (cFn i).2) =
+      ((List.range n).map (fun i => (((cFn i).1 : ℤ) - ((cFn i).2 : ℤ)) * v i)).sum := by
+    rw [← finset_sum_range_eq_list, linSum, linSum, ← Finset.sum_sub_distrib]
+    apply Finset.sum_congr rfl
+    intro i _
+    ring
+  dsimp only [verifyLeaf] at hok
+  by_cases hm0 : m = 0
+  · rw [Nat.beq_eq.mpr hm0, cond_true] at hok; simp at hok
+  · have hnm0 : Nat.beq m 0 = false := Bool.eq_false_iff.mpr (fun hh => hm0 (Nat.beq_eq.mp hh))
+    rw [hnm0, cond_false] at hok
+    have hmulVal (x : ℕ) : cond (Nat.beq m 1) x (Nat.mul m x) = m * x := by
+      by_cases hm1 : m = 1
+      · subst hm1; simp
+      · have hne : Nat.beq m 1 = false := Bool.eq_false_iff.mpr (fun hh => hm1 (Nat.beq_eq.mp hh))
+        rw [hne, cond_false, nat_mul_eq]
+    rw [hmulVal, hmulVal, hmulVal, hmulVal] at hok
+    let initP : ℕ → ℕ := fun i => m * (cFn i).1
+    let initQ : ℕ → ℕ := fun i => m * (cFn i).2
+    have hp0 : m * polySum n (fun i => (cFn i).1) = polySum n initP := by
+      simp only [polySum, initP, Finset.mul_sum, mul_assoc]
+    have hq0 : m * polySum n (fun i => (cFn i).2) = polySum n initQ := by
+      simp only [polySum, initQ, Finset.mul_sum, mul_assoc]
+    have htp0 : m * totSum n (fun i => (cFn i).1) = totSum n initP := by
+      simp only [totSum, initP, Finset.mul_sum]
+    have htq0 : m * totSum n (fun i => (cFn i).2) = totSum n initQ := by
+      simp only [totSum, initQ, Finset.mul_sum]
+    have hlin0 : linSum v n initP - linSum v n initQ ≤ (m : ℤ) * ((tLbPos : ℤ) - (tLbNeg : ℤ) - 1) := by
+      have heqL : linSum v n initP - linSum v n initQ =
+          (m : ℤ) * (linSum v n (fun i => (cFn i).1) - linSum v n (fun i => (cFn i).2)) := by
+        simp only [linSum, initP, initQ, Nat.cast_mul, mul_assoc, ← Finset.mul_sum, mul_sub]
+      rw [heqL, hlinBase]
+      exact mul_le_mul_of_nonneg_left hbad1 (Nat.cast_nonneg m)
+    have hInitOk : okOp v n (linSum v n initP - linSum v n initQ)
+        (OpSt.OS (m * polySum n (fun i => (cFn i).1)) (m * polySum n (fun i => (cFn i).2))
+          (m * totSum n (fun i => (cFn i).1)) (m * totSum n (fun i => (cFn i).2)) 0) :=
+      ⟨initP, initQ, hp0, hq0, htp0, htq0, by simp⟩
+    have hRunOp := runOps_ok b fd hn genMask forbs join hgens hforbs
+      (linSum v n initP - linSum v n initQ) 128 wOp _ hInitOk
+    cases hro : runOps n genMask (buildFT fd (forbs.map (packForb n))) 128 wOp
+        (OpSt.OS (m * polySum n (fun i => (cFn i).1)) (m * polySum n (fun i => (cFn i).2))
+          (m * totSum n (fun i => (cFn i).1)) (m * totSum n (fun i => (cFn i).2)) 0) with
+    | Bad => rw [hro] at hok; simp at hok
+    | OS pF qF tpF tqF dPos =>
+        rw [hro] at hok hRunOp
+        dsimp only at hok
+        obtain ⟨fP, fQ, epF, eqF, etpF, etqF, evOp⟩ := hRunOp
+        rcases heb : evalBounds n pF qF st0 st1 0 0 with ⟨lb1, lb2⟩
+        rw [heb] at hok
+        dsimp only at hok
+        simp only [Bool.and_eq_true, Nat.ble_eq, nat_add_eq, nat_mul_eq] at hok
+        obtain ⟨⟨hbnd1, hbnd2⟩, hfinalLe⟩ := hok
+        have hfP_lt : ∀ i < n, fP i < B24 := fun i hi => by
+          have := le_totSum fP hi; rw [← etpF] at this; dsimp only [B24]; omega
+        have hfQ_lt : ∀ i < n, fQ i < B24 := fun i hi => by
+          have := le_totSum fQ hi; rw [← etqF] at this; dsimp only [B24]; omega
+        have hspec := evalBounds_spec n v fP fQ pF qF st0 st1 0 0 bit hfP_lt hfQ_lt epF eqF
+          (fun j hj ht => hst0 j hj (by rw [isGen_eq_testBit]; exact ht))
+          (fun j hj ht => hst1 j hj (by rw [isGen_eq_testBit]; exact ht))
+        rw [heb] at hspec
+        simp only [Nat.cast_zero, sub_zero, zero_add] at hspec
+        have hfinalZ : ((m * tLbPos + dPos + lb2 + 1 : ℕ) : ℤ) ≤
+            ((lb1 + m * (tLbNeg + 1) : ℕ) : ℤ) := Nat.cast_le.mpr hfinalLe
+        push_cast at hfinalZ
+        linarith
+
+theorem verifyCTree_sound {v : ℕ → ℤ} {b fd : ℕ} (hn : (1 <<< b) ≤ 255)
+    (cFn : ℕ → ℕ × ℕ) (tLbPos tLbNeg genMask : ℕ) (forbs : List (List ℕ))
+    (bit : ∀ i, v i = 0 ∨ v i = 1)
+    (join : ∀ a c, v a + v c - v (a ||| c) ≤ 1)
+    (hgens : ∀ g < (1 <<< b), isGen genMask g = true → ∀ u, v u ≤ v (u ||| g))
+    (hforbs : ∀ S ∈ forbs, (S.map v).sum ≤ (S.length : ℤ) - 1) :
+    ∀ (ct : CTree) (st0 st1 : ℕ),
+      (∀ j < (1 <<< b), isGen st0 j = true → v j ≤ 0) →
+      (∀ j < (1 <<< b), isGen st1 j = true → 1 ≤ v j) →
+      verifyCTree (1 <<< b)
+        (polySum (1 <<< b) (fun i => (cFn i).1))
+        (polySum (1 <<< b) (fun i => (cFn i).2))
+        (totSum (1 <<< b) (fun i => (cFn i).1))
+        (totSum (1 <<< b) (fun i => (cFn i).2))
+        tLbPos tLbNeg genMask (buildFT fd (forbs.map (packForb (1 <<< b))))
+        st0 st1 ct = true →
+      (tLbPos : ℤ) - (tLbNeg : ℤ) ≤
+        ((List.range (1 <<< b)).map (fun i => (((cFn i).1 : ℤ) - ((cFn i).2 : ℤ)) * v i)).sum
+  | CTree.C bj l r, st0, st1, hst0, hst1, hok => by
+      dsimp only [verifyCTree] at hok
+      rw [Bool.and_eq_true, Bool.and_eq_true, ltNat_eq] at hok
+      obtain ⟨⟨hbj, hL⟩, hR⟩ := hok
+      rcases bit bj with h0 | h1
+      · apply verifyCTree_sound hn cFn tLbPos tLbNeg genMask forbs bit join hgens hforbs l _ _ _ hst1 hL
+        intro j hj his
+        rw [isGen_lor_shift, Bool.or_eq_true] at his
+        rcases his with hs | heq
+        · exact hst0 j hj hs
+        · rw [← Nat.beq_eq.mp heq, h0]
+      · apply verifyCTree_sound hn cFn tLbPos tLbNeg genMask forbs bit join hgens hforbs r _ _ hst0 _ hR
+        intro j hj his
+        rw [isGen_lor_shift, Bool.or_eq_true] at his
+        rcases his with hs | heq
+        · exact hst1 j hj hs
+        · rw [← Nat.beq_eq.mp heq, h1]
+  | CTree.M m wOp, st0, st1, hst0, hst1, hok =>
+      verifyLeaf_sound hn cFn tLbPos tLbNeg genMask forbs bit join hgens hforbs hst0 hst1 m wOp hok
+  | CTree.W wOp, st0, st1, hst0, hst1, hok =>
+      verifyLeaf_sound hn cFn tLbPos tLbNeg genMask forbs bit join hgens hforbs hst0 hst1 1 wOp hok
+
+theorem cert_step {v : ℕ → ℤ} (b fd : ℕ) (hn : (1 <<< b) ≤ 255) (cFn : ℕ → ℕ × ℕ)
+    (tLbPos tLbNeg genMask : ℕ)
+    (forbs : List (List ℕ)) (zeros ones : List ℕ) {ci : CertItem}
+    (bit : ∀ i, v i = 0 ∨ v i = 1)
+    (join : ∀ a c, v a + v c - v (a ||| c) ≤ 1)
+    (hgens : ∀ g < (1 <<< b), isGen genMask g = true → ∀ u, v u ≤ v (u ||| g))
+    (hforbs : ∀ S ∈ forbs, (S.map v).sum ≤ (S.length : ℤ) - 1)
+    (hz : ∀ x ∈ zeros, v x ≤ 0)
+    (ho : ∀ x ∈ ones, 1 ≤ v x)
+    (hchk : checkCertItem (pow2 b) fd cFn tLbPos tLbNeg genMask forbs zeros ones ci = true) :
+    (tLbPos : ℤ) - (tLbNeg : ℤ) ≤
+      ((List.range (1 <<< b)).map (fun i => (((cFn i).1 : ℤ) - ((cFn i).2 : ℤ)) * v i)).sum := by
+  rcases ci with ⟨obv, st0, st1, ft, ct⟩
+  simp only [checkCertItem, pow2_eq] at hchk
+  rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hchk
+  obtain ⟨⟨⟨⟨hBase, hSt0⟩, hSt1⟩, hFt⟩, hok⟩ := hchk
+  rw [pickBaseVec_eq _ _ obv hBase, buildBaseVec_spec] at hok
+  dsimp only at hok
+  rw [← Nat.beq_eq.mp hSt0, ← Nat.beq_eq.mp hSt1, ← eqFTree_eq _ _ hFt] at hok
+  exact verifyCTree_sound hn cFn tLbPos tLbNeg genMask forbs bit join hgens hforbs
+    ct _ _
+    (fun j _ his => hz j (isGen_maskOfList_true his))
+    (fun j _ his => ho j (isGen_maskOfList_true his))
+    hok
+
+-- Multi-weight slice and global reassembly infrastructure
+
+theorem multi_slice_data {b : ℕ} (F : Finset (Finset (Fin 12))) (e : Fin b ↪ Fin 12)
+    (K : Finset (Fin 12))
+    (closed : IsUnionClosed F) (empty : ∅ ∈ F) (fullSet : univ ∈ F)
+    (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
+    (hK : K ⊆ univ \ (univ.map e)) :
+    let B := univ.map e
+    let X (U : Finset (Fin b)) := K ∪ U.map e
+    let D := univ.filter fun U => X U ∈ F
+    IsUnionClosed D ∧ (K = ∅ → ∅ ∈ D) ∧ (K = univ \ B → univ ∈ D) ∧
+    (∀ U ∈ D, K.card + U.card = 0 ∨ 4 ≤ K.card + U.card) ∧
+    (∀ H : Finset (Fin b), H.map e ∈ F → ∀ U ∈ D, U ∪ H ∈ D) ∧
+    (∀ g : Finset (Fin b) → ℤ,
+      (∑ Y ∈ F.filter (fun Y => Y \ B = K), g (univ.filter (fun j => e j ∈ Y))) =
+        ∑ U ∈ D, g U) := by
+  classical
+  let B := (univ : Finset (Fin b)).map e
+  let X (U : Finset (Fin b)) := K ∪ U.map e
+  let D := (univ : Finset (Finset (Fin b))).filter fun U => X U ∈ F
+  have mem (U) : U ∈ D ↔ X U ∈ F := by simp [D]
+  have inner (U : Finset (Fin b)) : U.map e ⊆ B := map_subset_map.mpr (subset_univ _)
+  have dis : Disjoint K B := by
+    apply disjoint_left.mpr
+    intro i hi hb; exact (mem_sdiff.mp (hK hi)).2 hb
+  have ins (U) : X U ∩ B = U.map e := by
+    ext i; simp only [X, mem_inter, mem_union]; constructor
+    · rintro ⟨h | h, hb⟩
+      · exact (disjoint_left.mp dis h hb).elim
+      · exact h
+    · exact fun h => ⟨Or.inr h, inner U h⟩
+  have out (U) : X U \ B = K := by
+    ext i; simp only [X, mem_sdiff, mem_union]; constructor
+    · rintro ⟨h | h, hb⟩
+      · exact h
+      · exact (hb (inner U h)).elim
+    · exact fun h => ⟨Or.inl h, disjoint_left.mp dis h⟩
+  have cardX (U) : (X U).card = K.card + U.card := by
+    change (K ∪ U.map e).card = _
+    rw [card_union_of_disjoint (dis.mono_right (inner U)), card_map]
+  have inject : Function.Injective X := by
+    intro U V eq
+    exact Finset.map_injective e <| (ins U).symm.trans ((congrArg (· ∩ B) eq).trans (ins V))
+  change IsUnionClosed D ∧ _
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro U hu V hv
+    apply (mem _).mpr
+    have := closed (X U) ((mem U).mp hu) (X V) ((mem V).mp hv)
+    simpa [X, map_union, union_assoc, union_left_comm, union_comm] using this
+  · intro z; apply (mem _).mpr; simpa [X, z] using empty
+  · intro z; apply (mem _).mpr
+    have eq : X univ = univ := by ext i; simp [X, z]
+    rwa [eq]
+  · intro U hu
+    by_cases h : (X U).Nonempty
+    · exact Or.inr ((cardX U) ▸ minSize _ ((mem _).mp hu) h)
+    · have z : X U = ∅ := not_nonempty_iff_eq_empty.mp h
+      exact Or.inl (by simpa [z] using (cardX U).symm)
+  · intro H hH U hu
+    apply (mem _).mpr
+    have := closed _ ((mem _).mp hu) _ hH
+    simpa [X, map_union, union_assoc] using this
+  · intro g
+    have eq : D.image X = F.filter (fun Y => Y \ B = K) := by
+      ext Y
+      constructor
+      · rintro hy
+        obtain ⟨U, hu, rfl⟩ := mem_image.mp hy
+        exact mem_filter.mpr ⟨(mem _).mp hu, out U⟩
+      · intro hy
+        obtain ⟨hf, base⟩ := mem_filter.mp hy
+        let U := univ.filter (fun i : Fin b => e i ∈ Y)
+        have val : X U = Y := by
+          ext a
+          simp only [X, mem_union]
+          by_cases h : a ∈ B
+          · obtain ⟨i, _, rfl⟩ := mem_map.mp h
+            have nk : e i ∉ K := fun hm =>
+              disjoint_left.mp dis hm (inner univ (mem_map.mpr ⟨i, mem_univ _, rfl⟩))
+            simp [U, nk]
+          · have : a ∈ K ↔ a ∈ Y := by rw [← base]; simp [h]
+            have hn : a ∉ U.map e := fun hu => h (inner U hu)
+            simp [hn, this]
+        exact mem_image.mpr ⟨U, (mem _).mpr (val ▸ hf), val⟩
+    rw [← eq, sum_image (fun _ _ _ _ eq => inject eq)]
+    apply sum_congr rfl
+    intro U _
+    congr 1
+    ext j
+    have nk : e j ∉ K := fun hm =>
+      disjoint_left.mp dis hm (inner univ (mem_map.mpr ⟨j, mem_univ _, rfl⟩))
+    simp [X, nk]
+
+theorem multi_weight_witness {b : ℕ} (F : Finset (Finset (Fin 12))) (e : Fin b ↪ Fin 12)
+    (w_in : Fin b → ℕ) (d t : ℕ)
+    (p_in : ∀ j, 0 < w_in j) (pd : 0 < d)
+    (balance : (∑ j : Fin b, w_in j) + d * (12 - b) = 2 * t)
+    (nonneg : (0 : ℤ) ≤ ∑ X ∈ F,
+      ((((∑ j ∈ univ.filter (fun j => e j ∈ X), w_in j) + d * (X \ univ.map e).card : ℕ) : ℤ) - (t : ℤ))) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  classical
+  let B := (univ : Finset (Fin b)).map e
+  let w (i : Fin 12) : ℕ := (∑ j : Fin b, if e j = i then w_in j else 0) + if i ∈ B then 0 else d
+  have w_pos (i : Fin 12) : 0 < w i := by
+    by_cases hi : i ∈ B
+    · obtain ⟨j, _, rfl⟩ := mem_map.mp hi
+      have h1 : 0 < ∑ j' : Fin b, if e j' = e j then w_in j' else 0 :=
+        Finset.sum_pos' (fun _ _ => by split_ifs <;> omega) ⟨j, mem_univ j, by simp [p_in j]⟩
+      dsimp [w]; omega
+    · dsimp [w]; rw [if_neg hi]; omega
+  have sum_eq (X : Finset (Fin 12)) :
+      (∑ i ∈ X, w i) = (∑ j ∈ univ.filter (fun j => e j ∈ X), w_in j) + d * (X \ univ.map e).card := by
+    dsimp [w]
+    rw [sum_add_distrib]
+    congr 1
+    · rw [sum_comm]
+      calc
+        ∑ j : Fin b, ∑ i ∈ X, (if e j = i then w_in j else 0)
+          = ∑ j : Fin b, ∑ i ∈ X, (if i = e j then w_in j else 0) := by
+              apply sum_congr rfl; intro j _; apply sum_congr rfl; intro i _; simp [eq_comm]
+        _ = ∑ j : Fin b, if e j ∈ X then w_in j else 0 := by simp
+        _ = ∑ j ∈ univ.filter (fun j => e j ∈ X), w_in j := by rw [← sum_filter]
+    · have hno : X.filter (· ∉ B) = X \ B := by ext; simp
+      calc
+        ∑ i ∈ X, (if i ∈ B then 0 else d)
+          = ∑ i ∈ X, (if i ∉ B then d else 0) := by
+              apply sum_congr rfl; intro i _; by_cases h : i ∈ B <;> simp [h]
+        _ = ∑ i ∈ X.filter (· ∉ B), d := by rw [← sum_filter]
+        _ = d * (X \ univ.map e).card := by rw [hno, sum_const, smul_eq_mul, mul_comm]
+  have tot : (∑ i : Fin 12, w i) = 2 * t := by
+    rw [sum_eq univ]
+    have huniv : univ.filter (fun j : Fin b => e j ∈ (univ : Finset (Fin 12))) = univ := by ext; simp
+    have hosize : (univ \ univ.map e).card = 12 - b := by
+      rw [card_sdiff_of_subset (subset_univ _), card_univ, Fintype.card_fin, card_map, card_univ, Fintype.card_fin]
+    rw [huniv, hosize, balance]
+  refine ⟨w, Finset.sum_pos (fun i _ => w_pos i) univ_nonempty, ?_⟩
+  rw [tot]
+  have nonneg' : (0 : ℤ) ≤ ∑ X ∈ F, (((∑ i ∈ X, w i : ℕ) : ℤ) - (t : ℤ)) := by
+    simpa only [sum_eq] using nonneg
+  simp only [sum_sub_distrib, sum_const, nsmul_eq_mul] at nonneg'
+  have h : F.card * t ≤ ∑ X ∈ F, ∑ i ∈ X, w i := by exact_mod_cast (sub_nonneg.mp nonneg')
+  linarith
+
+theorem multi_weight_from_fibers {b : ℕ} (F : Finset (Finset (Fin 12))) (e : Fin b ↪ Fin 12)
+    (closed : IsUnionClosed F) (empty : ∅ ∈ F) (full : univ ∈ F)
+    (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
+    (w_in : Fin b → ℕ) (d t : ℕ)
+    (p_in : ∀ j, 0 < w_in j) (pd : 0 < d)
+    (balance : (∑ j : Fin b, w_in j) + d * (12 - b) = 2 * t)
     (c : ℤ) (pc : 0 ≤ c)
     (bound : ∀ K ⊆ univ \ (univ.map e),
-      (∃ a < 2 ^ r, K ∪ decode e a ∈ F) →
-      (if K = univ \ (univ.map e) then c else 0) - (if K = ∅ then c else 0) ≤
-        ∑ a ∈ Finset.range (2 ^ r),
-          ((maskWeight r w a : ℤ) + (d : ℤ) * (K.card : ℤ) - (t : ℤ)) *
-            (if K ∪ decode e a ∈ F then (1 : ℤ) else 0)) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  let B := (univ : Finset (Fin r)).map e
-  let W : Fin 12 → ℕ := fun x => if hx : ∃ i : Fin r, e i = x then w hx.choose else d
-  have hsumW : ∑ x : Fin 12, W x = 2 * t := by
-    have hsplit : (univ : Finset (Fin 12)) = B ∪ (univ \ B) := by ext x; simp
-    have hdisj : Disjoint B (univ \ B) := disjoint_sdiff
-    rw [hsplit, sum_union hdisj]
-    have hB : ∑ x ∈ B, W x = ∑ i : Fin r, w i := by
-      rw [sum_map]
-      apply sum_congr rfl
-      intro i _
-      have hex : ∃ j : Fin r, e j = e i := ⟨i, rfl⟩
-      simp only [W, dif_pos hex]
-      rw [e.injective hex.choose_spec]
-    have hO : ∑ x ∈ univ \ B, W x = d * (12 - r) := by
-      have hconst : ∀ x ∈ univ \ B, W x = d := by
-        intro x hx
-        have hnot : ¬ ∃ i : Fin r, e i = x := by
-          rintro ⟨i, rfl⟩; exact (mem_sdiff.mp hx).2 (mem_map.mpr ⟨i, mem_univ _, rfl⟩)
-        simp [W, hnot]
-      rw [sum_congr rfl hconst, sum_const, smul_eq_mul, card_sdiff_of_subset (subset_univ _),
-          card_univ, Fintype.card_fin, card_map, card_univ, Fintype.card_fin, Nat.mul_comm]
-    rw [hB, hO, balance]
-  have hpos : 0 < ∑ x : Fin 12, W x := by
-    rw [hsumW]
-    have : 0 < d * (12 - r) := Nat.mul_pos pd (by omega)
-    omega
-  refine ⟨W, hpos, ?_⟩
-  -- Prove 0 ≤ ∑ X ∈ F, ((∑ i ∈ X, W i : ℤ) - t)
-  suffices htot : (0 : ℤ) ≤ ∑ X ∈ F, ((∑ i ∈ X, W i : ℕ) - (t : ℤ)) by
-    rw [hsumW]
-    have h1 : (0 : ℤ) ≤ (∑ X ∈ F, ((∑ i ∈ X, W i : ℕ) : ℤ)) - (F.card : ℤ) * (t : ℤ) := by
-      simpa [sum_sub_distrib, sum_const, nsmul_eq_mul] using htot
-    have h2 : (F.card : ℤ) * (2 * (t : ℤ)) ≤ 2 * (∑ X ∈ F, ((∑ i ∈ X, W i : ℕ) : ℤ)) := by linarith
-    have hcast : ((F.card * (2 * t) : ℕ) : ℤ) ≤ ((2 * ∑ X ∈ F, ∑ i ∈ X, W i : ℕ) : ℤ) := by
-      simpa [Nat.cast_sum, Nat.cast_mul] using h2
-    exact_mod_cast hcast
-  -- Partition F by K = X \ B ∈ powerset (univ \ B)
-  have hmaps : ∀ X ∈ F, X \ B ∈ (univ \ B).powerset := fun X _ =>
-    mem_powerset.mpr (sdiff_subset_sdiff (subset_univ X) (Subset.refl B))
-  rw [← sum_fiberwise_of_maps_to hmaps]
-  have hoff : (0 : ℤ) = ∑ K ∈ (univ \ B).powerset,
-      ((if K = univ \ B then c else 0) - (if K = ∅ then c else 0)) := by
-    have h1 : univ \ B ∈ (univ \ B).powerset := mem_powerset.mpr (Subset.refl _)
-    have h2 : ∅ ∈ (univ \ B).powerset := mem_powerset.mpr (empty_subset _)
-    simp [sum_sub_distrib, h1, h2]
-  rw [hoff]
-  apply sum_le_sum
+      let D := (univ : Finset (Finset (Fin b))).filter fun U => K ∪ U.map e ∈ F
+      D.Nonempty → (if K = univ \ (univ.map e) then c else 0) - (if K = ∅ then c else 0) ≤
+        ∑ U ∈ D, (((∑ j ∈ U, w_in j : ℕ) : ℤ) + (d : ℤ) * K.card - (t : ℤ))) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  classical
+  let B := (univ : Finset (Fin b)).map e
+  apply multi_weight_witness F e w_in d t p_in pd balance
+  apply FranklGlobal.reassemble F B _ c
   intro K hK
-  have hKsub : K ⊆ univ \ B := mem_powerset.mp hK
-  have hKdisj : Disjoint K B := disjoint_sdiff_self_left.mono_left hKsub
-  -- Rewrite fiber sum over Finset.range (2^r) via decode e!
-  have hfib : ∑ X ∈ F.filter (fun X => X \ B = K), (((∑ i ∈ X, W i : ℕ) : ℤ) - (t : ℤ)) =
-      ∑ a ∈ Finset.range (2 ^ r),
-        ((maskWeight r w a : ℤ) + (d : ℤ) * (K.card : ℤ) - (t : ℤ)) *
-          (if K ∪ decode e a ∈ F then (1 : ℤ) else 0) := by
-    let phi (a : ℕ) : Finset (Fin 12) := K ∪ decode e a
-    have hphi_sdiff : ∀ a, phi a \ B = K := by
-      intro a
-      have hdecB : decode e a ⊆ B := by
-        intro x hx; obtain ⟨i, _, rfl⟩ := mem_map.mp hx; exact mem_map.mpr ⟨i, mem_univ _, rfl⟩
-      ext x; simp only [phi, mem_sdiff, mem_union]
-      constructor
-      · rintro ⟨hxK | hxD, hxB⟩
-        · exact hxK
-        · exact absurd (hdecB hxD) hxB
-      · intro hxK; exact ⟨Or.inl hxK, Finset.disjoint_left.mp hKdisj hxK⟩
-    have hphi_inter : ∀ a, phi a ∩ B = decode e a := by
-      intro a
-      have hdecB : decode e a ⊆ B := by
-        intro x hx; obtain ⟨i, _, rfl⟩ := mem_map.mp hx; exact mem_map.mpr ⟨i, mem_univ _, rfl⟩
-      ext x; simp only [phi, mem_inter, mem_union]
-      constructor
-      · rintro ⟨hxK | hxD, hxB⟩
-        · exact absurd hxB (Finset.disjoint_left.mp hKdisj hxK)
-        · exact hxD
-      · intro hxD; exact ⟨Or.inr hxD, hdecB hxD⟩
-    have hWphi : ∀ a, ∑ i ∈ phi a, W i = maskWeight r w a + d * K.card := by
-      intro a
-      have hdisj_a : Disjoint K (decode e a) := by
-        have hdecB : decode e a ⊆ B := by
-          intro x hx; obtain ⟨i, _, rfl⟩ := mem_map.mp hx; exact mem_map.mpr ⟨i, mem_univ _, rfl⟩
-        exact hKdisj.mono_right hdecB
-      rw [sum_union hdisj_a, maskWeight_eq_sum e w d a]
-      have hKW : ∑ i ∈ K, W i = d * K.card := by
-        have hc : ∀ x ∈ K, W x = d := by
-          intro x hx
-          have hnot : ¬ ∃ i : Fin r, e i = x := by
-            rintro ⟨i, rfl⟩; exact Finset.disjoint_left.mp hKdisj hx (mem_map.mpr ⟨i, mem_univ _, rfl⟩)
-          simp [W, hnot]
-        rw [sum_congr rfl hc, sum_const, smul_eq_mul, Nat.mul_comm]
-      rw [hKW, Nat.add_comm]
-    -- Bijection between (Finset.range (2^r)).filter (phi · ∈ F) and F.filter (· \ B = K)
-    rw [show (∑ a ∈ Finset.range (2 ^ r),
-        ((maskWeight r w a : ℤ) + (d : ℤ) * (K.card : ℤ) - (t : ℤ)) *
-          (if phi a ∈ F then (1 : ℤ) else 0)) =
-      ∑ a ∈ (Finset.range (2 ^ r)).filter (fun a => phi a ∈ F),
-        ((maskWeight r w a : ℤ) + (d : ℤ) * (K.card : ℤ) - (t : ℤ)) by
-      rw [sum_filter]; apply sum_congr rfl; intro a _; split_ifs <;> ring]
-    symm
-    apply Finset.sum_bij (fun a _ => phi a)
-    · intro a ha
-      rw [mem_filter] at ha ⊢
-      exact ⟨ha.2, hphi_sdiff a⟩
-    · intro a₁ ha₁ a₂ ha₂ heq
-      have h1 : decode e a₁ = decode e a₂ := by
-        rw [← hphi_inter a₁, ← hphi_inter a₂, heq]
-      exact decode_inj e (mem_range.mp (mem_filter.mp ha₁).1) (mem_range.mp (mem_filter.mp ha₂).1) h1
-    · intro X hX
-      rw [mem_filter] at hX
-      obtain ⟨m, hm_lt, hm_eq⟩ := exists_mask_of_subset e X
-      have hphi_m : phi m = X := by
-        simp only [phi, hm_eq, ← hX.2]
-        ext x; simp only [mem_union, mem_inter, mem_sdiff]
-        by_cases hx : x ∈ B <;> simp [B, hx]
-      exact ⟨m, mem_filter.mpr ⟨mem_range.mpr hm_lt, hphi_m.symm ▸ hX.1⟩, hphi_m⟩
-    · intro a _
-      rw [hWphi a]; push_cast; rfl
-  rw [hfib]
-  by_cases hne : ∃ a < 2 ^ r, K ∪ decode e a ∈ F
-  · exact bound K hKsub hne
-  · push_neg at hne
-    have hK_ne_top : K ≠ univ \ B := by
-      intro htop
-      have hfull : K ∪ decode e (2 ^ r - 1) = univ := by
-        rw [htop, decode_all_ones]; ext x; simp [B]
-      exact hne (2 ^ r - 1) (Nat.sub_lt (Nat.two_pow_pos r) (by omega)) (hfull ▸ full)
-    have hsum0 : ∑ a ∈ Finset.range (2 ^ r),
-        ((maskWeight r w a : ℤ) + (d : ℤ) * (K.card : ℤ) - (t : ℤ)) *
-          (if K ∪ decode e a ∈ F then (1 : ℤ) else 0) = 0 := by
-      apply sum_eq_zero; intro a ha
-      rw [if_neg (hne a (mem_range.mp ha)), mul_zero]
-    rw [hsum0, if_neg hK_ne_top]; split_ifs <;> omega
+  have sub := mem_powerset.mp hK
+  let D := (univ : Finset (Finset (Fin b))).filter fun U => K ∪ U.map e ∈ F
+  obtain ⟨_, _, top, _, _, sums⟩ := multi_slice_data F e K closed empty full minSize sub
+  have eq : (∑ X ∈ F.filter (fun X => X \ B = K),
+      ((((∑ j ∈ univ.filter (fun j => e j ∈ X), w_in j) + d * (X \ B).card : ℕ) : ℤ) - (t : ℤ))) =
+    ∑ U ∈ D, (((∑ j ∈ U, w_in j : ℕ) : ℤ) + (d : ℤ) * K.card - (t : ℤ)) := by
+    calc
+      _ = ∑ X ∈ F.filter (fun X => X \ B = K),
+            (((∑ j ∈ univ.filter (fun j => e j ∈ X), w_in j : ℕ) : ℤ) + (d : ℤ) * K.card - (t : ℤ)) := by
+        apply sum_congr rfl
+        intro X hx
+        have z := (mem_filter.mp hx).2
+        push_cast; rw [z]
+      _ = _ := sums (fun U => ((∑ j ∈ U, w_in j : ℕ) : ℤ) + (d : ℤ) * K.card - (t : ℤ))
+  rw [eq]
+  by_cases nonempty : D.Nonempty
+  · exact bound K sub nonempty
+  · have ne : K ≠ univ \ B := fun same => nonempty ⟨univ, top same⟩
+    have z := not_nonempty_iff_eq_empty.mp nonempty
+    rw [z, sum_empty, if_neg ne]; split <;> omega
 
--- Master layer verification lemma: turns two `decide +kernel` checks into the fiber lower bound!
-def checkLayer {r cd : ℕ} (k : ℕ) (objTree : VTree r) (target : ℤ)
-    (genMasks FiMasks allowedPrs : List ℕ) (fcuts : List FCutCert) (tree : BnbTree) : Bool :=
-  fcuts.all (checkFCut r k FiMasks allowedPrs) &&
-  checkTree r k objTree target genMasks FiMasks (CTree.ofList cd (fcuts.map FCutCert.toPair)) [] [] tree
+theorem fast_indexed_sum {b : ℕ} (D : Finset (Finset (Fin b)))
+    (w_in : Fin b → ℕ) (fastW : ℕ → ℕ) (d k t : ℕ)
+    (hw : ∀ m ∈ List.range (1 <<< b), (∑ x ∈ decode b m, w_in x) = fastW m) :
+    (∑ U ∈ D, (((∑ x ∈ U, w_in x : ℕ) : ℤ) + (d : ℤ) * k - (t : ℤ))) =
+      ((List.range (1 <<< b)).map (fun i =>
+        (((fastW i + d * k : ℕ) : ℤ) - (t : ℤ)) *
+          (if decode b i ∈ D then (1 : ℤ) else 0))).sum := by
+  rw [FranklLocal.indexed_sum D (List.range (1 <<< b)) (decode b) _
+      (decode_toFinset_univ b) (decode_nodup b)]
+  congr 1
+  apply List.map_congr_left
+  intro i hi
+  rw [hw i hi]
+  push_cast
+  ring
 
-lemma checkLayer_sound {cd : ℕ} (k : ℕ) {F : Finset (Finset (Fin 12))}
-    (closed : IsUnionClosed F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    {ws : List ℕ}
-    {e : Fin ws.length ↪ Fin 12} {K : Finset (Fin 12)}
-    (hKsub : K ⊆ univ \ (univ.map e)) (hk : K.card = k)
-    (hne : ∃ a < 2 ^ ws.length, K ∪ decode e a ∈ F)
-    {d t : ℕ} {target : ℤ}
-    {genMasks FiMasks allowedPrs : List ℕ}
-    (hGens : ∀ g ∈ genMasks, g < 2 ^ ws.length ∧ decode e g ∈ F)
-    (hFi : ∀ b ∈ FiMasks, b < 2 ^ ws.length ∧ decode e b ∈ F)
-    (hTopMem : 2 ^ ws.length - 1 ∈ FiMasks)
-    (hNoPrev : ∀ pr ∈ allowedPrs, ¬ HasPattern F pr)
-    (fcuts : List FCutCert) (tree : BnbTree)
-    (hchk : checkLayer (cd := cd) k
-      (VTree.ofFun ws.length (fun a => (maskWeightFast ws a : ℤ) + (d : ℤ) * (k : ℤ) - (t : ℤ)))
-      target genMasks FiMasks allowedPrs fcuts tree = true) :
-    target ≤ ∑ a ∈ Finset.range (2 ^ ws.length),
-      ((maskWeight ws.length (fun i => ws[i.val]'i.isLt) a : ℤ) + (d : ℤ) * (K.card : ℤ) - (t : ℤ)) *
-        (if K ∪ decode e a ∈ F then (1 : ℤ) else 0) := by
-  subst hk
-  have hmw : ∀ a, maskWeight ws.length (fun i => ws[i.val]'i.isLt) a = maskWeightFast ws a :=
-    fun a => maskWeight_eq_fast ws a
-  simp_rw [hmw]
-  simp only [checkLayer, Bool.and_eq_true, List.all_eq_true] at hchk
-  obtain ⟨hfc_all, htree_ok⟩ := hchk
-  have hdisj : Disjoint (univ.map e) K := disjoint_sdiff_self_right.mono_right hKsub
-  obtain ⟨e_ext, hlow, hhi⟩ := extEmb e K hdisj
-  let v : ℕ → ℤ := fun a => if K ∪ decode e a ∈ F then 1 else 0
-  have hbit : ∀ i, v i = 0 ∨ v i = 1 := fun i => by simp only [v]; split_ifs <;> simp
-  have hjoin : ∀ a < 2 ^ ws.length, ∀ b < 2 ^ ws.length, v a + v b - v (a ||| b) ≤ 1 := by
-    intro a _ b _
-    simp only [v]
-    split_ifs with ha hb hab hab hab hab
-    · omega
-    · exfalso; apply hab
-      have hEq : K ∪ decode e (a ||| b) = (K ∪ decode e a) ∪ (K ∪ decode e b) := by
-        rw [decode_or]; ext x; simp; tauto
-      rw [hEq]; exact closed _ ha _ hb
-    · omega
-    · omega
-    · omega
-    · omega
-    · omega
-    · omega
-  have hforce : ∀ a < 2 ^ ws.length, ∀ g ∈ genMasks, g < 2 ^ ws.length ∧ v a - v (a ||| g) ≤ 0 := by
-    intro a _ g hg
-    obtain ⟨hglt, hgF⟩ := hGens g hg
-    refine ⟨hglt, ?_⟩
-    simp only [v]
-    split_ifs with ha hag hag
-    · omega
-    · exfalso; apply hag
-      have hEq : K ∪ decode e (a ||| g) = (K ∪ decode e a) ∪ decode e g := by
-        rw [decode_or, union_assoc]
-      rw [hEq]; exact closed _ ha _ hgF
-    · omega
-    · omega
-  have hsmall : ∀ a < 2 ^ ws.length, isSmall ws.length K.card a = true → v a ≤ 0 := by
-    intro a ha hsm
-    simp only [isSmall, Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff,
-      beq_eq_false_iff_ne, decide_eq_true_eq] at hsm
-    obtain ⟨hn0, hcard_lt⟩ := hsm
-    simp only [v]
-    split_ifs with hmem
-    · exfalso
-      have hdisj_a : Disjoint K (decode e a) := by
-        have hdecB : decode e a ⊆ univ.map e := by
-          intro x hx; obtain ⟨i, _, rfl⟩ := mem_map.mp hx; exact mem_map.mpr ⟨i, mem_univ _, rfl⟩
-        exact hdisj.symm.mono_right hdecB
-      have hcard_eq : (K ∪ decode e a).card = K.card + popcount ws.length a := by
-        rw [card_union_of_disjoint hdisj_a, decode_card]
-      have hne_set : (K ∪ decode e a).Nonempty := by
-        rw [Finset.nonempty_iff_ne_empty]
-        intro hemp
-        rw [union_eq_empty] at hemp
-        rcases hn0 with hK0 | ha0
-        · exact hK0 (by rw [hemp.1, card_empty])
-        · have : decode e a = decode e 0 := by rw [hemp.2, decode_zero]
-          exact ha0 (decode_inj e ha (Nat.two_pow_pos ws.length) this)
-      have hge4 := minSize _ hmem hne_set
-      omega
-    · omega
-  have hfixed : ∀ a < 2 ^ ws.length, isFixed ws.length K.card FiMasks a = true → -v a ≤ -1 := by
-    intro a _ hfx
-    simp only [isFixed] at hfx
-    by_cases hK0 : K.card = 0
-    · simp only [hK0, beq_self_eq_true, ↓reduceIte, List.contains_eq_mem, decide_eq_true_eq] at hfx
-      have hKe : K = ∅ := card_eq_zero.mp hK0
-      have hmem : K ∪ decode e a ∈ F := by rw [hKe, empty_union]; exact (hFi a hfx).2
-      simp [v, hmem]
-    · simp only [beq_iff_eq, hK0, ↓reduceIte] at hfx
-      subst hfx
-      obtain ⟨a0, ha0lt, ha0F⟩ := hne
-      have htopF : decode e (2 ^ ws.length - 1) ∈ F := (hFi _ hTopMem).2
-      have hEq : K ∪ decode e (2 ^ ws.length - 1) = (K ∪ decode e a0) ∪ decode e (2 ^ ws.length - 1) := by
-        rw [union_assoc]
-        congr 1
-        rw [decode_all_ones]
-        have hsub : decode e a0 ⊆ univ.map e := by
-          intro x hx; obtain ⟨i, _, rfl⟩ := mem_map.mp hx; exact mem_map.mpr ⟨i, mem_univ _, rfl⟩
-        exact (union_eq_right.mpr hsub).symm
-      have hmem : K ∪ decode e (2 ^ ws.length - 1) ∈ F := hEq ▸ closed _ ha0F _ htopF
-      simp [v, hmem]
-  have hfmap : ∀ idx p, (CTree.ofList cd (fcuts.map FCutCert.toPair)).get? idx = some p →
-      (∀ a ∈ p.1, a < 2 ^ ws.length) ∧ (p.1.map v).sum ≤ p.2 := by
-    apply CTree.ofList_preserves
-    intro p hp
-    obtain ⟨fc, hfc_mem, rfl⟩ := List.mem_map.mp hp
-    exact checkFCut_sound closed rfl hlow hhi hFi hNoPrev (fun a _ => rfl) hbit fc (hfc_all fc hfc_mem)
-  have hres := checkTree_sound hbit hjoin hforce hsmall hfixed hfmap [] [] tree
-    (by intro _ h; cases h) (by intro _ h; cases h) htree_ok
-  rw [VTree.dot_ofFun] at hres
-  exact hres
+theorem solve_row (b : ℕ) (F : Finset (Finset (Fin 12)))
+    (closed : IsUnionClosed F) (empty : ∅ ∈ F) (full : univ ∈ F)
+    (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
+    (mi miExp : List ℕ) (pairs : List (ℕ × ℕ)) (genMask : ℕ)
+    (w_in : Fin b → ℕ) (fastW : ℕ → ℕ) (d t offset : ℕ)
+    (hcopy : HasCopy b mi F)
+    (hExpEq : expandMasks mi pairs = miExp)
+    (hGenOk : checkGenMask (1 <<< b) genMask miExp = true)
+    (hp_in : ∀ j, 0 < w_in j) (hpd : 0 < d)
+    (hbal : (∑ j : Fin b, w_in j) + d * (12 - b) = 2 * t)
+    (hd_full : decode b ((1 <<< b) - 1) = univ)
+    (hfull_mem : ((1 <<< b) - 1) ∈ miExp)
+    (hw_m : ∀ m ∈ List.range (1 <<< b), (∑ x ∈ decode b m, w_in x) = fastW m)
+    (hfiber : ∀ (e : Fin b ↪ Fin 12) (K : Finset (Fin 12)) (_ : K ⊆ univ \ (univ.map e))
+      (D : Finset (Finset (Fin b))) (_ : ∀ U, U ∈ D ↔ K ∪ U.map e ∈ F)
+      (v : ℕ → ℤ) (_ : ∀ i, v i = if decode b i ∈ D then 1 else 0)
+      (_ : ∀ g < 1 <<< b, isGen genMask g = true → (decode b g).map e ∈ F)
+      (_ : ∀ i, v i = 0 ∨ v i = 1)
+      (_ : ∀ a c, v a + v c - v (a ||| c) ≤ 1)
+      (_ : ∀ g < 1 <<< b, isGen genMask g = true → ∀ u, v u ≤ v (u ||| g))
+      (_ : ∀ (k : ℕ), K.card = k → ∀ i, 0 < k + (decode b i).card ∧ k + (decode b i).card < 4 → v i ≤ 0)
+      (_ : ∀ (k : ℕ), K.card = k → ∀ i, i = (1 <<< b) - 1 ∨ (k = 0 ∧ i ∈ miExp) → 1 ≤ v i)
+      (k : ℕ), K.card = k → k ≤ 12 - b →
+      ((if k = 12 - b then offset else 0 : ℕ) : ℤ) - ((if k = 0 then offset else 0 : ℕ) : ℤ) ≤
+        ((List.range (1 <<< b)).map (fun i => (((fastW i + d * k : ℕ) : ℤ) - (t : ℤ)) * v i)).sum) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  classical
+  obtain ⟨e, hMi⟩ := hcopy
+  have hExp : ∀ m ∈ miExp, (decode b m).map e ∈ F :=
+    hExpEq ▸ expandMasks_mem e closed empty mi hMi pairs
+  have hGenM : ∀ g < 1 <<< b, isGen genMask g = true → g ∈ miExp :=
+    checkGenMask_sound hGenOk
+  have hGenF : ∀ g < 1 <<< b, isGen genMask g = true → (decode b g).map e ∈ F :=
+    fun g hg his => hExp g (hGenM g hg his)
+  apply multi_weight_from_fibers F e closed empty full minSize w_in d t hp_in hpd hbal
+    (offset : ℤ) (Nat.cast_nonneg offset)
+  intro K sub
+  let B := (univ : Finset (Fin b)).map e
+  let D := (univ : Finset (Finset (Fin b))).filter fun U => K ∪ U.map e ∈ F
+  change D.Nonempty → _
+  intro nonempty
+  obtain ⟨uc, _, _, smallD, fixD, _⟩ := multi_slice_data F e K closed empty full minSize sub
+  have hD (U) : U ∈ D ↔ K ∪ U.map e ∈ F := by simp [D]
+  have hunivF : (univ : Finset (Fin b)).map e ∈ F := hd_full ▸ hExp ((1 <<< b) - 1) hfull_mem
+  have top : univ ∈ D := FranklGlobal.nonempty_full D nonempty (fixD univ hunivF)
+  have cap : (univ \ B).card = 12 - b := by
+    rw [card_sdiff_of_subset (subset_univ _), card_univ, Fintype.card_fin,
+        card_map, card_univ, Fintype.card_fin]
+  have hk_le : K.card ≤ 12 - b := (card_le_card sub).trans_eq cap
+  have lo : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
+  have hi : K = univ \ B ↔ K.card = 12 - b :=
+    ⟨fun h => h ▸ cap, fun h => eq_of_subset_of_card_le sub (by omega)⟩
+  let v (i : ℕ) : ℤ := if decode b i ∈ D then 1 else 0
+  have hv (i : ℕ) : v i = if decode b i ∈ D then 1 else 0 := rfl
+  have bit (i : ℕ) : v i = 0 ∨ v i = 1 := by dsimp [v]; split <;> simp
+  have du := FranklLocal.decode_union b
+  have join := FranklLocal.indicator_join D uc (decode b) du
+  have hgens : ∀ g < 1 <<< b, isGen genMask g = true → ∀ u, v u ≤ v (u ||| g) :=
+    fun g hg his => FranklLocal.indicator_force D (decode b) du (fixD (decode b g) (hGenF g hg his))
+  have exclude (k : ℕ) (hk : K.card = k) (i : ℕ)
+      (bad : 0 < k + (decode b i).card ∧ k + (decode b i).card < 4) : v i ≤ 0 := by
+    have hn : decode b i ∉ D := fun h => by have := smallD _ h; omega
+    simp [v, hn]
+  have stable (k : ℕ) (hk : K.card = k) (i : ℕ)
+      (ok : i = (1 <<< b) - 1 ∨ (k = 0 ∧ i ∈ miExp)) : 1 ≤ v i := by
+    have hmem : decode b i ∈ D := by
+      rcases ok with rfl | ⟨hk0, hin⟩
+      · exact hd_full.symm ▸ top
+      · have hK0 : K = ∅ := lo.mpr (hk.trans hk0)
+        exact (hD _).mpr (by simpa [hK0] using hExp i hin)
+    simp [v, hmem]
+  rw [fast_indexed_sum D w_in fastW d K.card t hw_m]
+  have off_eq : (if K = univ \ B then (offset : ℤ) else 0) - (if K = ∅ then (offset : ℤ) else 0) =
+      ((if K.card = 12 - b then offset else 0 : ℕ) : ℤ) - ((if K.card = 0 then offset else 0 : ℕ) : ℤ) := by
+    simp only [hi, lo]; split_ifs <;> omega
+  rw [off_eq]
+  exact hfiber e K sub D hD v hv hGenF bit join hgens exclude stable K.card rfl hk_le
 
--- Closure checker: verifies FiMasks is generated from 0 and patGens by union-closure!
-def checkClosureAux (r : ℕ) (gens : List ℕ) : List ℕ → List ℕ → Bool
-  | _, [] => true
-  | seen, b :: rest =>
-    (b < 2 ^ r) &&
-    (b == 0 || gens.contains b ||
-      seen.any (fun x => seen.any (fun y => (x ||| y) == b))) &&
-    checkClosureAux r gens (b :: seen) rest
+open BaseVec FTree CTree CertItem
 
-lemma checkClosureAux_sound {r : ℕ} {F : Finset (Finset (Fin 12))}
-    (closed : IsUnionClosed F) (empty : ∅ ∈ F)
-    {e : Fin r ↪ Fin 12} {gens : List ℕ}
-    (hGens : ∀ g ∈ gens, decode e g ∈ F)
-    (seen rest : List ℕ)
-    (hseen : ∀ x ∈ seen, x < 2 ^ r ∧ decode e x ∈ F)
-    (hchk : checkClosureAux r gens seen rest = true) :
-    ∀ b ∈ rest, b < 2 ^ r ∧ decode e b ∈ F := by
-  induction rest generalizing seen with
-  | nil => intro b hb; cases hb
-  | cons b tl ih =>
-    simp only [checkClosureAux, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
-      beq_iff_eq, List.contains_eq_mem, List.any_eq_true] at hchk
-    obtain ⟨⟨hlt, hgen⟩, hrest⟩ := hchk
-    have hbF : decode e b ∈ F := by
-      rcases hgen with (rfl | hgm) | ⟨x, hx, y, hy, rfl⟩
-      · rw [decode_zero]; exact empty
-      · exact hGens b hgm
-      · rw [decode_or]; exact closed _ (hseen x hx).2 _ (hseen y hy).2
-    have hseen' : ∀ x ∈ b :: seen, x < 2 ^ r ∧ decode e x ∈ F := by
-      intro x hx
-      rcases List.mem_cons.mp hx with rfl | hx
-      · exact ⟨hlt, hbF⟩
-      · exact hseen x hx
-    intro z hz
-    rcases List.mem_cons.mp hz with rfl | hz
-    · exact ⟨hlt, hbF⟩
-    · exact ih (b :: seen) hseen' hrest z hz
+def e0 : FTree := fl 0
 
-lemma hasPattern_32_of_exists_four {F : Finset (Finset (Fin 12))}
-    (h4 : ∃ S ∈ F, S.card = 4) : HasPattern F 32 := by
-  obtain ⟨S, hSF, hScard⟩ := h4
-  let eSeq : Fin 4 ≃ ↥S := (Fintype.equivFinOfCardEq (show Fintype.card ↥S = 4 by rw [Fintype.card_coe]; exact hScard)).symm
-  let e : Fin 4 ↪ Fin 12 := ⟨fun i => (eSeq i).val, fun a b h => eSeq.injective (Subtype.ext h)⟩
-  have hdec : decode e 15 = S := by
-    rw [show (15 : ℕ) = 2 ^ 4 - 1 by rfl, decode_all_ones]
-    ext x; simp only [mem_map, mem_univ, true_and]
-    constructor
-    · rintro ⟨i, rfl⟩; exact (eSeq i).property
-    · intro hx; exact ⟨eSeq.symm ⟨x, hx⟩, congrArg Subtype.val (eSeq.apply_symm_apply ⟨x, hx⟩)⟩
-  dsimp only [HasPattern, patR, patGens]
-  refine ⟨e, fun g hg => ?_⟩
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
-  subst hg; rw [hdec]; exact hSF
+def mi_7 : List ℕ := [15,23,27,39,43,51]
+def miExp_7 : List ℕ := [59,55,63,47,31,0,15,23,27,39,43,51]
+def mi_8 : List ℕ := [15,23,39,71]
+def miExp_8 : List ℕ := [127,119,111,95,63,103,87,55,79,47,31,0,15,23,39,71]
+def mi_12 : List ℕ := [15,23,39]
+def miExp_12 : List ℕ := [63,55,47,31,0,15,23,39]
+def mi_16 : List ℕ := [15,23,27]
+def miExp_16 : List ℕ := [31,0,15,23,27]
+def mi_26 : List ℕ := [15,23,47]
+def miExp_26 : List ℕ := [63,31,0,15,23,47]
+def mi_27 : List ℕ := [15,31,47]
+def miExp_27 : List ℕ := [63,0,15,31,47]
+def mi_28 : List ℕ := [15,23]
+def miExp_28 : List ℕ := [31,0,15,23]
+def mi_29 : List ℕ := [31,47]
+def miExp_29 : List ℕ := [63,0,31,47]
+def mi_30 : List ℕ := [15,31]
+def miExp_30 : List ℕ := [0,15,31]
+def mi_31 : List ℕ := [15,51]
+def miExp_31 : List ℕ := [63,0,15,51]
+def mi_32 : List ℕ := [15]
+def miExp_32 : List ℕ := [0,15]
+def wVec_7 : Fin 6 → ℕ := ![5,5,4,4,4,4]
+def fastW_7 (m : ℕ) : ℕ := cond (bitAt m 0) 5 0 + cond (bitAt m 1) 5 0 + cond (bitAt m 2) 4 0 + cond (bitAt m 3) 4 0 + cond (bitAt m 4) 4 0 + cond (bitAt m 5) 4 0
+def cFn_7 (k i : ℕ) : ℕ × ℕ := (fastW_7 i + 1 * k, 16)
+def rowZ_7 : ℕ → List ℕ
+  | 0 => (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 22 0x31292523222119151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 7 0x21110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_7 : ℕ → List ℕ
+  | 0 => (unpackBytes 11 0x403c3834302c28201c1810)
+  | _ => []
+def cp_7_0 : CertItem := CI none 0x117177f177f7ffe 0x8888888088808000 e0 (W 0)
+def cp_7_1 : CertItem := CI none 0x101170117177f 0x8000000000000000 e0 (W 0x31eb20021eaa0021ea60022e9a0022e960012e8e0031e720021e6a00236660022e5a0014e560012e560021e3a0022e36001562e0011e1e)
+def cp_7_2 : CertItem := CI (some (BV 0x1c00001700001700001200001800001300001300000e00001800001300001300000e00001400000f00000f00000a00001800001300001300000e00001400000f00000f00000a00001400000f00000f00000a00001000000b00000b00000600001800001300001300000e00001400000f00000f00000a00001400000f00000f00000a00001000000b00000b00000600001400000f00000f00000a00001000000b00000b00000600001000000b00000b00000600000c000007000007000002 0x10000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010 960 1024)) 0x100010117 0x8000000000000000 e0 (C 12 (C 20 (C 24 (C 36 (M 2 0x2609500660250045825001381500232150022ec60042ec20021eaa0021ea600c36a20022e9a00a1e8a0082e860021e860031e720021e6a0021e5a0021e560032e4a0071e4a002564600836460021e3a0021e36002662a008562a0084e1a0022e1a0032e160041e16008660e) (W 0x2709100164910016291001549100252910026025001422500260150015015001381500132150044e920082e920031e920051e8a00436860011e720011e6a0011e5a0011e560012e4a0041e4a001564600436460011e3a0011e36001662a004562a00266260032e1a0021e1a004660e)) (W 0x152610014c610014a610024861003446100138250012a25002501900330190016015003501500130150041e920021e8a0052e86008566200436620081e620012e5a0024e4a0032e4a00466460014e460011e3a0011e36001562a0024e2a0021e2a00356260044e0e)) (M 2 0x2525100244510023451002504900438490036845001584500650450024a25001482500628250046019002541900450190047015003601500358150021e9a0084e920031e92008568a00a1e860023666006566200636620104e520082e520101e52004664a0021e3a0021e36006662a0041e2a0014e26004760e004660e)) (M 2 0x35c510024c510065049007424500238350026431009623100460310025231009443100234310032231003282900138250047019004601900138190046815002601500458150022ec20024e9600c2e920012e8a0034e86002566600c56620022e5a0022e560042e52004664a0104e320102e320081e32007562a001562600836260014e1a002760e004660e0024e0e))
+def cp_7_3 : CertItem := CI (some (BV 0x1d00001800001800001300001900001400001400000f00001900001400001400000f00001500001000001000000b00001900001400001400000f00001500001000001000000b00001500001000001000000b00001100000c00000c00000700001900001400001400000f00001500001000001000000b00001500001000001000000b00001100000c00000c00000700001500001000001000000b00001100000c00000c00000700001100000c00000c00000700000d000008000008000003 0x10000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010 1024 1024)) 1 0x8000000000000000 e0 (C 16 (C 4 (C 8 (C 32 (M 2 0x142710034461007426100a1ea20022e920081e920052e8a0011e7200a2e52002364a0061e4a00836460012e320091e32008562a0082e26008661a0084e16002560e0024e0e0023e0e003760a0036e0a00a660a00f76060011e06) (M 2 0x842610012831004501500270090026805002580500244050033805002240500214050020c0501236820122e820121e820021e620092e520061e4a00836460091e32006562a0082e260044e1a002361a0044e16004560e0024e0e00a660a002360a0012e0a0011e06)) (W 0x15851001423100224310044829003602500148250012821002301900250150023015001100d00170050016805001440500238050032e520022e4a0044e46009662200556220094e2200536220092e220051e220024e1a0026e0e0036e0a005660a0034e06)) (M 3 0xa4451001504900740450074825005282500b64210045019008301900550150073015007621100460110055011003080d002680900b600900858090033809003700500568050024405003240500314050143682008364a00166460043646006562a003362a0076622009562201b661201b561200f4e1201b361200f2e1200f1e12006660e0086606)) (M 6 0xe4451010425100c504900a584500e40450035c410025041002484100444410084241012603100c243100b4029018482500464210186221004482100a601900e5019018301500d54110063011006200d006140d006080d0087009002500900c380900868050026005006440501b56820014e8201e664203656420364e4201e364201e2e420361e420071e2a0164e2201d4e12003560a0171e0a0205e06))
+def cp_7_4 : CertItem := CI (some (BV 0x1e00001900001900001400001a00001500001500001000001a00001500001500001000001600001100001100000c00001a00001500001500001000001600001100001100000c00001600001100001100000c00001200000d00000d00000800001a00001500001500001000001600001100001100000c00001600001100001100000c00001200000d00000d00000800001600001100001100000c00001200000d00000d00000800001200000d00000d00000800000e000009000009000004 0x10000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010000010 1088 1024)) 0 0x8000000000000000 e0 (C 0 (M 2 0x114110026005002500500248050040c050061e8a0061e860082e820081e820081e620084e52006364a006564600b2e420051e420081e320052e2a0063626004662200c56220021e1a0046616002361600c4e120012e120021e12004660e006760a008660a0047606) (W 0x114110011211002080d0014809001300900128090022209002120900160050015005001480500244050013005001280500a760200a6e02006660200a5e0200656020064e0200a3e0200636020062e020061e02))
+def cp_7_5 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x71e820031e620031e520021e4a0021e460062e420031e320021e2a00236260024e2200536220011e1a0014e160011e1600256120054e120014e0e006560a005660600156060096e020026602)
+def cp_7_6 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x21e520011e4a0011e460061e420021e320011e2a0011e260022e220041e220012e1a0012e160062e12005360a0024e06003360600456020064e02)
+def wVec_8 : Fin 7 → ℕ := ![8,8,8,6,6,6,6]
+def fastW_8 (m : ℕ) : ℕ := cond (bitAt m 0) 8 0 + cond (bitAt m 1) 8 0 + cond (bitAt m 2) 8 0 + cond (bitAt m 3) 6 0 + cond (bitAt m 4) 6 0 + cond (bitAt m 5) 6 0 + cond (bitAt m 6) 6 0
+def cFn_8 (k i : ℕ) : ℕ × ℕ := (fastW_8 i + 2 * k, 29)
+def rowZ_8 : ℕ → List ℕ
+  | 0 => (unpackBytes 63 0x71696563626159555352514d4b4a494746454443424139353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 29 0x6151494543424131292523222119151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 8 0x4121110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_8 : ℕ → List ℕ
+  | 0 => (unpackBytes 15 0x807870686058504840383028201810)
+  | _ => []
+def rowFl_8 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 22 0x71696559554d000071696359534b000071696259524a000071636253524400006963624b4a4400005953524b4a440000555352474644000071595539351d000069594d392d1d000069594b392b1b000071595239321a000069594a392a1a00006252463226160000634b472b270f0000594d4b1d1b0f0000392d2b1d1b0f0000554d471d170f0000352d271d170f0000624a442a240c000063474427240800006246442624080000322624161408)
+  | 1 => (unpackForbs 30 0x615149312919000061514531251500006151433123130000615142312212000061494529250d000051494519150d000031292519150d000061494329230b000051494319130b000031292319130b000061494229220a000051494219120a000031292219120a0000514543151307000031252315130700004945430d0b0700002925230d0b0700006145422522060000514542151206000031252215120600004945420d0a0600001915120d0a0600006143422322040000514342131204000031232213120400002923220b0a0400001913120b0a040000454342070604000025232207060400000d0b0a070604)
+  | _ => []
+def rowFbs_8 : ℕ → List (List ℕ)
+  | 1 => (rowFl_8 0)
+  | 2 => (rowFl_8 1)
+  | _ => []
+def cp_8_0 : CertItem := CI none 0x101170117177f0117177f177f7ffe 0x80808080808080808080808080808000 e0 (W 0)
+def cp_8_1 : CertItem := CI (some (BV 0x3200002a00002a00002200002a00002200002200001a00002c00002400002400001c00002400001c00001c00001400002c00002400002400001c00002400001c00001c00001400002600001e00001e00001600001e00001600001600000e00002c00002400002400001c00002400001c00001c00001400002600001e00001e00001600001e00001600001600000e00002600001e00001e00001600001e00001600001600000e00002000001800001800001000001800001000001000000800002c00002400002400001c00002400001c00001c00001400002600001e00001e00001600001e00001600001600000e00002600001e00001e00001600001e00001600001600000e00002000001800001800001000001800001000001000000800002600001e00001e00001600001e00001600001600000e00002000001800001800001000001800001000001000000800002000001800001800001000001800001000001000000800001a00001200001200000a00001200000a00000a000002 0x1d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d 3328 3712)) 0x100010117000101170117177f 0x80000000000000000000000000000000 (N (N (N (N (N (fl 0x322624161408) (fl 0x5953524b4a44)) (N (fl 0x634b472b270f) e0)) (N (N (fl 0x352d271d170f) (fl 0x71696359534b)) (N (fl 0x69594b392b1b) e0))) (N (N (N (fl 0x634744272408) (fl 0x716362535244)) (N (fl 0x69594a392a1a) e0)) (N (N (fl 0x392d2b1d1b0f) e0) (N (fl 0x71595539351d) e0)))) (N (N (N (N (fl 0x624644262408) (fl 0x6963624b4a44)) (N (fl 0x625246322616) e0)) (N (N (fl 0x554d471d170f) (fl 0x71696559554d)) (N (fl 0x69594d392d1d) e0))) (N (N (N (fl 0x624a442a240c) (fl 0x71696259524a)) (N (fl 0x71595239321a) e0)) (N (N (fl 0x594d4b1d1b0f) e0) (N (fl 0x555352474644) e0))))) (C 76 (C 41 (C 100 (C 50 (C 13 (C 25 (C 105 (C 14 (C 113 (C 42 (C 92 (C 112 (C 56 (M 2 0x2a949006f145008c545002a471004924d002724d002464d002344d006c22d002b42d002942d0022fd20022fca0021fb20021faa0111fa20054f8a0071f860021f660121f620092f520031f520044f4a0062f4a00b1f2a0024f260072f260068f1a0041f1a0044f160032f160031f160094f0e0021ef20021eea00e1ed200e2ec600e1eb20024e9a0042e9a0041e9a0044e960063e96008ae8e0064e720061e7200c1e6a004ce5a0062e5a00ace560061e1e0010047) (W 0x174e5001e8e1004a8e1005a4e1005a2e1004704d003f02d002702d0012fca0011faa0061fa20042f8a0041f860011f6a0011f660091f620022f520012f4a0012f460041f2a0044f260041f1a0038f160014f160011f0e00f1ee20072ed20078ec60071eb2002ae9a0038e9a0058e960034e8e0021e8e0071e720048e6a0021e6a0024e5a0032e5a0058e56001ce4e0031e1e0030047001003f)) (M 2 0x2f1d1002f1c900ee145002f125006e0b1004e09900ae09500ae059002624d002344d00ae02d01e2fc20021fb20021faa00d1fa20044f8a0051f8a00e4f860021f6a0021f660071f620081f520092f4a0091f2a0084f260041f260018f1a0092f1a0058f160051f1600a3f0e0021ef20021eea0021ee600c1ee20082ed20062ec60061ec60081eb20064e9a00a1e8e0064e720021e7200c1e6a0062e560041e560019e4e0054e4e0061e1e0050053006003b)) (M 24 0x18b965018d545060b945018a945018a545043b929048f125030b925018b0e9018b0e5078b8e1065b869018464d018344d015c22d018b42d047b02d0182fd20182fca0772fc20181fb20771fa20471f8a0931f861681f720902f5201d4f4a0112f4a0041f2a0301f260488f1a0301f1a0784f160044f0e0741f0e0181ef20601ee20a82ed20a48ec60a81eb20484e9a0301e9a0743e9605c8e8e00d4e7209b1e7202b4e6a0304e5a0482e5a0378e5603d1e560445e4e0041e2e0441e1e06100530040003)) (M 2 0x2b2a900ab0a900ea8a900ea2a900e92a900278a900272a900258a90027099002689900a544d004f02d002e42d002622d002462d00b2fc200e2f860021f720021f6a0071f4a0071f2a00a1f1a0068f160042f160092f0e0011f0e00c2ed20058ec60062ec601e8eaa01e2eaa0121eaa0064e9a00a8e960088e8e00e1e7200e8e6a0049e5a0062e5a0019e560058e560041e560061e1e0070053)) (M 5 0xff1c5002e9c5005e565021e351003e94901be349006c32901ca329019e0a9008e08d009e071023e269005d42d001b02d004a42d00f702d04b2fc602c1fa201f1f8a0164f860051f720051f6a0281f620231f260172f1a0082f1600a1f1600f8f0e0082f0e0051ef20051eea0051ee601b1ee20211ed201c2ec60231eb200a1eaa0178e9a0122e9600f4e8e0181e720199e5a0121e560068e4e00f2e4e0031e4e00f1e1e0010053002003b0070027)) (M 3 0x3e2b1003b8b1003b2b1003a8b100372b1006a4a9007c4690085469009f039003e839003e439007e039003d839003d439003b439012a839003783900b74390077039003583900f702d00d4f1a0028f1600c4f160122ed20158ec60028e9a0094e9a005ae960092e9600dae8e00c8e5a00f8e56006ce4e0092e4e02dce3a02dae3a01b8e3a02d6e3a01b4e3a01b2e3a0091e3a0078e1e005005300b004f004004b00400470050043005003300100230030013)) (M 4 0x3d5a5014d351004d945014d34500cf10d005d30d004d0e901cd2b1014d28d01cd271014d24d008d039014622d0042fd20042fca0042fc60162fc20351fa60071fa200b2f8a0194f860041f720041f6a0041f660161f620081f5200e4f4a0031f4600b1f2a0191f260142f1a0034f160102f160041ef20041ee60241ee201c2ed20018ec60072ec600c2eaa0101eaa0141e9a0088e9600c4e9601c1e6a00f9e5a0045e5a0014e5a00c2e560081e5600c1e3a00c8e1e00e00530030047)) (M 12 0x1f349013f149004e34900ca8e100cd271030c27100c7271029d06901fc26900ce86500ce46500cd86500cd46503dd065054c46500cb86500cb465048a86503ca46500c786500c746500c386500c3465010e02d00cb22d011702d0541f2a04f4f2603c2f1a00c8f160302f160188f0e0246f0e0542ed20541eb20548eaa0244e9a0181e9a0388e960039e8e0348e8e0b48e660b44e6606c1e660184e5a0242e5a038ce56038ce4e0188e3a0241e3a00ece2e020ee1e005004f04f002f0040003)) (M 5 0xaa8a901e5869005386900ac465014a465005746500ff035005e835005e235017e035017d03500cc235005b835005b235019a835005923502d7035005583501e3835005d22d00fb02d005922d0184f1600f8f0e0092f0e0232ed20238ec60158e960014e960022e96018ae8e006ce5a0138e5a0118e560084e5600ace4e00f2e4e04bce3604bae3602d8e3604b6e3602d4e3602d2e3600f1e3600e4e1e016004f01900230010007)) (W 0x1e3a1001d585004d185001c585001a545001c329001a519005e115001e8e10048ce1002f0d100470d1001d8c9005d2c9001b8c9001b4c9001b2c9002b0c9007a8c9006a2c900294c900792c900578c900172c900168c9001f0c5003b0c5001a4c500174c500164c500364650021f8a0051f0e00f8eca0092eca00f1eca0071eb20078eaa0034e9a0021e9a0019e960048e960058e8e0071e720058e6a0021e6a0048e660028e5a0032e5a0058e560039e4e0028e4e0028e3a0031e3a003ce360028e36002ce2e003ae2e0038e1e0040053)) (M 2 0x1e5c5001e5a1001e3a1006f191007e191003d591003d191002d389001d189002c989002c969002c965005d945009c945009e929004c92900ac925002c8e9002c8e5004c8e1009c4e100ec8c9009d0c5005c8c5002c89500dc86900ec865001e04d003d04d007c839004c83500ae02d01e1f9200e2f860021f720121f6200a4f520041f520082f4a0061f4a0041f2600a2f1a0068f160041f1600a1f0e0021ef20041ee200e2ed200d1eb200c2eaa0011eaa0064e9a0041e9a0088e9600a8e8e00d4e72006ce5a0044e5a00a1e560062e4e0022e3a0062e360061e1e001001b)) (M 12 0x1af19100ce38900cc98500cc585021c561026b12902ea329022c8e100cd2d1003c2d101bd0c9001b2b104770b100af0ad0328ca900c72a900ce8a500ce4a503ce0a500cd8a500cd4a500cc8a5015c4a502fb8a5032b4a5054a8a5054a4a503c8aa503386a505378a500c74a500c58a501654a5022e095001709500bb271023b071026a27100e2fc20354f8604e1f260058f1a0452ed20398eca0548ec60b48ea60b42ea606c1ea60138e9a0244e9a019ae960248e8e00f2e8e0548e6a03c8e660161e660184e5a0242e5a00c9e560308e5603c8e4e018ae3a0241e3a01e8e3601e2e360382e2e01f8e1e002002b004000f005000b)) (M 5 0x2e9a9005d371005a945005e531005e331019e131003d531020c531023c331005b53101aa531001a331010e129005b329004a929005992900ff125003e925003c525009a5250059925007d10d00598e900598e502398c902398c500ab0a500ba8a5005d869008d06900dc869001c8650229865011c859013b04d019d02d01d2f4604b4f3204b2f3202d1f320166f1a0196f1600f8f0e0036f0e0051ef20281ee20232ed201e2eb201f1eaa00e1ea6019ae9a0148e960052e9600a8e8e00f4e8e0161e720054e5a00a8e5600f2e560068e4e00d1e3a0172e360021e3600fce1e00400570010037005001f004001b0030017))
+def cp_8_2 : CertItem := CI (some (BV 0x3400002c00002c00002400002c00002400002400001c00002e00002600002600001e00002600001e00001e00001600002e00002600002600001e00002600001e00001e00001600002800002000002000001800002000001800001800001000002e00002600002600001e00002600001e00001e00001600002800002000002000001800002000001800001800001000002800002000002000001800002000001800001800001000002200001a00001a00001200001a00001200001200000a00002e00002600002600001e00002600001e00001e00001600002800002000002000001800002000001800001800001000002800002000002000001800002000001800001800001000002200001a00001a00001200001a00001200001200000a00002800002000002000001800002000001800001800001000002200001a00001a00001200001a00001200001200000a00002200001a00001a00001200001a00001200001200000a00001c00001400001400000c00001400000c00000c000004 0x1d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d 3584 3712)) 0x10000000100010117 0x80000000000000000000000000000000 (N (N (N (N (N (fl 0xd0b0a070604) (fl 0x514543151307)) (N (fl 0x1915120d0a06) (fl 0x51494519150d))) (N (N (fl 0x2923220b0a04) (fl 0x31292319130b)) (N (fl 0x614542252206) (fl 0x615145312515)))) (N (N (N (fl 0x454342070604) (fl 0x51494219120a)) (N (fl 0x312522151206) (fl 0x615142312212))) (N (N (fl 0x514342131204) (fl 0x61494329230b)) (N (fl 0x4945430d0b07) e0)))) (N (N (N (N (fl 0x252322070604) (fl 0x31292219120a)) (N (fl 0x4945420d0a06) (fl 0x61494529250d))) (N (N (fl 0x312322131204) (fl 0x51494319130b)) (N (fl 0x2925230d0b07) (fl 0x615149312919)))) (N (N (N (fl 0x1913120b0a04) (fl 0x61494229220a)) (N (fl 0x514542151206) (fl 0x615143312313))) (N (N (fl 0x614342232204) (fl 0x31292519150d)) (N (fl 0x312523151307) e0))))) (C 33 (C 66 (C 12 (C 67 (C 10 (C 65 (C 68 (C 6 (C 34 (C 70 (C 42 (C 36 (C 97 (C 25 (C 84 (C 96 (C 14 (C 104 (C 24 (C 40 (C 48 (C 72 (M 2 0x8a525002a12500152150063815006700d006620d006340d0042fc20074f920031f9200a4f8a00e1f620021f4a00a1f460102f420081f4200a1f3200a1f2a0044f160021f160081ee200a1ed200a1eca0042ec600a1eb20098ea60064e9a0044e960021e960061e8e0041e720041e6a0062e5a0064e560068e5200c4e520041e520061e4e010ce4a0065e4a00ece460042e460041e460061e36002ce2e0044e2e014ce260021e260021e1e001ce1600a8e16) (M 2 0x499250069525002c921002c521002a521002a321012222500252150063815006620d005520d006340d0084f920084f8a0024f420162f420224f220222f220161f220064f1600e1ee200a1ed200a2eca0042ec600a1eb20031ea60064e9a0044e960021e960061e8e0041e720041e6a0062e5a0064e560045e520024e520022e5200e1e52006ce4e016ce4a004ce460061e360066e2e0041e260022e1e00a8e160015e0e)) (W 0x2a2e1003a2c9003b0c5001a4c5001a4c1001924900190490017049003684900162490033849001f045001e045001b045003a445001704500268450026445001a01500270150016015005e00d003b00d001700d0054f920054f8a0051f320051f2a0034f260011f2600c4f220032f160118ec200b2ec20111ec20051eb20028ea60031ea60034e9a0018e960024e960031e8e0028e720051e6a0022e5a0011e5a0032e560039e520088e520039e4e0011e4a0031e36002ae2e0011e2e007ae260042e260011e1e0058e16)) (W 0x5a2a100194a100192a100d90a100168a100162a100258990025095005524900150490013849001f045001e045001b045003a445002944500358450067015005b00d001700d003500d0054f920054f8a0051f320021f2a0041f260038f160042ed20052eca0048ec600d8ec20118ea20112ea200b1ea20014e9a0018e960034e8e0041e720051e6a0032e5a0024e560012e5600b8e520019e4e0021e4e0039e4a0012e4a0031e360021e2e00bae260014e1e0028e16)) (M 4 0x149869004a461004a26100458610045261009a051004905100c4a51004a24d008304d00e9249004704900c6849002624900c384902c3045004302d02c3025014701500c3015016b00d008a00d002920d004700d0144f920144f8a0232f420141f2a0044f260184f220181f2200c8f160082ed20142eca0108ec60022ec60348ec20101eb20101ea60288ea200c1ea20048e9a0084e9a00c4e8e0448e620444e6202c1e6200c2e5a00c4e560098e520024e520082e5200c1e360081e2e0048e1e0048e16)) (M 2 0x1d189001d129002e0c9008d0c9002e0b1002d0b1006d099004d08d006d071002b071006d069002b069006d059006d055002e051006d051004a05100892510025051006d04d00668490025049002e04500ed04500290450043045002f02d002e02d002302d002d025004242500ab0150013015004e00d00ed00d0201fa200a4f920094f8a00a2f4a00a2f460144f420022f4200a1f320091f2a0024f260152f220031f220038f160034f1600e1ee20041ed200a2ec600e8ec200c2ec20062eb200a2ea60161ea20064e960024e8e0021e720021e6a00d8e620061e6200a2e4a0061e3600c2e260041e260024e1e0078e16)) (W 0x23045001f039007e039007d039002c439009a03900390390056439004603900350390032c390036235003222d00b3025002681500350150033815004700d002600d003500d0054f920034f8a0038f160022ec60072ec20034e9a0018e960024e96001ae8e0028e8e0018e560024e56002ce520098e52003ce4e00bce4a0018e460052e46011ce3a011ae3a00b8e3a0116e3a00b4e3a00b2e3a0051e3a0018e1e0018e16)) (W 0x2c989002c961002d149001c149001b149002c545001c145001c941001b131001c129004e125001a125001c4b1001c0b1001a4b1002a2b1003e0a5001c099003c095001c08d005c071005c069003c059002c055001625500ba051003c04d003c039003c035004c02d001c025004682500160250016815001601500252150033015001f00d005d00d002c00d001500d00b4f820112f820111f820031f620042f320042f2a0022f2200b1f220038f160071ee20051eca0041ec600b2ec20012ea200b1ea20024e9a0024e8e0058e620051e6200b8e4a0052e460061e460051e260014e1e0028e16)) (W 0x2c561001f151006d151005c951003c551001c151003b151001d149001c149003a949003a945002a545001a929001a129005a925005a8c9004a8c5001a0c5005a8a5003a08d005a8690036055002b04d001a04d002a049005e845002b845003a839003a02d007e025002a825001a02500470150033815003700d003600d003300d00b4f820114f5200b2f520091f520011f420054f320034f2a0024f2200b1f220038f160051ed20022ec20051ec20051eb20078ea20061ea20024e9a0034e960021e720038e620074e620031e5a0049e520012e520061e520094e4a0042e460031e360011e1e0028e16)) (M 12 0xcb07100c707100cf069006e069009d069008b06900da26900c706901ee065033c865035c465036c06500cb06503ca86503ca46501f8a6500c706503c646501a58650244a6502446650243865009c8610033059011b05500ce05104bd051024e04d024a249004904901468490246249024324900cc04501f684500c3039024502d0249825024942500a6825022582502470150056015007c40d023b00d00c700d05a4f8200b4f4602b4f420712f420184f320184f2a03c4f260244f220741f220058f160182ec60978ec203c8ea60781ea20244e9a0cc8e660cc4e660841e620212e5a0138e560134e5201b2e520594e460181e3a0241e360108e2600c4e1e0378e1600c5e1602ace0e00c4e0e)) (M 4 0x4d191006e989002c989004f185004d18500cc98500cc585002c961018c361014d151014c349004c341006e13100ec331014c329002a32500ac2d100ac0d1010c2c9004c0c9014c2b100362a5002e09900ac099014c271014c26900cc05900ac255002a055010c25100aa25100ae039002c03900ae035002c23500cc22d0177015005521500ca00d00c920d00c520d02c4f860442f860441f860061f460142f420061f260261f2200c8f160051ee20112ec60261ec20261ea200c4e960044e8e0082e8e0148e660268e620121e5200c1e4e0195e4a0134e4a0188e460142e46004ae260064e2600e2e260141e260044e1e0088e1600e0077)) (M 8 0x970d1010d0c5008c4c1008c2c102e90c1025c0b5008c4a1008c2a100b709900d5099018d095038f091008e091008d091018c491018c291020a29101862910285291010e08d01e486901d4865002c061018a451008a251020925100a3451015c04d001604d002504d01f58490085049018484900e384900b3249008d045028c8450176445009584500850450186835015602d003302d020e0250076825011642500846250183825018901500370150155015018c00d020700d010500d0381f620281f520102f4a03a2f4201a1f420281f320281f2a0081f2600e2f220188f16088ae920889e920588e920284e920883e920582e920581e920021e7204e1e620182e5a0102e560081e5600e8e520181e3a0081e1e0108e160081e160140077)) (M 10 0xae189002d4d1032d4c5025a0b102be0a903ed0a9032c8a9028c2a9032a8a9032a2a9048a0a902898a903292a900a70a903068a900d58a902df4a5005f0a500ac2a100a98a100d8aa1004a48d00ab07101e547100a507100ab069028c06500a506500c545901e5055002644d01e484901a4649008d04500c944505a5445011503900ac035008b035011e02500ab02502ea42501e542503c701501e5015005f00d01ec00d020b00d0284f8a00a4f820282f820152f420261f2a03a2f220481f220118f160302eca0828ec20aa8eaa0aa2eaa06e1eaa01e2e9a01e8e9601e8e920324e920288e6a03b8e620471e620128e5a0478e520271e5201c2e4e0204e4a0162e4a00dae3a00d1e3601e1e2e0071e2600a8e1e0178e0e)) (M 12 0x33a329005a129021c92500cc12500ca12500cc521010c12100ca921007a521018a12100cf119054e119055d119024c11906cb119024a119021991900395190488ce10188cc10178cb100a325500fd05100cc05101f8a51002625103c525100c5051009544d01b344d00cc44903cc249009a249003924900c6249024384901bc84500cc045005a84501b984500c7045018644501838450104839026a035024c42502ba825035a4250249015022601502450150023015024c00d01ba00d024900d009300d0131f820b95f1e0844f1e1798f1a0cc3f1a0842f1a0841f1a0056f1603c1ed20242eca02e8ec60198ec203c2ec20251eb20332eaa05f1ea20242e9a024ae96038ae9203c4e92024ae8e0214e6a0324e660841e620025e5a0222e5a01a2e560141e3a0241e2e0087e1e0041e1e00d0077)) (M 4 0x4ed21004a52100dc0d5004c2c100464b100460b100c64ad00860ad00866a900ecca1004c8a1004c2a10086ca100c749900cc095014e491004e091002d491004b09100c749100ca08d004f089018e089006d089010c88900cc289018b089014a889014a2890149889014928900a8c8901c70890146889014628900c58890145289005c465004446500bc05500c384900b3249016d045004c445004a4450045045002484500838450079439005c0350076035005c02d00bc42500ca425004a0250046425017601500c50150013015008a00d00c900d00c540d001300d0161f4200d1f2a01a1f220028f1a00c8f16044ae8a0449e8a02c8e8a0144e8a0443e8a02c2e8a02c1e8a0148e6a02c1e6200c2e5a0012e5602c8e520059e4e0072e4e0159e4a0058e3a0071e2e00d1e260048e1e0028e0e0060077)) (M 120 0x3b586907850691e0a8650368a6501450650f34a6107848610f0cc590789c5908a98550de5055239c251078c0510f0a25107898511045251168944d0c7a2491239249078904916862491545249040c04507890450788a45163584515b384513a344503bc039078a8390b56c390aea0350ba8a3501fc22d0bda02d08c622d0f0a425258642506462250ae48250cf4425078f019348e019348d019168c8190f0c419348b019168a4190a998190bd941907b9019348701925068191bf54190fd381906b34190f0c815078c0150ae9815008681516060150ba5815168c40d0a1a20d033940d135920d099540d02e320d7f8ee1a7f8de1a528ce1a7f8be1a528ae1a5289e1a2588e1a7f87e1a5286e1a5285e1a2584e1a5283e1a2582e1a2581e1a4ad007700a003f)) (C 34 (M 10 0x7fcf5d00cc349012a929002a129014c521008c321022ab21008a521015b11900af11100ae11100ad511024d11101ec51101ec31100bb11101ea511040a31101e95110098ce10018ae103c88e103292d1015b0c901d88c903288c503288a9002c0a503088a501d8aa100da89900ba099011b09500da89501ea08d031c069001b869032886501bc055003385501e904d025c84900ac049032984901ad845022d04500ac04500ea04501ec039018e035006a83501ea02d024e02500dc82500aa02501e882501e601901e601501e501501b301501ea00d01e900d01e600d0328f120aa5f120ed4f120aa3f120ed2f1206e1f120108ec20161ec20321eb200b2ea203c1ea20064e9a06c2e9202f1e720284e6203f1e6201cce5a0024e5a03a5e520322e5200d5e4a01a5e460151e2600a4e1e01f4e1a01d1e1a0034e160020073) (M 60 0x3c909104e8a91113749103c709107862910435291016e08d016c08d088908d09ec2891a4b08912ca88912ca28903ca08912c988903c948912c92890fc888914f70890b768890b462890b458890b4528903c606501e58650d244650d5c86103c88610b44a6101460550a0505504cd051048cc51052c45108ec25103cc0510af545103552510b4504d057c84903c90490b4884905a584905f38490dac44503cc04504d94450b4884507d544507150350dba02d03cc0250f3a42503ca0250b4882507568250f0d0190b4901918ee015066c015028601503cf00d068d00d039a40d072a00d0a3940d011900d019700d12c8f123fc3f122942f122941f123fcae8a3fc9e8a2948e8a12c4e8a3fc3e8a2942e8a2941e8a0cd1e7212c1e6a0b42e5a0941e4a0072e3a0ad1e3a0431e3603c1e1e0782e1a1470077))) (C 5 (M 60 0x78c14d02ed141078c741078e13103cc12903ca32901ba12903ccb25026cb2115dab210b4e1190fed1150f3f111008e11103cd11103fb31103cb1110999511026e90503ce10503cd105116c90512cc50512fb10512ca90512ca5050b4990504a89051a482e112c82d112c82c9070a2b10bc82b112c82a90b4a0990b4b295039b09105aa09103ca0890f0928912cc27112c8269088c0610b490590b4c0550e582510b4904d021904903c50490b448490b446490b43249016c84503c50450b44845068c03904ca039034e035080a2350b4822d099482504a44250b428250b4c0190b4a01904c5019068301921c820d12c8f063fc6f063fc5f062944f063fc3f062942f062941f0612c2ec606d2ec229f1ec212c1ea60e02ea21681ea211e4e8a0781e6621c1e620fb4e5201b2e4a07d5e461112e460fe1e2600e4e1e02e1e1e) (M 10 0xa82a1008a899006a49900aa09500aa891004989100a92910069091014a289009a08900a928901e888901e828900b5889008c07100f64710104c710158c69014826900a6869032c26501b4661010985900e885900ac8550149255018945100a90510098c5100a58510145451002c04d014524d008504d00a9049004884901e824901b624901d584900a5049032c44500ac04501a944500a924500a5045003464501ea83900ac835014623501e822d02ca425023642501e5425002a81901e901901e68190135019009381900af015046e015046d01501ec815046b01501ea21501e9815046701500a6815014601501e5215002381501c301505a820d0aaee160aade1606ece160aabe1606eae1606e9e160328e160aa7e1606e6e1606e5e160324e1606e3e160322e160321e1604900770250073001004b))) (C 36 (C 70 (C 68 (C 98 (C 48 (M 12 0x5496e1024a4ad006b2a9033b2a102f94a100654790088a7100a507100b9069021d06500d94610699061002586100658490244c49018464901c984501c8a450105845030544500c50450246439024b035024b02d00cf029048e02903cc82903cc22900dc02903ca82903ca229020982903c922903c822903c682900c642903c6229024582903c522900c462902a382901b32290092629030d425003d02500cb425045b025030d019008c019030b0190049019024901502450150243015024c00d018a40d00ca00d018820d00c640d00c2fc20634f8207e4f420122f420308f060218e960032e9603c4e8a0482e8a0038e5a0212e5a0248e5604b8e520394e5201b2e4e042ce4a0ccce2a0ccae2a0848e2a0cc6e2a0844e2a0842e2a03c1e2a00c8e1e) (M 4 0xc96e101696c100496a900992710049071004607100ca059005905500750550085251007d04d003a04d002904d004c0490079c49008824900e94450049045009584501054450015045001d03900bc03900c603500cd02d004f029018e029004d029014c829014c229005b029014a829014a229013982900b9229020822901468290146229004602900b582900c52290014c2900c322900c2829004e025004d0250019825006942500b8a25003602500c4a250033825008b019010701900c601900fb01500c60150093015001a40d003820d00c600d0132f4a0012f160148eca0308ec202c2ec200b4e9a00c8e8e01e8e8a0094e8a0188e520122e4a044ce2a044ae2a02c8e2a0446e2a02c4e2a02c2e2a0141e2a002ce1e0022e1e0148e0e02500770060053)) (M 4 0x7c465002966100c8a61004586100c5055014c451004c05100490510095451007525100cc44d004c449001984900696490068249002584900c4c490049045002584500b544500c4a4500b444500cb03900b7035004f02d008b02d01ce029014c829004c429014c229004b029014a829014a22900c9829014922900470290146829014622900c582900d522900c382900c3229002d025010c425002c0250079825004702500564250083825010d01900cc419003b019005701900ad01500cc01500590150047015006501500cc40d006a00d012820d01f4f8a0442f8a0142f4a00c2f420148f0600f2eca0112ec200c2e8e00d8e8a0144e8a00c2e5a00c8e4a0042e46044ce2a044ae2a02c8e2a0446e2a02c4e2a02c2e2a0141e2a0042e1e0220077)) (M 6 0x21d941006c54100bc511006a51100dc505012a5050249ce101e88c90369cc100998c100688c100398b501a88a90128aa102788a1006e099007c099005a0990129895006826900c526901a886500454650269c6100c96610068861004826100c5c61009c0390096039004c03500eb035012c02d006f029024e029013c82901ec22901dc029010a829006a42901ea22901e922909288290067029021682901e622901e58290125229012382900bc825006c025002b02500ea8250128825009382500624250368819015501500338150063015006d00d005c00d006b00d019820d00c340d01e8f120128e8e0308e8a0124e8a0122e5a0124e560188e5202a4e520128e4e024ce4a0188e4a042ce46066ce2a066ae2a0428e2a0666e2a0424e2a0422e2a01e1e2a0066e1e00c4e1600c2e16)) (M 12 0x42c171016d55100cc15100cc541024a50500f92e90758ce90179cc106c8cc100396a90398ca9006b4a5012a0a50239ca10248aa100c88a103182a10188c9900c8899008a09501c9095006d471012d07100692690368c69018886503c98610368c61012886100c5c6100c586101ec055006a055042d04500cc04501e884500be0390196039024b035024b02d00cf029048e029025d229010c829028c42903cc229012a42903ca229027922905f8c29054702903c682903c642906c6229030582902452290243829024322902cc825008c42500cb02501aa825006a4250248825024a0190185015001e00d024c00d02f820d03c8f1a0248e8e0548e8a0304e8a0242e5a0488e5203c4e520248e4e06cce4a0188e4a018ce460ccce2a0ccae2a0848e2a0cc6e2a0844e2a0842e2a03c1e2a00cce1e0486e1a048ee1600c4e160182e0e)) (M 2 0xcdce1005d8c901096c100492c100592b100190a500192a10069099005b49100eb09100a94910079091006908d0059079006dc690068a6100288610065c6100252610064a610024861006544d002c0490039c490095c490064849002984500688450055845002544500648450013845006c039003d035003c035005a02d002f02900ce02900ac82900ac229003c02900aa82900aa229007a0290089829002882901682290027029003682900a622900752290154829009382900532290022829003a425006882500768250064825002e019004d019004c419002c019006a419007d015006c0150053215006c40d006a00d005640d001340d0012f4a0032f420068f1a0028f1200eae920168e9200a4e920162e92014ae8a0068e5a0068e560068e5200a2e52022ce2a022ae2a0168e2a0226e2a0164e2a0162e2a00a1e2a0028e1e00400730020053))) (C 21 (C 72 (C 10 (C 50 (M 4 0x1c159010c351004c151014c94900cc145003cd41004c541004c331004c131008a331004a131004c129004a129004c125004a12500cc11500fc51100c951100cf10d001e10d01cd10d00bc10d01cb10d00ca10d00c930d001c50501c86e101482d100c86c501786c100382b1008a0a100886a10148271011886900c8c6100886610045851010545100c4c510094a510033451004544d007444d00b58490214449008e22500fe02500ce01900da01900258190093019003621500750150192215005620d00c520d00c320d02c1f1e0408f0e0446f0e0445f0e02c4f0e0443f0e02c2f0e01d1ec20082ea601d1ea20032e9601d2e9200f1e9200c4e8e0044e8a0084e660171e6200c4e5a0012e4e0132e4600c6e3a00b6e360011e3600c1e2e0152e260044e1e0071e0e) (M 60 0x2fa12903a95190b4a3110b4a10d0b4950501df0d103c86c503c70c50b464c512c92c101d8ac11c386c1025a0a510764a503fa8a10a5a4a100ca2a121c86a10b4a0990b4a09506ca29103ca09104d8c910b4829100a70910a564910b4b08d03ca0890b486890105889024a065108886503aa8610618a6121c8661018826103c646100f64590a53859148d051048c451087a45100e9451032585104dc84900db04912c984902d8c490dfc84503cc0450b46845063584503c48350b4e02d03cc0250b2a8250368a2505b682511564250d3e019067c0190e2b01905cd01515e7015062221501ff00d01de00d0b4540d0e41f8a12c1f863fc1f5e2941f1e0d85f123c08f0e2944f0e6902f0e1145f063fc8eca2942eca3fc1eca0881eb20781eaa1941e8a0871e7212c1e6a03c2e520b42e4e0e11e4a0b41e3a0781e3603c2e1e12c4e0e)) (M 30 0x85c149053c54105ac10d05aa10d00a86e90d286e109192c910e86c101e82c101e86a50c49ca101e98a104696a10048aa1006b499054a09907382710235471024c06d017986903c5869032d465064c0650548c610568a6101e8861028866101e826101e52610068c490234849028464906ed0450148845073544501ee03902fc43900da039015d035045b03503fb02d011a42d005922d005642d01ef0290b4e029050d02901bc829096c229096a829096a229024a02906198290be882909b822909668290966229028602905a582905a522905a282903c222907bc825014c42501ec02505a882504334250bae419054a01905a501505a3015032600d0968f0e05a8e961272e92032ae8e05aae8a0f08e8a05a8e5a0f08e5205ace4e0face4a01a2e461fece2a1feae2a14a8e2a1fe6e2a14a4e2a14a2e2a0961e2a01eee1e05a2e160236e0e0964e0e0222e0e)) (M 24 0x30c561018d545044d145044d34101cc741018c541018c341060b33105cc925014a925034cb21018c921030c52105cc32108cc121018ad21004a921018a521060a12104891190409115004c311060a51101ca3110089311018f10d0a8e10d0d8d10d064c10d0d8b10d048a10d16c910d02ca90500888e101486e107890d107890c9004c8c5034a8c501898c502090c50088ac512496c101486c107894b1048909904890950788291014907106482710788869078906504890590185245048484504844450432845018d03903030390483035048522d04848250482425048c019048541901830190c52815013221508c700d1983f1e1082f1e3188f0e1986f0e1985f0e1084f0e1081f0e0302eaa0181ea60ce2ea206a1ea20482e8e0604e8a0602e8a09a4e620031e620484e4e0184e4a0062e4a0971e4a0864e2a0781e2a06e2e260184e1e0302e1a0422e0e00a000f)) (W 0x5a0a5005a4a10038295006ba910059291003868d002b089005a8890029889001948900464710016071001686900160690018665001826500160650038c61001886100886610036059001f055007d055009c055005b055005a25500a9055007705500360550023255004c451001c0510039451003e04d004c249001c0490039849001944900258490038645003544500334450013039002283900268350012a35001c229003882900268290056229002e025004c825001c42500386250016425001c819002c019003a019003581900390150035015002e00d003600d0025f1e00b1f1e0035f160065f120128f0e00b4f0e0065f060021eaa0051ea20034e9a0011e8a011ce560119e5600b8e560115e5600b4e560052e5600b1e560034e2e0011e1e0021e160024e0e0021e0e001002f))) (C 5 (C 84 (C 37 (C 70 (C 6 (C 80 (C 56 (M 2 0x360a1004c879002d0750029271002d865007606101350610069055004504d002444d002d049002c04900898490029249004584900452490046845006584500a54450024445006c039004d8350026835002f03100ce03100ac43100ac231008c031002b03100aa43100aa2310049431006923100a643100a6231002603100652310064c31004343100832310062c31006b02d002e029002c829002c029002b0290029829004682900260290064629004c825002c025002b02500694250026025006342500ad00d006c00d002b00d0064f1600e6f120082f120064f0e00a8f060026f0600a4f0600a2ec200a4e9200c2e92012ae8a00e8e520082e52022ce32022ae320168e320226e320164e320162e3200a1e320022e1e) (M 2 0x394f100798e500a90e50069ce10029ae100794e100890b900abab1006908d00a8269001d8650029065001886500e9a6100686610039855006304d007d049002c849002b84900878490036849002604500b504500348450064445006b0390067835002f03100ce031003d03100ac43100ac231004b03100aa43100aa23100a92310068a310068231013703100a643100c623100a54310065231004443100632310062c31004c02d002b02d002d029002b02900c882900270290045229002e025002d025008c82500870250024425012700d0034f820132f820098f120018f060052f060078ed20028ec20162ec20064e9a0138e92006ae8a0044e8a0032e5600f8e520072e52022ce32022ae320168e320226e320164e320162e3200a1e32002ae1e)) (M 24 0x6082f103082e1018a0d100782d101882c101e82b1078a0a500d586901850690175865001546501850650239c610309a610488a6104886610555c61048a059048a055108a05100a904d03e504d0486849088d8450386045048444500bc03903da03901fc035018a0350115035018f031090e0310a0d031078c431078c231078a431048a231018a03106b94310789231078703107764310b0623105554310484c3104834310483231048a02d018e029055c829018c029030a229018a02903b8229023c825018c025018a02500d9425011682500164250375825022542503d2425008d00d048c00d00eb00d048a00d026500d00b340d0034f821984f421082f420758f120e82ec20758e920484e8e0908e8a0304e8a00b4e4a0782e4a198ce32198ae321088e321986e321084e321082e320781e320038e1e0156e1e0930067)) (M 6 0x294a900290a5003928d0048a5500e4855006c051022a05100c925100e825100b904d007524d006c849006c04900f92490128249006544900f4649006c04501c9445006904500c82450045a450025845004544500448450126835006cc3101ec43101ec231006c03100ca43102aa231006a031012823100c6c31006683101e623101652310123231005822d00d602d004c029006a4290048629006322901e64250066025012442500c3425006f01902ae019012d019018c81902ab01900ca419006a0190129019042881902a70190066819018601901254190123419018d00d012c00d009900d003600d066ee1a066de1a042ce1a066be1a042ae1a0429e1a01e8e1a0667e1a0426e1a0425e1a01e4e1a0423e1a01e2e1a01e1e1a020007702e0037)) (M 120 0x168c119168a119073a11543da111168c9056fa8cf12588cd1017c8c110694c11e08cc12ef8ca111486a1149989900e527509792711c18c7100ec8691c1926910a986515cc06103e86610975c612585861078546103f90550f58251168824d07890451164845168464501fb0391497039114d035054c835348e031078d031258c231078b031258a431258a2311688c3116382311ff7031258643142a623131b60311e05431168523101f4c3106f3231051243110722310ccd02d016862d086502d1d4f029078d029078b0290e252290df3229078d025078c825258c425152942508934251173019168c00d239b00d1012f825282f1a0f56f162838e922a58e8a1e04e8a1682e5a0f54e560342e564334e524d7ce4a12bce467f8ce327f8ae325288e327f86e325284e325282e322581e320784e1e1c18e1a0bc2e1a0978e0e0eb00670a30037)) (M 8 0x4c0d100c90d10019899017609900cf895008f09502bb895038b095035a09500b9a95027989500e929500c8a9500c889502678950186095018908d0289471028827100a5a7101a926900858690065069001d865018d065028546501888450188645018444500e3045008783901060390186835038e031028c831028c431008c231020a431020a231033a0310188c3100c8a310178231036703102864310224a31018443100d30310182a310252831018c22d01fd829008d029008822900270290206229008c225008a425008a2250086225012442500b30250182425018c01900160190183019018d00d018c00d010900d006500d0118f06088ae960468e960284e960582e960128e8a0188e5a00f8e520188e4e0198e4a0202e4a088ce32088ae320588e320886e320584e320582e320281e320082e1e0178e1a0340067024005f0040053002000f)) (M 8 0x2dc171063dd51018a949018c11900fb10d02092f101e82f101982e1016a2d1008a8c1012a2b1028a8a500bb8a10319ca10209aa100892a1015b8990036099016a895010908d048a889006988900182710105c7100a4471023e069004d069001986900ea86500986610084661009904d00f704d037b84900678490087049018a84502078450087045024d83900ba03500d383502cd031028c431028c23108ca831010a43102894310188a31020823101268310286431028623105a603102854310024a3100b323100ab02d00ea02d011e029008d029028c829008b02900f3229008f025004e025008b02502ea82501658250219819018301900c181900fb00d018a00d018900d009300d0204f820884f520582f520258f120388e920204e920184e5a0182e560254e520134e4a0084e460102e46088ce32088ae320588e320886e320584e320582e320281e320084e1e0038e1a00300770330063)) (M 12 0x1488d903c9ac501390b900b90a902f82a902486a101c82a1006b29501e8895019b291018aa9100ca8910248a91019908d030a88903ca28900ca0890019489024d87103c886900cc86500cda61001ca61030c86103cc26100c946100f9859024d855010d251024904d0095849002544903c5249023484900b4649009984502d944502b904500b4445024c03901dca35007c035035c431054c031021a43100ca0310248c310326a31027643100c60310244c310152c3100f2431023822d001602d03c682900a602900f5829024322900faa2501ba4250019425015642500c6025007c41901dc019024a0190156019004501900cf015054e015054d015054b01504ba015024981503c921503a701505660150245815018381500c3215015a00d01a700d00e600d024500d0ccee160ccde16084ce160ccbe16084ae160849e1603c8e160cc7e160846e160845e1603c4e160843e1603c2e1603c1e160160027017002300b0003))) (C 19 (C 88 (C 5 (C 40 (C 84 (C 74 (M 5 0x1c949007c34900aa539003c331007a531002c525006c11900fe11500aa31102da111009e10d006d10d005f109005e109013d309005d109009c90900fc30900fa30901293090419109018d10500fc90500f99050058ce101e84e101984d101984c501984b100384a500f9c99006e095005929500f968d01984710038c690198465005846100fc055013c451005c05100e84510018251004c445005c04500f843900fc035019843100f523100f4431037842900c84250196425007342500b282500f600d008300d016240d0556f1e0553f1e0372f1e0371f1e1318f0a0555f0a0374f0a01a2ec20192eaa0071ea60044e960112e920211e920104e8a00f4e6a0341e6200f2e5a0092e4a02d5e460012e4600f4e2e0054e1e00c6e1a0033e1a0191e1a013006f005003f) (M 8 0x20c949006c12d020c729020a729008a52901cc12500cd11500c931500ae511008e111046a111016e309012e109014d309008d109028c309028a309008f10501ee105008c90500a990501e950501e98e101886e100282e102894d100a94c501e84c503894c10188cc102884b1010a0a500e84a5010c09502094910188491010848d01ad07100ec4710288465002a061066906100ad05900e9459018c055006c45103a94510188451014c4450108445016c0350029035008c031008a0310188431008602d003442d001342d00860290172229008a0250286425008602500b5425009520d03f240d0288f0a0886f0a0885f0a0584f0a0883f0a0582f0a0581f0a01d2eaa0184e9a0084e960202e920084e8e0551e8a0274e6a0194e4a01d4e460034e3a0151e3a0306e3200b1e2e0392e2a0156e260081e1e0016e1a01f3e1a0282e1a)) (M 4 0x7cd79024c159002c155014c351004c151011c529010a729003c525004a925033a12100c9519002e11500ac115022d511003d111007951100ce10d004f10900ce30900ee109015d109013c909051a909014a309014990900c930900ae505004d10500ea905004a8e101884e100284c501b9cc101082c1014a8b1014a8a901484a500ca895002949100c848d014a8650088465004846100c484900c384900c644500c484500838450083045004244500ca835021ac31004a83100ca42d00aa829022842901468250046425004622500c44250042825008a40d00c300d010240d0446f1e0445f1e0443f1e02c2f1e02c1f1e1388f0a02c4f0a0041eca00e2ec60091ec200c1e9a0121e920144e8a00c3e8a0144e6a01c1e6200c4e5a00c5e5600b5e520142e520091e5200c1e3a0072e320041e1e0126e1a00e5e1a0041e1a)) (M 5 0xdd389005a12903ca121009c115003c51101ee10901cd90900cc909005e105018d905009c5050118505003dce1008c8e102d84d1019d2c901984c5005c8c1014d4b100970a900570a500558a500f54a5019c2a1019a8a1019a4a1019a2a100a98a101992a10068aa102f88a102086a106584a100668a100f5099005c09500a5095002f49101a6091005f08d006848d004748d002c07102d847100ed26900bc069019846500ad261005886100f505900f5055037d45100f8c49015d445013944500f844500fc03500fe43100f8431016303100ae42d011c02500f982500f842500f601900a700d00f600d014240d01b3f1e0371f1e06b8f0a0556f0a0374f0a0372f0a0032ec20558ea20552ea20371ea201b2e920194e8a0192e8a01c8e620142e4a00fae3a0031e320052e2e0322e2a008ae260052e1e008be1a0161e1a005005b)) (M 10 0x7c2c9009d4c500d84c500d8cc100a88c1015a0b502aa0b100884b100a88a101686a101384a100aa89900c9099011a89502ca491029949101e908d017a889014a28900aa089008928900e888901e82890148471018886901a82690328465039a0610118c6101c8a61008866100a846100a8261013905900b505901e90550099451020925100a905101e845100a5a5100a54510084c510305249003c845032c44500ac24501e8445005444501ec039014ca3500a603500a683101d643100c543101e243101ec22d028682901c622900a60290025229012482900c222900ac025006a42501e842500e642500a60250122425010c01901e9819016601900af015046e015046d01502fc815003c21501ea215014981500a9215046701501e601503d501501e3815019600d01c540d00e240d0aaee160aade1606ece160aabe1606eae1606e9e160328e160aa7e1606e6e1606e5e160324e1606e3e160322e160321e1600700670160027017000b)) (C 120 (M 5 0x23e161019c361041c161006d559023d141005cd41005c94100fb11900fb11501cb11100aa31100b931102ab10d00f910d014c909017b909030b109015a90900fa30900f9909005b105004a905004990502a8505012b0e1011a0e102884d100698c900794c900c84c901984c501db0c102490c1014b0b100590b100b94a900e92a901984a5041b0a100fb09900fb095028b49100fb09100f848d01cb08901b8489003e471007947100f3869007c465003b46500bb055004e44500fb03502dc43100f3229004b01502d220d0192f4a0374f1e0508f0a0556f0a0365f0a0553f0a01e2f0a00a4e6a0074e620371e6200f2e5a0042e560314e520062e520345e4a0064e4600f1e3a004ce3200f6e2e01f8e2a01bce260138e2600a1e260059e1e00e5e1a0194e1a0295e160030057006003b) (C 17 (C 48 (M 6 0xcc15900cc94900cc139017c32901df525014a721012d119012b115042f511012f10d0b4f109024e109012d109012c909007c309024b10901ea90901ea30901e9909001930900cf10501be505006e10500cd505008a505003a0d101a84d100670c900168c900c84c501264c5018a0a500690a5012c09500aa08d008908d0188471006707102bf465006d065006a065011f059001c059012b05502af051003e451003c051012b4510125835018c431006c03100cb431006a031012543100bc02d007942d005642500c5425006442501234250193025007f01901d70190123019012b015012a015012901500bc00d022b00d009900d0061f8a01e8f0a0666f0a0605f0a0424f0a0663f0a0422f0a0421f0a00c2eb20082ea20421ea20084e9a00a2e9a0164e9202c3e920382e8a00c1e6a0181e620182e4a01e1e4a0126e3a0146e2a01e1e2a0062e1e004005b00c0057) (M 60 0x4ad38905bc94903cd11103cb111097a50d10de9091ede3090b4d1090b4c9090b4c3096dab1090b4a909078d50521cb50506488e107884e106470d9384b4d1014b0d102874d10c878c906470c901dc8c5085c0c5078b0c5012a4c5078c2c112ca2c112c98c112c94c112c92c10b48cc114b8ac114988c101d86c138484c112c84b108690a506f88a503684a506f50990a6d09500e9095294609103cb08d078908d028a47110460710f0e46503c60650b4e0550c860390b460350e2c4310feb4310b484310b4602d258e42503cb02500ed0190f6b01911860190f0b015078a8150b4601501da00d0b4900d0b4600d097540d12c8f0a3fc5f0a2944f0a2942f0a2941f0a3fc8ec22942ec23fc1ec20951eaa1ba1ea20451e9a0f04e8a0598e6a0d31e6a1c11e620b49e5a1689e5212c2e520889e4a100ae2a12c1e2a03c4e1e0e300771a4006f0680057)) (M 8 0x1ad149018d10d04af30902e84e5020a6c1014928d004848d01eb089008a08900890890168c8901482890028471004687100a62710106269010aa650108865020846500c686500864650044861018e059015e255003d05500bc251008b051018845100a52510184c51082f04501de045028c845028c445008b045028a845028984502894450388445036704501868450186445028584502854450183845018344502c30450582445018c229008a0290028c29016882900860290185229003d025005c2250188a25018842500864250184825046b0190027019048f015048220d0141f260288f0a0885f0a0584f0a0441f060061ea60061ea20184e960084e92088ce460889e460588e460885e460584e460282e460581e460181e3a0084e360101e3602c4e320184e2e0084e1e0360077008007302a0067002005f)))) (M 360 0x23fc16d168c1452d0a539168c129438950d708990987084e170884d12f388c933890c53d088c516894c12028ac116884c170884b1708a6a970884a5091a6a14388ca12368aa1438b09917db0952bba0952bb929143884911b08291438848d2aaa88944d92895a0847116844712d048692bb4865708c8612ecc261168a861010a261168846112864614383459423b055015325541cc251168c051438845114482512ed6451168f04d625e04d9d8d04d683c44dee7904dbd1844d168704d438604db40504d438324d14b48492f48845082c4390e6c0392d06039438c035168c031438a431590a23116860312e04431153c02d2e5442d04060293b3e025168c0252f6a825158a025438882508560251534425288c015438601542330157e91f9efff1f9ef781f1e6818f0afff8f0a7624f0afff4f0afff4f0a7e9ce4efffce4e7e99e4efff9e4ef788e4e7e95e4efff5e4ef784e4e7082e4ef781e4e80f4e2a7081e2a1684e1e7695e1a3b74e1a1c54e160244e0e009007702000571890043c84001b))) (C 3 (C 24 (C 25 (C 5 (C 21 (C 73 (C 56 (C 9 (M 120 0x168a119168a31110fa10d059910d059a30950991050b1c2d1015c8c910562b107862a561860a1034c099134a099078f0950f0a095078e091153d491078d29103fa2911296491168549101552910d1d28d097c28d1e0e289078e089187d089044908903f688904e62890785289258e0851c1d0850c6c8850d1c485348b085258a885258a485258988525894850a28885168688511a648515358850f0548525842712584269168c059187c451153524d168c039168c035078c031059a22d073902d09d842d17dc82910fc229168882908d62290a72229134c01917d1f423911f1e1682f161b68f124338f0a01f2f067f8ae867f89e865288e862584e867f83e865282e865281e863a18e520151e4e2d09e4a2582e4a01a9e464671e46391ae3211f8e320789e1e0ac3e1a2581e1a) (W 0x1e0850038a850034471001626900160690015051001485100344510034251003844d0019449003884900284490036039003c035001c231001c031004b231001a03100184310037231003602d004c229002b2290028c290034829001f025006e025001d025005c825005c425007b025005a825007a42500d90250038825003862500b82250066825005642500462250064825003462500238250033425001282500b2225006d019003c0190052f460062f420018f1a0048f12011ae8600b8e860054e8600b2e860032e5a0012e52011ce26011ae2600b8e260116e2600b4e2600b2e260051e260012e1e0010073005006f)) (M 4 0x4a321004a1150189105014c8e5014c4e5012cae1019c6e100888e100c86e1002e4c501498c101394c1016e0b5005c0ad00170a900268a90088aa500784a5004caa100c8ca100188a10066aa100864a1002609900a509900cd295010e291004a09101070910085091006e08d003b08d003908d001f089008e289004d08901f7289003f085010d085019b085014a885014a48501ca08500194850238885025848500d7885005748504b7085012688500c648501c58850115485008705900ca04d008d049006c04900ac039002503900cc035003c031012623100160310055231014c229010a229004a02900c242501a701900a60190151f220148f06044ae860449e8602c8e860144e860443e8602c2e8602c1e860141e720148e6a0042e5a0209e5200c2e520121e4a02c8e4600b8e320062e3200cae2e004ae2a00c8e260141e260042e1e)) (M 140 0x6cd37108ca1250c3a1150e1a3115239311167a10d03da3091a4930944992f10cf92c537f9ac114f98c111884b108c84a908c60a903d86a511868a51a48ca111866a11a450991a4929504fe29108cd091118c4911db92912367091092e08d112708d08ce08908cc88915bb08919ea2891f3928908cf0851a4c8851a4c485279b0852bca8852bca4853daa08516d98852bc9485328908508c70851a468852bc64851a458851a45485155927116752712bc42691a4c0591e1c25108cc0510f8905116450511a4d24d08cd24908cc8494ec92491a4c03908660351e7623113b6031006622d2ffe229279e02908ca02918a222503de01908cd0191a490193fd2f266041f2646f3f1e0e13f1627f8f0a4ac8f0694cae8694c9e866048e862bc4e8694c3e866042e866041e8613b8e521be8e462bc2e4611e1e362e22e3219e1e2e3222e2608cae1e27fae1a158004f)) (M 8 0xba289008a08900e8c89008708900f588900a5289018c485038ba85035b085028a485008a085028988502894850089085018888500870850186485018588500e54850104471003e069005886901886690088469001585900f54590084859008f055038d055006c855013c25502fc055003b055007a05501d9255060905501182550286255019525502f50550183855018504d022c849015c24900b924900a8c490055249018844500b54450182839032e031008a03101684310086031008a02d010602d008c429028a82901da22900288290018229003e025008c425008a025010642503522250287019010601900950190188f160221f0a0108f060361f060188ea20709e860588e860284e860581e86088ce560889e560588e560885e560584e560282e560581e560181e360081e2a0081e1e0390073007003f)) (M 20 0x6490c5028dac103798c103c8cc101284c10329295014a08d020a889002a48903ea28902d9889032928901490890098889076aa85062a485014a0850649485014908503c848500fc871019847103c345900aca5500a90550285055014c051014905103c84510056451014585104054510184c51014604d00f544d005504d0505849050524901450490284649014904501f864501d84450155445014524503ca03901ec83501ea835014c831064c43101c843102464310244c3103c502d023c82901ec229026a829014a029016882901f82290184829014262901d862503b6425028342505c2225058e019033c01900a901901f6819014f015034e01508cd015046c21508cb015026a21508ca01503c901508c701503c601503c501503c3815154ee16154de160dcce16154be160dcae160dc9e160648e161547e160dc6e160dc5e160644e160dc3e160642e160641e160bd0033007002b)) (M 10 0xac0f5001d0d1026c2d100ac0d100ac2b100ac0b101ec09901ed09500af09100eb28900ab08900aa28900aa089028928901a8289050ba85056b685032a885050a48500aa0850329885032948500a908501e88850048485008c075002c271026c07100aa07101fe065027d065032c865032c465018a06501e8a65050886501e866506a8465030646500a606500c5465064486501e466501e3465014c05900a7051026545101e425100a904901e824900a704901e584901e424900ba0390136039014903500a923101e8c31002643101e5231014343100a2c3101e902d027e029028a229001682901e422901e2a25008282501ea01901e601901e501903cb01501ea01503c1f220328f060aaae860aa9e8606e8e860324e8606e2e8606e1e860aa8e660aa4e6606e1e660188e5201e8e4e0388e460322e4600a8e360081e320288e260201e2600a1e1e004006b)) (C 7 (C 11 (C 35 (M 12 0x3ce2d100f90cd018e0b100cf095030d09500cd091016b29102ae085009d085092b8850a5b485018b08503ca48500ea28501ca08503c988503c94850248885024848501878850336485024548505e4885084448500aa271024827100e4271009e06900fd06903c526901b4269015546503cc86103cc46103cc26103ea86103c92610248c610248a6106088610248661060846100964610186261024586100354610244c610464a6100248590223059024c05500ce25100cc05101ab251024a251002a051024904d009e04902482490243249033304902450390244231003323103cb029015a029003c02503314250487019022601900230190246215021301503c8f060ccae860cc9e860848e8603c4e860842e860841e860cc8e620cc4e620841e620118e520172e520738e460248e3605d8e320038e2603c1e260252e16069007700f0047002002b) (M 60 0x30cc0ed03ce0d1082d0d1074e0b10b884b10f0f8a9082f8a503cd0910f09291082649103cf08d12ca28d030a08d03c928d128908d078b08903ca08903c948904c82890326889302b88503cb48510ab08512ca8850c0a48503ca08512c98850b8948503c90850b4888506884850f4e07103894710c748690fcb46512cc86112cc46109ac2610b48c611e78a611e088610b48661174846103c826103c686107b626103c54610b44c610b44a6152846610b4305903f72550753055092c25113c90510aa525106c904d048824d0b44249030324906ca44500348450653445035a03507f6035022b0310b4823103b64310b444310b442310b482290b4462502024250e6d01906670190b1601503f301522f2f4205c8f062221e8e0721e8a3fcae863fc9e862948e8612c4e862942e863fc8e623fc4e622941e620658e4a12c2e4a0b48e3a1e08e2a0d08e1a12c1e1601b005f1c00047)) (M 60 0xdfc2f1130c0f1085c0e9011c2c901968c503cc2b1035c0b106b58a911fb0890dfa28903ca08903c9489203b6850e4b0851e7a88512ca48503ca08512c98850fc928529488850b48485074c07112ca0690c0d2611e0ca610d196612bd90610b48c610b48a610c154610b44c610b44a6124b486103c426105fc059037505503cc8510f0945103092510b48251084525100da24d04c844d0b44649035c84505b86450b484390b4c835007c831040a23103ca0310b482310ad62310b0323103cf02d145e02d0f0d02d12cc42d0f0b42d25eb02d059862d12c822d14f702d067642d0b4422d0b4302d1136829066622904948290b4382903ca0250505825004382505fe0190b4d01905570190b4641909b601506450150e08f0a3fcae862948e8612c4e862942e860558e5a07d8e5605b2e4e1c28e4a3fcce2e3fcae2e2948e2e3fc6e2e2944e2e2942e2e12c1e2e04c8e160d12e1604f007701e00532040047)) (M 3 0x2c2d1003c0d1008e29100d9291009829100ab289001b089006a289003a089002928902db885023b48500db08500fa88500fa48500ba08500e988500f94850098485006c071005c0690096465006346500fc86100fc461008c261001986101b8c6100b8a6102188610188661018846100d82610094c610094a610034861009466100344610034261007c05900160590015059001c055008685500f54510085251008445100142510013451006e04d003904d00e904900482490045249003424900838490066445003f039006d039007b0350029035003c031009a23100ea0310078231009902d003d029005c2290026829005622900958290094229003c025003342500fe01900cd01900a7015006581500352150083015033ee1e033de1e021ce1e033be1e021ae1e0219e1e00f8e1e0337e1e0216e1e0215e1e00f4e1e0213e1e00f2e1e00f1e1e00b007701b0047))) (C 56 (M 72 0x63a12110f84d109090c5040c4b10d88cb103e64b1048c0a9028a0a901ea0a537560a1026e099052649902054990d094913f0b68514ab085288a885048a685168a485048a2851c5988509894850cb92850d88a850115885059c27110f427113e426d128c4690404c690d84a6509d86610d8466102a44610e942610d854590d8425504ac05102d9051120885105b84510d88251033505101b4451072564d0c8c849048c049048904907d884906b484924090450d86439011a0350c74235048c03101ba03105d8831092823101560310d824310d82231037c22d03b862d066262d071e0290a0c8290d88829059682901e60290b848292d2a0250468825002e819089e0190d8c019083d21503fd0150a17215048f00d0d8e00d1b9d00d0d8c20d4cab20d111b00d120a20d09d920d0d8620d14a520d090320d120300d4c8ee0e4c8de0e318ce0e4c8be0e318ae0e3189e0e1688e0e4c87e0e3186e0e3185e0e1684e0e3183e0e1682e0e1681e0e1ae001f1250007) (M 6 0x2a82ed01ac0e5034a0e503688e500e84e5032c0e100a88e100a86e102a84e1004e0c900cc8c9002c4c900670c900668c900c8ac5016c4b1008a4b1006c8a9006c4a90128ca900b6aa50127099011709500ea09100690910056091010a28d00cc88501ea885006a285036988501292850068a85098708501d688500a94710144271004a46901298690029469006a26501898650088661012705900cc2550067055020f051009925101282510067051002924d008e84900c4849012703901142350429031002a22d010262d003882901248290043419024f2150123015018f00d026e00d00cd20d02ad00d012c20d02ab00d012a40d012940d060700d012620d012520d002340d0321e1a066ee0e066de0e042ce0e066be0e042ae0e0429e0e01e8e0e0667e0e0426e0e0425e0e01e4e0e0423e0e01e2e0e0020077004005700b00530230047006001b019001701e0013))))
+def cp_8_3 : CertItem := CI (some (BV 0x3600002e00002e00002600002e00002600002600001e00003000002800002800002000002800002000002000001800003000002800002800002000002800002000002000001800002a00002200002200001a00002200001a00001a00001200003000002800002800002000002800002000002000001800002a00002200002200001a00002200001a00001a00001200002a00002200002200001a00002200001a00001a00001200002400001c00001c00001400001c00001400001400000c00003000002800002800002000002800002000002000001800002a00002200002200001a00002200001a00001a00001200002a00002200002200001a00002200001a00001a00001200002400001c00001c00001400001c00001400001400000c00002a00002200002200001a00002200001a00001a00001200002400001c00001c00001400001c00001400001400000c00002400001c00001c00001400001c00001400001400000c00001e00001600001600000e00001600000e00000e000006 0x1d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d 3840 3712)) 1 0x80000000000000000000000000000000 e0 (C 4 (C 70 (C 21 (C 35 (C 11 (C 38 (C 5 (C 1 (C 12 (C 8 (C 74 (C 9 (C 72 (C 16 (C 2 (C 32 (C 64 (C 24 (W 0x399250022229002441900238190033419002420d003320d002140d0041fa20031f920031f8a0031f860052f820061f820051f620031f520031f4a0031f4600b2f420011f160091f120011f0e0074f0a0022f0a0078f060021f060051ee20031ed20032eca0032ec60048ec20072ec20031eb20031eaa0031ea600b2ea20011e960064e920031e920068e8a0014e8a007ae860011e720011e5a002ce520072e520011e4e001ce4a0059e4a0031e4a0071e460011e3a0011e360051e2a) (W 0x33249002344500728450014229003382900544190023019002b00d005700d0032f4a0032f460044f420072f420034f320034f260014f160054f120041f120014f0e0091f0a0078f060024f060032ed20032eca0032ec600b8ec20031eb20031eaa0038ea60088ea20031ea20014e960029e920018e920064e920041e8a001ae860038e860042e860011e6a0138e620134e6200c1e620012e5a0022e520012e4e003ce4a0032e4a0011e3a0011e360051e2a)) (M 2 0x2486100644610054261008445100a4251004524900342490013249008884500a844501280290044819008b00d006920d00e8f020266f020265f0201a4f020263f0201a2f0201a1f0200a1ee20061ed20062eca0062ec600e2ec20081ec20061eb20062eaa0021ea60082ea200e1ea20024e9600c4e920041e8a0061e720061e6a0051e660091e620022e5a0022e4e00a2e4a0021e3a0021e3600a1e1a)) (M 2 0x15485006a881006a481006a281006988100692810028a810028681006686100652610024a6100644610074251001404d00948490094249005584500554450034845007482900e401900e400d0101f420121f1200a2f0a0081f0a0023f060102f0600e8f020143f02026ae820269e8201a8e8200e4e820263e8201a2e8201a1e820061e720061e6a0061e660021e620022e5a00b2e520012e4e0061e460021e3a0021e3600a1e2a)) (W 0x6140d003e009003d009003c809003c209003b009003a809003a209003980900392090098809003700900368090036209003580900352090094809009420900338090033209013ee0a013de0a00dce0a013be0a00dae0a00d9e0a0078e0a0137e0a00d6e0a00d5e0a0074e0a00d3e0a0072e0a0071e0a)) (M 2 0x14869002a8650046465001a261006846100168610027059004a25100a845100270510026451002604d008d049001a24900368490066249004a845005a445002844500268450053845002d041006c841006c441006c241006984100592410028a4100286410035841006544100652410024a410074229001382900560190093019002600d002400d005340d005300d0019209012880900b42090121f0600e8f0200c4f020081f020031eb20038ea20131ea20039e9200e4e9200e8e8a0041e8a0209e82026ce420269e4201a8e420265e4201a4e4200e2e4201a1e420021e3a0021e3600a1e2a)) (M 2 0x6d151004d141006c941006c541006c34100ae131006c131006c125006a521006a32100a9115002f111006b11100a9111002910d012910900290c500690a900290950065049006384900632490066845006644500528450065841006524100442290042829004b01900a901900a400d004300d01e900900a4f820264f220262f2201a1f220122f0600e8f0200c6f020082f0200a1ee20042ec60088ec200e2ec20102ea20048e9200e4e92006ae8a00c8e8a00e1e8600cae8200c1e820061e6a0121e620022e5a0092e520022e4e0012e4600c5e420084e420021e420021e3a0021e3600a1e2a)) (M 2 0x10884100a84410054841002503900ae025006c825006c425006c025016a825010a425006a02500698250028a2500288250028625008842500b682500664250066025006582500654250024a250024825004442500638250063425004282500424250121425004501900a301900e120d01e120900e8f0200e2ec200b2e9200d4e8a011ae86008ae8201a8e820022e5a004ce5200a2e520022e4e00e8e4a006ce4600c8e46003ce42026ce26026ae2601a8e260266e2601a4e2601a2e2600e1e26)) (M 2 0x2c161006c149002d131004c13100ae129006c929006c329006c129006a929004a329006a129002b115001a31100a95110039311002d10d001a3090038909005d105006c505007950500694d1004b0c500290c500894c100694a5002b0910109491006947100a94510069051012944500290350022629001d025006a025004c01900aa019006640d002400d002140d0039209006580900b12090244f2a01a1f2a00c2f2200e8f0a0083f0201a2f0200a1ee200e2ec20061eaa0028ea20141ea20022e960048e8a00e4e8a0128e8601cae820048e820061e6a0068e660068e620101e620021e5a0022e520069e4a00c2e4a00ace420185e420022e3a00e1e2a0047e0e00a6e0a)) (M 3 0xe88e100b82e100590d100998c100984c100982c1016b0a9001a0a9001b0a500494a5004a4a1009a09100d84910059471002527100490690048269001586900fd06500584650023865008906100a506100548610034249002284500c2445003903900c503500992290038229002522900c282900d442500d28250011425003e021009c821009c421009c221009a821005a421009a22100f8a2100386210046821009642100962210034a2100e44210032c2100f262100d2221002c01900c90190075019015100d00d88090085809018420900c2fc20094f820162f820174f420158f0201e2f020062ec201e8e820154e820098e4a0032e4a0214e420122e42039ce22039ae220278e220396e220274e220272e220151e22)) (M 2 0x392710065a6100444510069849006584900650490084045006c84100ac041006844100c8241002d0390026035012e031002d031006c431004c031004b03100ca43100ca231002a03100694310039231004843100682310047031006643100e6231002603100654310024a31004443100e4231006343100632310022c310032231006b029004a829002382900622290088425006702500344250013825002e021006c221006a2210018a2100286210042621006c019008a019001500d00d100d006d009002a8090066809006520900442090022f8200c4f420014f160124f120088f020024f020192f020122ec2004ae9200e4e920058e8a0022e8a014ae820062e8200e2e520018e46026ce32026ae3201a8e320266e3201a4e3201a2e3200e1e320068e0a)) (M 3 0x33059003504d001504900f48490054049006304900bc04500d98450038645001d241003d041009c04100996410099441006884100384410055a41006484100340390036035002d03100862310096031002403100630310158425006482501ae2210038a21010882100384210034a210124019015400d005880900670090016209006520901b4209018e00500ad005009c805009c405009b00500fa80500ca40500c98050039405009700500f680500e640500b5805009540501b440500f380500f340501b280501b14050030c05039ee06039de06027ce06039be06027ae060279e060158e060397e060276e060275e060154e060273e060152e060151e06)) (W 0x54431004243100360290012c2900424250051425006a02100186210036821003622100360210064019005e015005d015005c01500bb015005a015005901500b70150056015005501500530150092815009221501120150010c15007400d00648090094209002a4050039405003640500354050044405013ee16013de1600dce16013be1600dae1600d9e160078e160137e1600d6e1600d5e160074e1600d3e160072e160071e16)) (M 60 0x7888c103ce0990f0d09912cc09912cb099258a099045909912c70990b4c291009829106fa4810b4a2810b4988108194810b4928103c8a8103c8681081c0710b4c0651684c61067504d0e782490b452490b454450df4845089444503cd04103cc841045c4410339441009584112c4c4103c4a410f0e03112c8231045c829033c02903ca0290b462290b46029009682501164250b4602508148250ce28250b4a821045a4210ab682112c4c21027341905e3015146201512c500d078400d21c4209033c80506fc4050a364050ab5805193440524f1f221a42f121a48f0a0783f0a33f3f020bd1f02474ae9a4749e9a30c8e9a1a44e9a4743e9a30c2e9a30c1e9a0331e7208d1e6a0ce1e6203c9e5a14e2e520819e4a0562e4203c1e3a03c1e3612c1e2217d3e1a168ae0a)) (M 8 0xfd76901880a501884a100782a100992910189091027829100f92710095471004846900b986500d5865007d261008d061008c46100d98610218461008a039003a035005603500bb031018943100b84310198231028e02d00fd02d058c02d01bb02d03da02d020902d028702d030602d00f542d019502d014202d018c829005882900b58290202829018a825007882501434250152825018a2210088a2100886210186821018642101862210084c210084a210082c21038801902050150133015010a00d023600d0050a0d018c209002b00903d88090214209010c405018a40501328050388f020482e8a0278e8602cae820418e8201b4e820082e4e028ce4a0204e4a0488e46044ce420302e42098ce2e098ae2e0688e2e0986e2e0684e2e0682e2e0381e2e020ae0601d4e06)) (M 120 0x163d2c107890c108f88c1012c4b10d388a5078d095156c491078d08d528c08d528a08d4b0908d258708d0f58889163d0851e08885168a481168a2811689881168948116892810788a8110d447105b4271168466916848652d0c661005d051168545109552512364451168504517a48450d9c841078864115658410224c4132646410786035168c2311346431102623109a42311e8e029082c829066622916860292588425156682503464250562625168a82101268210ce66210564c2125846210782c21070e0190d6841920250190de60151be501505630150f0b00d202300d0560a0d00dc809168b00510a8f0a23e8f061fa2f062052f025f31f02870ae8e8e89e8e6188e8e3484e8e8e83e8e6182e8e6181e8e078ae820228e4e4381e4a1561e461f78e420121e420782e3a0781e2e1edae2209d1e226fbbe0a0259e063482e062331e06)) (M 12 0xea0d5024a07500e60710246065076c05503cb05503ca0550189255084505504a42550603055016d0510249451025845100d705100c304d00ee04900ec049017a849024a2490079049003684900a52490189045017844500554450134445024344500cd041024c841007c441024c241017984100c9241009584101f544100c4c4100c4641009a039003603900ca035026e031007a431002643103c443100c202d0216829024622900560290224229005882503084250226425015482501dc42100da82101da42100c8a2100c862100c4a2100e2c2100d981902d60190183019002201902b9015007e00d001a00d02f700d01d600d067880901a5209016380900c0a0901ad00501b580503a1f2206c5f060378f020335f020621f020039e9e0574e9201d8e8a0309e8209c1e820e4ce560e49e5609c8e560e45e5609c4e560542e5609c1e560541e2201d8e16012de0a07fce06)) (M 120 0x78d141112c13103fa131082a921168a5210f0e119260c119258b119258a119258911902ca1150179915078c31116893110f0c30906ba309168e105168c905041b50509da9052588ce107d8cd10eb88d114184c53bb8cc11688ca93c08ca105688a111284a1078809502f808d0a780711688c6908a84650de8065008cc611688c6108a82611414261078805507dc0510eb4451078904d041904918f4249117884525848450c94445168c4410788035078802d0fda2290494829168422918a2829049a825197482525824250348a210788621168642102762210784c2104946210782c2116d6019056301902c90150c152151973015022d00d139c00d1eda00d056d00916858090a75209168d00516894050c138050780c058e86f1e8e85f1e1b41f1e6cd8f1afff8f1a6184f1a8e83f1a6182f1a4641f022844e8a4552e823a31e821465e520102e4a1c34e423382e421941e420781e3a2754e321c31e324842e2210d1e1a0c44e164a37e0a2ff7e06)) (C 34 (M 8 0x178091008a88500da08501080850109a8102dc07101bc861008c0610088a6101b4a6104c9055014984901a82490185049014c84500bc0450049845018584500d50450408441008a03901b6035022a4310152031008202d00cb829018a02900e82290166829018c025014a025002682500b602501020250088c2100886210088421020822101260210084c21008462101042210082c210142621002242101a7019010601900850190063019010e015010d01500870150106015018e011018d011018c411028c211024b011028a411018a2110209411038921101870110186411018621101854110285211013421101a3411028321100c900d020500d00c300d0784009004b005010a80500ea40504428050111805098ee12098de12068ce12098be12068ae120689e120388e120987e120686e120685e120384e120683e120382e120381e12) (M 8 0x35a089049908902882890388085016a08103e888101b84810348c610088a610084c610084a61008505902ac055026505503ac84900890490065849018c04500658450165045038444101042410326039008c03501de431008202d01cc8290186029014222900ec025018682500260250204425007e821008e02100bcc21028ca21008862102082210084621008262100da01900f981901070190045019017e0150019015010501500830150080c1501fe011031d411018d011033c411050c211018b011013a411018a211018941101e921102c84110187011028641102862110185411018521101834110183211006d00d006900d028640d004300d010b009008a80901a920900c5809010380902a180900ad005010a805005a405009980500838050482805098ee12098de12068ce12098be12068ae120689e120388e120987e120686e120685e120384e120683e120382e120381e12)))
+def cp_8_4 : CertItem := CI (some (BV 0x3800003000003000002800003000002800002800002000003200002a00002a00002200002a00002200002200001a00003200002a00002a00002200002a00002200002200001a00002c00002400002400001c00002400001c00001c00001400003200002a00002a00002200002a00002200002200001a00002c00002400002400001c00002400001c00001c00001400002c00002400002400001c00002400001c00001c00001400002600001e00001e00001600001e00001600001600000e00003200002a00002a00002200002a00002200002200001a00002c00002400002400001c00002400001c00001c00001400002c00002400002400001c00002400001c00001c00001400002600001e00001e00001600001e00001600001600000e00002c00002400002400001c00002400001c00001c00001400002600001e00001e00001600001e00001600001600000e00002600001e00001e00001600001e00001600001600000e000020000018000018000010000018000010000010000008 0x1d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d00001d 4096 3712)) 0 0x80000000000000000000000000000000 e0 (C 0 (C 8 (C 16 (M 2 0x30a09002e005006d005002c805002c405006b005002a805002a405002240500218050121f420021f320021f2a0021f260121f220082f120061f1200e2f0a00c4f060022f060183f020062f020061ee20021ed20021eca0021ec60121ec20021eb20021eaa0021ea60121ea20082e920061e9200e2e8a0083e860062e8600a9e820128e820023e820024e720021e6a0021e660121e620062e520081e5200c2e4a00ece4600c1e3200ece2a008ce260061e2600a4e1a0078e16005ee1200ade1200b8e120026e0e0084e0e017ee0a) (W 0x5300d0015809001520900142090013809001320900128090012209001180900112090030a090019405001880500184050037005001680500164050015405001480500134050012805001180500b1f020091ea20061e920074e8a0068e860069e820098e82015ce420159e4200f8e420155e4200f4e420092e4200f1e42001ce320048e32007ce2a006ce260051e1a0028e16001de120078e120014e120041e120014e0a)) (M 2 0x22419008301500294110029211002841100282110025411002341100232110021411002121100a300d002c209001a809002a209002980900282090067009001680900258090025209002480900238090021209006e005006d005002c805002c405006b005001a805002a4050048f020012ed20022eca0028ec60122ec20044e920082e9200e4e8a00e8e8600eae820108e8200e8e5200c8e4a00e2e4601ace420048e4202ace2202aae2201e8e2202a6e2201e4e2201e2e220121e220048e1a0042e1a0028e160088e120016e06)) (M 2 0xe2425002a821002a421002a2210026821002642100262210025019008301900a30150028411002821100670110025411002521100244110024211002341100232110022211002141100d500d002c209005b00900298090029209002820900258090024209002380900228090022209006e005006d005002c805002c405001b005002940500218050021405003040502aee0202ade0201ece0202abe0201eae0201e9e020128e0202a7e0201e6e0201e5e020124e0201e3e020122e020121e02))
+def cp_8_5 : CertItem := CI none 0 0x80000000000000000000000000000000 e0 (W 0x51f0a0051f060062f020071f020011ee20071ec20071ea20051e920051e8a0052e860013e8200c2e820071e620051e520052e4a0052e460075e420012e420051e420051e32003ae2a0021e2a005ae2600dae220034e1a0034e160068e120054e120038e0e0077e0a0041e0a009ae060028e0600fce02002be02002ae02)
+def wVec_12 : Fin 6 → ℕ := ![10,10,10,8,8,8]
+def fastW_12 (m : ℕ) : ℕ := cond (bitAt m 0) 10 0 + cond (bitAt m 1) 10 0 + cond (bitAt m 2) 10 0 + cond (bitAt m 3) 8 0 + cond (bitAt m 4) 8 0 + cond (bitAt m 5) 8 0
+def cFn_12 (k i : ℕ) : ℕ × ℕ := (fastW_12 i + 2 * k, 33)
+def rowZ_12 : ℕ → List ℕ
+  | 0 => (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 23 0x831292523222119151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 7 0x21110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_12 : ℕ → List ℕ
+  | 0 => (unpackBytes 7 0x40383028201810)
+  | _ => []
+def rowFl_12 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 1 0x31292519150d)
+  | 1 => (unpackForbs 11 0x3129232200000000312523220000000029252322000000003119151300000000191513120000000029190d0b0000000029190d0a0000000029190b0a00000000290d0b0a00000000190d0b0a0000000025150706)
+  | 2 => (unpackForbs 15 0x2111090500000000211109030000000021110503000000002109050300000000110905030000000021110902000000002111050200000000210905020000000011090502000000002111030200000000210903020000000011090302000000002105030200000000110503020000000009050302)
+  | _ => []
+def rowFbs_12 : ℕ → List (List ℕ)
+  | 2 => (rowFl_12 0) ++ (rowFl_12 1)
+  | 3 => (rowFl_12 2)
+  | _ => []
+def cp_12_0 : CertItem := CI none 0x117177f177f7ffe 0x8080808080808000 e0 (W 0)
+def cp_12_1 : CertItem := CI none 0x10117011717ff 0x8000000000000000 e0 (W 0x42ec60031eb20051eaa0051ea60032e9a0032e960032e8e0051e720051e6a0051e660032e5a0032e560024e4e0031e3a0031e360024e2e)
+def cp_12_2 : CertItem := CI (some (BV 0x3a00003000003000002600003000002600002600001c00003200002800002800001e00002800001e00001e00001400003200002800002800001e00002800001e00001e00001400002a00002000002000001600002000001600001600000c00003200002800002800001e00002800001e00001e00001400002a00002000002000001600002000001600001600000c00002a00002000002000001600002000001600001600000c00002200001800001800000e00001800000e00000e000004 0x21000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021 1984 2112)) 0x100010117 0x8000000000000000 (N (N (N (N (fl 0x31292519150d) (fl 0x31191513)) (N (fl 0x29190b0a) e0)) (N (N (fl 0x190d0b0a) (fl 0x31252322)) (N (fl 0x29190d0b) e0))) (N (N (N (fl 0x25150706) (fl 0x29252322)) (N (fl 0x29190d0a) e0)) (N (N (fl 0x290d0b0a) (fl 0x31292322)) (N (fl 0x19151312) e0)))) (C 36 (C 17 (C 9 (C 12 (C 40 (C 48 (C 24 (M 2 0x6345100232510094229004641900a700d002640d006620d0061eaa0061ea60021e9a0021e960021e8e0062e8a0101e8a00d2e860061e720041e660021e5a0021e5600e1e520022e4e0064e4a0102e4a0022e3a0022e360022e2e00d1e2a00e4e1a0096e160044e160051e16) (W 0x33251005422900338290043019003581500252150043015002620d007300d0032eca0012ec60031eaa0011ea60011e9a0011e960011e8e0094e8a0021e8a0061e860111e620012e5a0012e560024e520062e520012e4e00b4e4a0011e3a0011e360011e2e0024e2a0011e2a0051e1a)) (W 0x360a5001609900158950036885001602d00362290056029006601900570150046015007600d0112ec20021eb20031eaa0014e8e00b1e8a0084e860031e720031e6a0031e660061e620012e5a0011e560032e520011e520012e4e0042e4a0011e3a0014e360031e2a0031e1a0021e0e0070023)) (W 0x268a100364a100362a100150990034269003386500358610025461002526100150590015055001504d0014649004424900170390015035001542d001682900152290065019002701500160150065015002700d002600d005500d00a2ec20111ea20012e960094e8a0022e8a0042e860061e620062e520051e520061e4a0091e2a0032e1a)) (M 5 0x170c900f547100f5069003644d00a58490057039005583500f683100f623100a60310054c310054a3101e443100832310052a31005242d009602900f522901142290073229023301901460150195015013700d003500d017300d00b2eca00c2ec20054e8e00b4e8a0184e860054e5a0374e520024e4e0282e4a0554e320552e3202d1e320054e1a0052e1a00e002f007001b)) (M 6 0x1e60ad00c3869012566500c424900628390066035006602d01e702501268250126425012582501254250064a250064625042442502a282502a242502a5019006381900634190125215012620d0030a0d0242ec20062e9a0364e860062e5a0062e560094e520092e520064e4e00c4e4a0664e260662e260361e260216e160212e0e01000170100013004000f02e000b)) (M 6 0x16607501264650064c61006466101844610063059008705501670510106051002425101e504d0125249002384902268450125845012544503050450064a4502a444501038450123445002284501824450062439006603501262310302231006422d0134229008282901822290226019014301901272150274e860664e460362e460661e4600f4e2a0214e260211e2600f4e160151e160365e0e010001f)) (C 24 (M 4 0xc64b100462b100562a900362a1004709900c709100c529101a5091004708d00754850044a71008487100c486900c4865002585900248590044855004424d01a484901458450184845004603900448350122431004422d00c682901c48290042829011602500c482500f4425018600d002500d0040a0d0244e920442e920441e920281e5201a2e320242e1a0201e160023e0e0041e0e007002b0160027) (W 0x6729100364910036291003549100352910036889003588900e486900848650014c610014a610054861005446100b426100130590013055001604d00b304900348450033845005304500130390013035001302d0033019006300d0094e920112e920111e920111e620032e520091e260032e160032e0e0020003009001b00200130060007)))
+def cp_12_3 : CertItem := CI (some (BV 0x3c00003200003200002800003200002800002800001e00003400002a00002a00002000002a00002000002000001600003400002a00002a00002000002a00002000002000001600002c00002200002200001800002200001800001800000e00003400002a00002a00002000002a00002000002000001600002c00002200002200001800002200001800001800000e00002c00002200002200001800002200001800001800000e00002400001a00001a00001000001a000010000010000006 0x21000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021 2112 2112)) 1 0x8000000000000000 (N (N (N (N (fl 0x9050302) (fl 0x21110502)) (N (fl 0x21090302) (fl 0x21110503))) (N (N (fl 0x21050302) (fl 0x11090503)) (N (fl 0x11090502) (fl 0x21110905)))) (N (N (N (fl 0x11050302) (fl 0x21110902)) (N (fl 0x21110302) (fl 0x21110903))) (N (N (fl 0x11090302) (fl 0x21090503)) (N (fl 0x21090502) e0)))) (C 4 (C 2 (C 1 (C 8 (C 24 (C 16 (C 32 (W 0x142650013819001341900124190011419005501500122150011215005500d001220d001120d0092ec20011eb20011eaa0011ea60011ea20091e920092e8a0084e860032e520061e520082e4a0014e460061e460064e320032e320081e2a0042e260031e260034e1a) (W 0x14485001406500642290064825003442500950190036015001521500250150014015007600d0011eaa00b4e820132e820121e820011e720011e6a0022e520071e520092e4a0091e460012e320081e320031e2a)) (M 4 0x17504900b4249004684500c4845012444500224450045841005544100452410043229013282901244250112825001182500c5019004381900434190042019004141901460150044815004201500c700d007600d009500d0141e920191e8602c4e8201f1e8204c4e4202c2e4204c1e420231e320091e2a)) (M 2 0x268610026461002626100c486100944610094451009425100370490094249002384900232490037045002584500254450034845002344500224450025241004222900218290076025003482500e30190123015002600d002400d00a300d00d2ec20161ea20164e8200b2e820031e820261e6200e4e420162e4200d4e320031e3200c1e2a0081e26)) (C 24 (W 0x1324900560450014245001344500124450084231006602900348290024425007242500168210016421007622101320210065019001401900158150014015001381500122150011015001540d001520d005500d0062e920072e8a00b4e820062e820092e520134e220132e2200b1e220022e16) (C 34 (C 17 (C 33 (M 3 0x124049002324900328490024841010603100354310035231001323100424310164829005282900970250035825003482500338250033425006282500568210156421003622101230190031019011301500120150031015016300d0112ec20214e820062e8200d4e520154e420212e420394e220392e220211e22) (M 2 0xa4049002384900232490022849002544100c4841007424101042310023431010422900228290057025002482500b282500e682100c6421009622100c30190021019003601500242150073015010300d0202e860164e820062e820032e520022e4a0112e420264e220262e220161e22)) (M 2 0x1624900650490094249012484500d40450023445002284500224450025841002544100960310094231004602900e2229002382501028250026821002642100e62210123019009501500240150021015007500d002400d002320d0010a0d0154e820064e460162e460204e420264e220262e220161e220014e0e)) (M 3 0x1160850034485005446100332510035249009484900542490032849003544501644450023445012484100d444101a443100134310015829002422900338290152829002582501944250156821010642101562210106019003441900230190195015019300d0212e8a0214e820182e820072e4a01a2e420394e220392e220211e22)))) (M 10 0x4466500b4461018305103b50490104249005404900a5245008504502d484501b4445020444103f60350114031005302d001482904a4229022482500644250322a2500a622100c602100e501900a4019006281900a1019023601501d50150063215046300d02a700500a680502f640501b580500a540500a480500e4405022380500f340503c280500a2405049180500f140501e0c050be6e060be5e0606e4e060be3e0606e2e0606e1e0609e0027)) (C 8 (M 3 0xf305100350490124249003544500e504500448450034045005504100648410036431008603100d4431004602900b48290064229006282900b4425007402500624250126019003341900b50150014015003600d012300d00e700900968090066209003580900b5209003480900342090123809003320900328090032209003180900312090090a09002480500328050396e0a0395e0a0214e0a0393e0a0212e0a0211e0a02e0017) (C 16 (M 4 0x1c426100b445100358490115249008424900b303500a60310072431011402500f1825003642100d602102048210152821020222101560190035019004341900d5015005301501c500d01970090046809004620902158090045209004480901938090243209004280900422090041809004120900c0a0900164050045405004440504c6e0a04c5e0a02c4e0a04c3e0a02c2e0a02c1e0a03b0013) (W 0x54445004524100444410034241005603100222310072025001182500464210084821005422100828210012221001641900660190073015001540d006500d00370090016809004620900958090025209001480900142090093809009320900128090012209001180900112090136e0a0135e0a00b4e0a0133e0a00b2e0a00b1e0a0130037011000f)))) (C 2 (C 16 (M 10 0xa4271010586903c426100f504901c4849050404501e2835030603100c483101e243100a422903c2829009682500a602501f482504a44210062421034601900658190087015032301500c0c15016701100a641105a6211054541103b521100a441100a421100a321100a241100a221100a1411028121102e500d006440d012080d0315005001240500a14050be6e120be5e1206e4e120be3e1206e2e1206e1e1206e001f) (C 8 (M 3 0x3404900930490115045005444500c50410054441018424100e443100d243100c602900a48290022c290114825003382500224250022225010601900520190035815004501500e3015015701100b641101b6211003541100352110034411003421100c341100a3211003221100314110031211005600d003400d00a300d003200d0396e120395e120214e120393e120212e120211e120330023) (M 2 0x94849007544100e4241010202900948250072425002682100d60210104421002422101022210076019007501900770150026015005501500c70110026411010621100b541100452110024411002421101234110123211002241100222110021411002121100b300d003080d0266e120265e120164e120263e120162e120161e12026003b022001b))) (C 8 (C 16 (W 0x2404900644450014a310054231002223100268290046029003422900724250024815004301500128150036411007601100154110075011001341100730110011211004500d003080d00370090066809001620900858090025209001480900142090083809002320900128090012209001180900112090136e0a0135e0a00b4e0a0133e0a00b2e0a00b1e0a011000b) (W 0x3384500250410034a4100342410024a3100622310026829002602900542290072025006481500120150016411009601100154110075011001341100a30110011211002500d001300d001200d003080d0057009008680900462090085809002520900148090014209008380900832090012809001180900112090136e0a0135e0a00b4e0a0133e0a00b2e0a00b1e0a01300330110007)) (W 0x3444900624250076021002442100842210052a210022221004301500370110086411008541100752110014211008341100622110011211006500d001440d0077009001680900162090046009001580900252090055009001480900138090033209007300900128090012209001180900112090030a090136e0a0135e0a00b4e0a0133e0a00b2e0a00b1e0a013002f013002b0110003))))
+def cp_12_4 : CertItem := CI (some (BV 0x3e00003400003400002a00003400002a00002a00002000003600002c00002c00002200002c00002200002200001800003600002c00002c00002200002c00002200002200001800002e00002400002400001a00002400001a00001a00001000003600002c00002c00002200002c00002200002200001800002e00002400002400001a00002400001a00001a00001000002e00002400002400001a00002400001a00001a00001000002600001c00001c00001200001c000012000012000008 0x21000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021 2240 2112)) 0 0x8000000000000000 e0 (C 2 (C 1 (C 0 (C 8 (W 0x328490013045003284500324450030c15001301100314110031211003400d002080d0072ec20091ea20071e920022e8a0051e8a0072e860094e820052e820071e620011e4a00d2e420041e420042e320031e320042e2a0041e260024e1a0024e160061e12) (W 0x448290044425003142500148210014421001422100424210042221003101900310150020c150033411003321100324110032211002300d003200d0022e8a0052e8600d4e820042e820062e520074e420072e420154e220152e2200d1e220036e12)) (M 3 0x55849009284501048410034441003424100e6031007243100928290092229003202901070250034825002442500d682100d6021007442100942210032821003222100f301900c30150031015004541100652110085011009441100942110092411006400d009200d03f6e0203f5e020274e0203f3e020272e020271e02)) (W 0x64041005203100120290042825003242500860210044a21003462100144210012621002501500330150056211001601100650110031411005300d0097005006600500558050015005007480500644050043805001300500328050042405003180500314050050c050115e0600d4e060153e0600d2e0600d1e060156e020045e02)) (M 4 0x1150410084c410044841025404101044310102829008242901b402500220250044821014462102426210143019024641100e541100634110043011004400d008300d008100d0157009045600901852090125009014480901c4209002300900c280901c220900c18090140a0901d6405004600500150050023005014240500414050445e0a0344e0a0543e0a0342e0a0341e0a0546e020105e02))
+def cp_12_5 : CertItem := CI (some (BV 0x4000003600003600002c00003600002c00002c00002200003800002e00002e00002400002e00002400002400001a00003800002e00002e00002400002e00002400002400001a00003000002600002600001c00002600001c00001c00001200003800002e00002e00002400002e00002400002400001a00003000002600002600001c00002600001c00001c00001200003000002600002600001c00002600001c00001c00001200002800001e00001e00001400001e00001400001400000a 0x21000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021000021 2368 2112)) 0 0x8000000000000000 e0 (C 0 (W 0x10a09005180500514050030c050021e920051e8a0051e860042e8200b1e820071e620051e520051e4a0052e460044e4200a2e420011e420052e2600f1e220024e1600d4e120036e0e00c6e0a) (W 0x524110051211003080d005220900518090030a090023005005280500514050176e020175e0200f4e020173e0200f2e0200f1e02))
+def cp_12_6 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x51e620031e520031e4a0031e460022e4200b1e420031e320031e2a0031e260054e220081e220012e1a0012e1600b2e120012e0e00a4e0a0045e060074e060056e020105e02)
+def wVec_16 : Fin 5 → ℕ := ![9,9,8,8,8]
+def fastW_16 (m : ℕ) : ℕ := cond (bitAt m 0) 9 0 + cond (bitAt m 1) 9 0 + cond (bitAt m 2) 8 0 + cond (bitAt m 3) 8 0 + cond (bitAt m 4) 8 0
+def cFn_16 (k i : ℕ) : ℕ × ℕ := (fastW_16 i + 2 * k, 28)
+def rowZ_16 : ℕ → List ℕ
+  | 0 => (unpackBytes 25 0x1d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 16 0x19151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 6 0x110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_16 : ℕ → List ℕ
+  | 0 => (unpackBytes 4 0x201c1810)
+  | _ => []
+def rowFl_16 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 7 0x1513120000000000190d0b0000000000190d0a00000000000d0b0a0000000000150d070000000000150d0600000000000d0706)
+  | 1 => (unpackForbs 10 0x110905000000000011090300000000001105030000000000090503000000000011090200000000001105020000000000090502000000000011030200000000000903020000000000050302)
+  | _ => []
+def rowFbs_16 : ℕ → List (List ℕ)
+  | 2 => (rowFl_16 0)
+  | 3 => (rowFl_16 1)
+  | _ => []
+def cp_16_0 : CertItem := CI none 0x177f7ffe 0x88808000 e0 (W 0)
+def cp_16_1 : CertItem := CI none 0x117177f 0x80000000 e0 (W 0)
+def cp_16_2 : CertItem := CI (some (BV 0x2e00002500002500001c00002600001d00001d00001400002600001d00001d00001400001e00001500001500000c00002600001d00001d00001400001e00001500001500000c00001e00001500001500000c00001600000d00000d000004 0x1c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c 800 896)) 0x10117 0x80000000 (N (N (N (fl 0xd0706) (fl 0x190d0a)) (N (fl 0x150d07) (fl 0x151312))) (N (N (fl 0x150d06) (fl 0x190d0b)) (N (fl 0xd0b0a) e0))) (C 12 (M 2 0x23049002284900230450022845004244500214190033015004120d0040a0d00936620062e5200c1e2a00a36260042e1a0081e1a0072e16001360e0032e0e006001b) (W 0x424310042e52003364a007364600a1e320062e0e00400170040013003000f002000b00200070050003))
+def cp_16_3 : CertItem := CI (some (BV 0x3000002700002700001e00002800001f00001f00001600002800001f00001f00001600002000001700001700000e00002800001f00001f00001600002000001700001700000e00002000001700001700000e00001800000f00000f000006 0x1c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c 864 896)) 1 0x80000000 (N (N (N (N (fl 0x50302) (fl 0x110903)) (N (fl 0x110502) e0)) (N (N (fl 0x110302) e0) (N (fl 0x90503) e0))) (N (N (N (fl 0x90302) (fl 0x110905)) (N (fl 0x110902) e0)) (N (N (fl 0x90502) e0) (N (fl 0x110503) e0)))) (C 1 (C 2 (C 4 (C 8 (W 0x230510040c15004120d0052e4a0052e4600c36420022e420061e320051e2a0011e1a) (W 0x128250041425002282100324210032221002201900310190031015001200d0020a0d00b2e4200c362200c1e220012e0e)) (W 0x524310023019003281900230150032815002301100314110031211004080d0053646002362a0023626002362200c2e1200c1e1200d0027)) (W 0x32829002242900118250053019001300900328090042209003180900412090040a0900c360a00c2e0a00c1e0a0070023007001f007001b)) (C 4 (M 2 0x62825004222500a3015002300500628050082405006180500814050080c0501836060182e060181e0600f001700d000b00d0007) (W 0x31411002120d003300500328050042405003180500214050040c0500c360600c2e0600c1e0600e001300e000f00d0003)))
+def cp_16_4 : CertItem := CI (some (BV 0x3200002900002900002000002a00002100002100001800002a00002100002100001800002200001900001900001000002a00002100002100001800002200001900001900001000002200001900001900001000001a000011000011000008 0x1c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c00001c 928 896)) 0 0x80000000 e0 (C 3 (C 2 (C 0 (W 0x430110032411003221100314050030c0500c2e420041e320031e2600936220031e220031e160053606) (W 0x1223100120310032821002242100522210012019002101900430150042015001241100314110031211001280500320050021805005080500e360200e2e0200e1e02)) (W 0x920390022821003242100320190071019003141100230090032209004180900312090030a09007080900b04050082e0a00e1e0a00e36020062e02)) (W 0x2242100322210052015002101500124110031211006200d003100d003080d003300900428090041809001300500314050030c0500408050082e0e00e1e0e00e36020062e02))
+def cp_16_5 : CertItem := CI none 0 0x80000000 e0 (W 0x228050012405002180500114050010c050081e220032e120071e120092e0a0022e0601036020022e02)
+def cp_16_6 : CertItem := CI none 0 0x80000000 e0 (W 0x71e0a0071e0600c2e020041e02)
+def cp_16_7 : CertItem := CI none 0 0x80000000 e0 (W 0x51e0600e1e02)
+def wVec_26 : Fin 6 → ℕ := ![6,6,6,6,6,4]
+def fastW_26 (m : ℕ) : ℕ := cond (bitAt m 0) 6 0 + cond (bitAt m 1) 6 0 + cond (bitAt m 2) 6 0 + cond (bitAt m 3) 6 0 + cond (bitAt m 4) 6 0 + cond (bitAt m 5) 4 0
+def cFn_26 (k i : ℕ) : ℕ × ℕ := (fastW_26 i + 2 * k, 23)
+def rowZ_26 : ℕ → List ℕ
+  | 0 => (unpackBytes 42 0x2839353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 23 0x831292523222119151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 7 0x21110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_26 : ℕ → List ℕ
+  | 0 => (unpackBytes 5 0x4030201810)
+  | _ => []
+def rowFl_26 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 1 0x3d3b3a)
+  | 1 => (unpackForbs 2 0x2f2c0000000000002e2c)
+  | 2 => (unpackForbs 9 0x3533320000000000332b27000000000035272600000000002d27260000000000332b24000000000033272400000000002b272400000000002a26240000000000391b1a)
+  | 3 => (unpackForbs 27 0x39352d00000000002d2b27000000000035322600000000002d2a2600000000002726240000000000352d1d000000000039321a0000000000392a1a0000000000322a1a0000000000352717000000000033271700000000000017160000000000001714000000000000161400000000002d2a0e00000000002d260e00000000002a260e00000000001a160e0000000000000f0e00000000002b2a0c00000000002b240c00000000002a240c00000000001b1a0c00000000001b140c00000000001a140c0000000000000f0c0000000000000e0c)
+  | 4 => (unpackForbs 60 0x3129250000000000312923000000000031252300000000002925230000000000312922000000000031252200000000002925220000000000312322000000000029232200000000002523220000000000311915000000000031191300000000003115130000000000191513000000000031191200000000003115120000000000191512000000000031131200000000001913120000000000151312000000000029190d000000000025150d000000000029190b000000000023130b0000000000290d0b0000000000190d0b000000000029190a000000000022120a0000000000290d0a0000000000190d0a0000000000290b0a0000000000190b0a00000000000d0b0a000000000025150700000000002313070000000000250d070000000000150d070000000000230b070000000000130b07000000000025150600000000002212060000000000250d060000000000150d060000000000220a060000000000120a060000000000250706000000000015070600000000000d0706000000000023130400000000002212040000000000230b040000000000130b040000000000220a040000000000120a040000000000230704000000000013070400000000000b07040000000000220604000000000012060400000000000a0604)
+  | 5 => (unpackForbs 18 0x312919000000000031251500000000003123130000000000312212000000000029250d000000000029230b000000000029220a000000000019120a0000000000252307000000000015130700000000000d0b070000000000252206000000000015120600000000000d0a060000000000232204000000000013120400000000000b0a040000000000070604)
+  | 6 => (unpackForbs 20 0x2111090000000000211105000000000021090500000000001109050000000000211103000000000021090300000000001109030000000000210503000000000011050300000000000905030000000000211102000000000021090200000000001109020000000000210502000000000011050200000000000905020000000000210302000000000011030200000000000903020000000000050302)
+  | _ => []
+def rowFbs_26 : ℕ → List (List ℕ)
+  | 0 => (rowFl_26 0) ++ (rowFl_26 1)
+  | 1 => (rowFl_26 2) ++ (rowFl_26 3)
+  | 2 => (rowFl_26 4) ++ (rowFl_26 5)
+  | 3 => (rowFl_26 6)
+  | _ => []
+def cp_26_0 : CertItem := CI (some (BV 0x2200001c00001c00001600001c00001600001600001000001c00001600001600001000001600001000001000000a00001c00001600001600001000001600001000001000000a00001600001000001000000a00001000000a00000a00000400001e00001800001800001200001800001200001200000c00001800001200001200000c00001200000c00000c00000600001800001200001200000c00001200000c00000c00000600001200000c00000c00000600000c000006000006000000 0x17000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017 1088 1472)) 0x11717ff177f7ffe 0x8000800080808000 (N (N (fl 0x3d3b3a) (fl 0x2f2c)) (N (fl 0x2e2c) e0)) (C 43 (M 3 0x178b900274b900178b500272b50032eda0032ed60032ece0010003) (W 0x174ad00172ad0012eda0012ed60012ece001000b0010007))
+def cp_26_1 : CertItem := CI (some (BV 0x2400001e00001e00001800001e00001800001800001200001e00001800001800001200001800001200001200000c00001e00001800001800001200001800001200001200000c00001800001200001200000c00001200000c00000c00000600002000001a00001a00001400001a00001400001400000e00001a00001400001400000e00001400000e00000e00000800001a00001400001400000e00001400000e00000e00000800001400000e00000e00000800000e000008000008000002 0x17000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017 1216 1472)) 0x10117011717ff 0x8000000000000000 (N (N (N (N (N (N (fl 0x391b1a) (fl 0x2d2a26)) (N (fl 0x2b2a0c) e0)) (N (N (fl 0x353332) e0) (N (fl 0x1716) e0))) (N (N (N (fl 0x332b24) e0) (N (fl 0x2d260e) e0)) (N (N (fl 0x1b140c) e0) (N (fl 0x392a1a) e0)))) (N (N (N (N (fl 0x2b2724) (fl 0x2d2b27)) (N (fl 0x1a160e) e0)) (N (N (fl 0xf0c) e0) (N (fl 0x352717) e0))) (N (N (N (fl 0x352726) e0) (N (fl 0x1614) e0)) (N (N (fl 0x2a240c) e0) (N (fl 0x352d1d) e0))))) (N (N (N (N (N (fl 0x2a2624) (fl 0x353226)) (N (fl 0xf0e) e0)) (N (N (fl 0xe0c) e0) (N (fl 0x332717) e0))) (N (N (N (fl 0x2d2726) e0) (N (fl 0x2d2a0e) e0)) (N (N (fl 0x1b1a0c) e0) (N (fl 0x39321a) e0)))) (N (N (N (N (fl 0x332724) (fl 0x39352d)) (N (fl 0x2a260e) e0)) (N (N (fl 0x1a140c) e0) (N (fl 0x322a1a) e0))) (N (N (N (fl 0x332b27) e0) (N (fl 0x1714) e0)) (N (N (fl 0x2b240c) e0) (N (fl 0x272624) e0)))))) (C 11 (C 25 (C 38 (C 37 (C 44 (M 4 0x470d100470c900470c500468c500162a900b68a5008708d004628d00f2eca0052ec60131eaa0091ea60082e8e00c1e7200c1e6a0062e5a0062e5600c1e4e0061e3a0061e36001002300600630060047) (M 2 0xa64b100662b100258a900258a50042ec60041eb20081eaa0021ea600a2e8e0061e720061e6a0061e5a0032e560032e4e0061e3a009008f003005b0060057)) (M 4 0x1470950026469002546901c2e9601c1e9600c1e720081e6a00c1e5a0062e560062e4e0042e3a0051e3a0071e360140087012008301200130020007006005b00200530030047)) (M 2 0x862b100668a500262a500a70990026499002589900e2e9a00e1e9a0061e720061e6a0061e5a0032e560032e4e0041e3a0021e36006001f004001b002000f004000b004007f003005b002004f0020047)) (M 2 0x6686500454650084a6500a4665004386500a2eca0061eb20041eaa0042e9a0041e9a0121e660032e5a0032e4e0061e3a002008b002007b00200770020073008006f0060003003005f006004b)) (M 2 0x37095007702d007622d0082eca0032ec60032e960062e5600e5e2e0122e2e0061e2e0040017006007b004006b00200670050043005003f005003b00300370030033003002f006002b0060027))
+def cp_26_2 : CertItem := CI (some (BV 0x2600002000002000001a00002000001a00001a00001400002000001a00001a00001400001a00001400001400000e00002000001a00001a00001400001a00001400001400000e00001a00001400001400000e00001400000e00000e00000800002200001c00001c00001600001c00001600001600001000001c00001600001600001000001600001000001000000a00001c00001600001600001000001600001000001000000a00001600001000001000000a00001000000a00000a000004 0x17000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017 1344 1472)) 0x100010117 0x8000000000000000 (N (N (N (N (N (N (N (fl 0xa0604) (fl 0xd0a06)) (N (fl 0x22120a) e0)) (N (N (fl 0x220a06) e0) (N (fl 0x311913) e0))) (N (N (N (fl 0x130b04) (fl 0x29230b)) (N (fl 0x151312) e0)) (N (N (fl 0x250d07) e0) (N (fl 0x292523) e0)))) (N (N (N (N (fl 0x130704) (fl 0x151307)) (N (fl 0x23130b) e0)) (N (N (fl 0x251506) e0) (N (fl 0x312322) e0))) (N (N (N (fl 0xd0706) (fl 0x312515)) (N (fl 0x311512) e0)) (N (N (fl 0x190b0a) e0) (N (fl 0x70604) e0))))) (N (N (N (N (N (fl 0x220604) (fl 0x252206)) (N (fl 0x190d0b) e0)) (N (N (fl 0x250d06) e0) (N (fl 0x252322) e0))) (N (N (N (fl 0x221204) (fl 0x312212)) (N (fl 0x311312) e0)) (N (N (fl 0x251507) e0) (N (fl 0x312923) e0)))) (N (N (N (N (fl 0x120a04) (fl 0x19120a)) (N (fl 0x25150d) e0)) (N (N (fl 0x230b07) e0) (N (fl 0x312522) e0))) (N (N (N (fl 0x250706) e0) (N (fl 0x191513) e0)) (N (N (fl 0x190d0a) e0) (N (fl 0x131204) e0)))))) (N (N (N (N (N (N (fl 0x120604) (fl 0x151206)) (N (fl 0x29190a) e0)) (N (N (fl 0x150d06) e0) (N (fl 0x311915) e0))) (N (N (N (fl 0x230b04) (fl 0x29250d)) (N (fl 0x191312) e0)) (N (N (fl 0x231307) e0) (N (fl 0x312523) e0)))) (N (N (N (N (fl 0x230704) (fl 0x252307)) (N (fl 0x29190b) e0)) (N (N (fl 0x130b07) e0) (N (fl 0x292522) e0))) (N (N (N (fl 0x150706) (fl 0x312919)) (N (fl 0x311912) e0)) (N (N (fl 0x290b0a) e0) (N (fl 0xb0a04) e0))))) (N (N (N (N (N (fl 0xb0704) (fl 0xd0b07)) (N (fl 0x290d0b) e0)) (N (N (fl 0x221206) e0) (N (fl 0x292322) e0))) (N (N (N (fl 0x231304) (fl 0x312313)) (N (fl 0x191512) e0)) (N (N (fl 0xd0b0a) e0) (N (fl 0x312925) e0)))) (N (N (N (N (fl 0x220a04) (fl 0x29220a)) (N (fl 0x29190d) e0)) (N (N (fl 0x150d07) e0) (N (fl 0x312922) e0))) (N (N (N (fl 0x120a06) e0) (N (fl 0x311513) e0)) (N (N (fl 0x290d0a) e0) (N (fl 0x232204) e0))))))) (C 36 (C 34 (C 9 (C 10 (C 12 (C 6 (C 5 (C 3 (C 33 (C 40 (C 48 (M 2 0x1324d0045449006524900238490067045006584500254450062ed20062eca0062ec60061e9a0061e960061e8e0021e6a0011e6600c1e620021e5a0021e560092e520031e520012e4e0021e3a0021e360021e2e0021e1e00200bb) (W 0x170c500360b100164a500260a5003609500164710016069001324d00270490036849002624900164450092ec20031eaa0031e9a0031e8e0041e620011e5a0012e560042e520061e460011e3a0011e360011e2e0011e1e00300c7)) (M 2 0x668a100564a100650990065095006508d002505900250550065849006524900150490016445006544500650450062ec600c2ec20121ea20021e720021e6a0021e660081e620072e520071e520022e4e0012e4a0011e460021e3a0021e360021e2e0021e1e0060137)) (M 3 0x162a500168990087095008628d0014a8d001708500868850016485009588500954850084c85003427100342690074261003305900330550086451008525100142510033251003304d01b2e8601b1e860051e620011e5200f2e4a0061e4a0151e460031e3a0031e360031e2e0031e1e01b00df)) (M 2 0x2385900250550046251004525100250510024c510024a51002524d0046849006584900350390024a35002622d002601d006700d006640d006540d0044c0d0024a0d002340d002320d006300d0052ec20062e8e0052e860125e0e0163e0e00a2e0e00a1e0e00300df008013700a002b00400fb)) (M 6 0x964a100c62a100f54990035099006648d00c4a610064261003645900354590065855006504d00c584900f5249009504900624390066235006342d0064a1d01270150126815003521500f501500c4615006381500632150123015002300d0322ec20042e860365e160423e1601e2e1601e1e1600400c7004004f0260107028000b)) (C 40 (M 4 0x462950025295008628d006688500658850034c790044665004545900252550024a55002544d002424d002644500852450043845004344500464390044a35004302d00c7019006681900664190065819006541900c42190173019001300d01b2ec20092e9a0245e1a02c3e1a0142e1a0141e1a009012b01c0113001004f01b00f3) (M 2 0x662a10065095004508d004506100650590025055002504d0065845006544500264390022235002502d0024c1d00a70190066819006501900246190024219002381900830190042419002340d002320d0042eca0052ec20042e9a0052e860125e1a0163e1a00a2e1a00a1e1a00b00df002013700a0113004003700a00f3))) (C 48 (C 33 (W 0x13839001683500370310036431003623100354310035231001343100132310012c310012a3100224310032231001502d002500d0024c0d001300d0022ed20012e9a0032e960032e8e0012e4e0022e4a0012e460095e3200b2e320051e320012e1e00100a3006009f003005f0030047004003300200fb) (M 2 0x2508d00468850045485006587900250790025445002683900238350067031006643100662310064c310024a310044231002343100232310022c310022a3100e24310042231002262d002421d0044a0d0122e860125e320162e3200a1e3200a2e0e00e009f00b005f008004f00300470030033)) (M 2 0x660a50026899004508d004688500c60850024c850046039002383500664310126231006603100454310024c310064a31002343100232310022c310022a31002602d002461d00218190026015006700d006600d002540d0122ec20022e4e0082e460125e320162e3200a1e3200b00bf00300b300300ab00e009f00c0033))) (C 48 (C 33 (M 6 0x652690063855005545100b544500664390062835004642d002542d0127029012682901262290125829007522900846290062c29018282900626290182229005521500632150082eca0122e9a0122e9600a2e8e0365e2a0422e2a01e1e2a0062e1e0182e1601b009701b008f00f008b015005700701070150023015000f) (W 0x34a8d00164850035885005426900142550025251002425100164390013235001642d0037029003682900362290034c29003422900138290012c2900328290012629004242900422290092e860095e2a00b2e2a0051e2a0012e1e0042e160060097003008f0030057004010f003002b004000b)) (M 2 0x660a500660990067095006608d00c608500260550026051006545100460390026035002342d00868290126229006602900658290064229002382900232290022c290062829002262900460150122ec20125e2a0162e2a00a1e2a0022e1e0082e1600c00ab0090097009008f005008b002005700c000f0020007))) (C 40 (C 33 (C 48 (M 4 0x44665004545900a524900428390046235002622d002522d00c702500c682500c642500c582500854250024625004382500434250042a2500c2825004262500c24250062ec600c2e9a00c2e960062e8e0245e2602c2e260141e260042e1e0102e1a01c011b019006f0060113003005f003003700300f70190003) (W 0x24c95003608d0014a65001605900352510014c51004604900160390016035001602d00368250076425003602500358250035425001382500134250012a2500328250012625003242500160190092ec20095e2600b2e260051e260062e1a007011b007006f0070003)) (M 6 0x44a8d00e4c85006466500258590044c5900858390066035004722d002422d0126825012642501660250045825008542500e4a25008462500638250063425018282500626250122425012701900e601900a54190362e860062e560062e5200c2e4a0365e260422e2601e1e260062e1e00c00bf02a0083015007b0150073015006f02a004302a001f)) (W 0x158650014c5900150550035049003544500160390016235001622d0017025003682500364250016225001602500258250014a2500346250013825001342500428250042425002701900350190024a190072ec20022e9a0032e520012e4e0095e2600b2e260051e260012e1e009011f0070087007007f0070077002003f002001b0050003))) (C 3 (C 18 (C 40 (C 20 (C 48 (C 33 (M 3 0x9708d00668890096289009588900952890094a890034471003446900344650094c6100644610034459003544d0065445003643900664250036815006301501b2e8a01b1e8a0031e560072e460081e460031e360052e3200c1e320032e2e00b2e260033e1e0082e16015005b0040103) (C 17 (C 9 (M 3 0x6649900354990097089009628900952890094a890096885009588500342710034269009466100942610035459003544d003641901b2e8601b1e860031e660021e620032e560031e3a0031e360142e320031e2e0021e2a0032e1e0083e160092e160041e16001008b012005b) (W 0x162890025889001446500144390016235001622d0037025003682500364250034a25003442500138250013425003421900330190092e860012e5a0012e560012e4e0095e2600b2e260051e260012e1e0012e1a002007b0020073005006f0070043)) (M 2 0x4688900652890064c850024465006446100244590023055002304d0067045006584500654450064a4500644450023845002344500430190122e8600a2e460161e460025e3a0025e360045e3200a1e320025e2e0055e2a0025e1e0015e1a00e0083009005b00e004f))) (M 8 0x2060b900860ad01260a9012708d0067089018688901862890185889018528900444710064669006446500234650184c610184a6100454590043859002544d0086039008603501860310204431008602d0186425018602500844250186015018441500830150482e8a0481e8a0081e560061e4e0202e460181e4602d2e2a0082e1e0053e1a0281e1a04800d300b005b)) (M 2 0x2648d0024c8d0047089004628900258890044a8900c4471002446900144650026855002705100262510045851006545100652510024a5100644510013251002304d00228350022c3100a2831002642d0044c2900246290082829004682500264250044425004282500330150122e8a0061e8a00a2e520161e520021e3a0021e1e00c5e1a0061e1601200d300900af002005f0050107)) (M 2 0x664a50086ca1006508d006708900668890066289006588900250890064a8900244710024c6900244650044c610025059002505500650510084451002504d0085445006504500650150122e8a0121e8a0021e3a0012e360011e360011e320022e2e00b2e260022e1e0082e1a0061e1a0083e1601200eb01200cf00a009f00e0123003007f)) (M 4 0x44c8d004466900454590046855004544d00c70490046849008624900c584900c52490084c49004464900438490043249004544500424390044a350084a3100c2431004642d00c442501024250046815004621500844150242e8a0241e8a0142e4a02c1e4a0061e320041e1e00a1e1602400cf024012f00f00bb00d00a700b00a301c009301c00670020047)) (M 2 0x268b100244710064461002445900262550026251002585100452510024a510044451002524d00244390026835002683100444310082231002622d00258250044a250023015006700d006640d006540d0064c0d002340d002320d006300d0122e8a0125e0e0163e0e00a2e0e00a1e0e01200eb01200ff00e002f00e0027001001b00e001700500070070003))) (C 20 (C 40 (C 12 (C 5 (C 48 (C 18 (C 34 (C 33 (M 6 0x1070a5002689500358950024c95002709101062910025491002528d010488d01048650104c6100a4a6101048610062629002622500f482500a22250106819002641900f58190063819010640d010540d006340d0362e920361e920062e5a0061e5600e2e460131e460061e3a0061e360062e2e0232e2a00f1e260062e1e0031e1a0042e0e) (C 3 (M 2 0x368a50036899001649100662910065491003528d003488d0067085005648500658850034c850044a6100648610024859001424d0023845003422900234250122e860121e860021e660041e620022e560011e4e0021e3a0022e360021e2e0052e2a0061e2a0023e1e0063e1a0082e1a00c0083) (W 0x1524d00164390013835001622d00348290012c290043019003700d001640d002620d001540d002520d003480d001340d001320d003300d0092e860095e0e00b3e0e0052e0e0051e0e007002b007001f003000f))) (M 2 0x65291006548d00670890066889006628900658890064a89002488900344650084c6100648610022c29001262900822290066425001262500122250122e8a0121e8a0021e720021e6a0021e560051e460021e3a0022e360022e2e0032e2a0061e260021e1e0043e0e00a2e0e01200cb00e0117)) (M 2 0x64c950066291006549100670490065849006524900648490064649002384900224390022a35002242d0022c290022629006642500648250022425002340d002320d0122e920121e9200a2e4a0161e4a0021e1e0011e1a0071e0e01200cb00e00a700a00570030013)) (M 4 0x460b500a60b100c60a50107491002709100c649100c629100c549100c488d0044a710024869004486500c4c610084a610025859002345900460390046035004602d01c602900c6825010482500a700d00c600d0242e920241e920041e560041e4e0142e4a0031e4a00f1e460043e1e0083e1a0141e1a0063e0e02400e702400db00800b700500ab)) (M 5 0x5486900f486100338590025255005544d002624900d524900f4849005324900d464500348390022c390056235003622d002462d00f6429005622900c48290032229003602500a542500344250032a2500f701500f681500f581500f4c150023815014301502d2e9202d5e160373e160192e160191e1602a00e702d010b023003b01300070100003)) (C 48 (M 2 0x14c95004488d0025271002486900248590024855002524d002484900448450024645002683900268350047031002683100664310066231001543100152310054c310054a31002323100a24310082231001542d001522d00270250045425001481d0122e920125e320162e3200a1e320012e1e0092e0e01000cb00b008b003007b003006f00e006300e004b002002f002001f) (M 2 0x660990066095002488d0026039002603500664310066231006603100654310065231002343100232310022c310022a31002602d006602500446250023825002481d006700d006600d002480d0122e920022e4e0082e4a0125e320162e3200a1e3201200e701200db00300c300b00b700300ab002006f002006300c010f00e004b))) (C 6 (M 4 0xc68a500e6ca100c5095004729100c709100c649100c629100c5491002508d0064869004486500c4c6100a466100450590045055004504d00c504900e484900c58450105045004302d0043829002302900a500d00c480d0242e920241e920022e4a0042e3a0042e3600f2e2a0152e260042e1e0082e160141e160062e0e02400ef02400e302400d701c01270070077) (W 0x1505900150550035049002464900350450034845001464500164390016235001322d002622900352290026425003482500126250037019003681900350190034a19001381900134190033019003300d0092e920095e1a00b3e1a0052e1a0051e1a00900ef00900d7001008700901170070063007003b0020013002000f))) (C 33 (M 6 0xc64c5010708d002488d00638590025855004505500270510105851012545101252510124c510124a5100634510063251006624d0064839006483500c48290122829006642500c48250182825010480d0362e920361e9201e2e520361e520062e2e0081e2a0063e1e0161e0e03200e3036013301500bb01500af01500a302a009b02a006b02a00530040027) (M 2 0x6488d006648500458850064261002385900258550067051006545100652510064c5100642510023451002325100228390022835002422d006482900442290042829006282500226250122e860121e8600a2e520161e520021e1e0071e160011e0e01200d701200cb012013300400bb00400af00a00a300e009b00e006b006001f007000b))))
+def cp_26_3 : CertItem := CI (some (BV 0x2800002200002200001c00002200001c00001c00001600002200001c00001c00001600001c00001600001600001000002200001c00001c00001600001c00001600001600001000001c00001600001600001000001600001000001000000a00002400001e00001e00001800001e00001800001800001200001e00001800001800001200001800001200001200000c00001e00001800001800001200001800001200001200000c00001800001200001200000c00001200000c00000c000006 0x17000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017 1472 1472)) 1 0x8000000000000000 (N (N (N (N (N (fl 0x50302) (fl 0x110905)) (N (fl 0x210902) e0)) (N (N (fl 0x90502) e0) (N (fl 0x210503) e0))) (N (N (N (fl 0x110302) (fl 0x211105)) (N (fl 0x90503) e0)) (N (N (fl 0x210502) e0) (N (fl 0x210903) e0)))) (N (N (N (N (fl 0x90302) (fl 0x210905)) (N (fl 0x211102) e0)) (N (N (fl 0x110502) e0) (N (fl 0x110903) e0))) (N (N (N (fl 0x210302) (fl 0x211109)) (N (fl 0x110503) e0)) (N (N (fl 0x110902) e0) (N (fl 0x211103) e0))))) (C 2 (C 4 (C 1 (C 5 (C 3 (C 9 (C 10 (C 12 (C 6 (C 44 (C 36 (C 32 (M 2 0x1284900a4445002544100252410024c410024a2100246210022821002242100c2ec200e1ea20041e8a00a2e860041e8600a1e620071e520071e4a00e2e420021e4200e1e22) (C 8 (M 2 0x26095002608d00270890026889005628900252890026485003608500254850024c85003445100442510045049001424900a50450162e820161e8200a1e620031e520051e4a00e2e420081e42) (W 0x3426100442510016821001642100162210014c210014a2100146210012821001242100b2e820042e4a0032e4600b5e2200d2e220071e2200b004f))) (W 0x17091001649100162910015491001529100b5091001488d0034a8900168850014c850024885002425100448490014249004444500440210022e9200b1e920092e820051e620031e520012e460062e420051e420071e22)) (M 2 0x26095002649100262910015291002608d0017089002688900a588900152890017085009588500254850024c85007504900348490045845006484500a584100b1eb20071ea20162e820041e8200a1e6200a2e520042e420081e420082e2200e1e22)) (W 0x128450012445001544100152410014a41001464100128210012421001222100170190056019005501900542190053019001241900110190032e8a0022e860062e8200b5e1a00d3e1a0072e1a0071e1a007004f)) (W 0x142610016431001623100560310054431005423100130310042431005223100146210014219003301900118190062e920022e8a0032e820052e520012e4a0012e4200b5e3200d2e320071e3200a004f)) (M 2 0x142610014231005343100230310016829002622900a602900a482900a42290073029009282900a2229002182900168210024a2100264190046019002461900242190021e9a0012e9200e2e8a0072e820012e5200a2e4a0032e420145e2a01a2e2a00e1e2a013004f)) (M 2 0x1488d00444310023231002303100262290025829002322900230290026825002642500a602500a482500a4425006302500a282500a2425002182500214250024c2100250190024a19004421900210190032e920012e8e00a2e860082e8200a2e460042e420165e2601a2e2600e1e26012004f)) (M 4 0x75049004684500228450044c410044a410014431005423100a22310042031006482900626290042429002482501228250096021004222100364190045819009501900d700d001620d013600d004540d004520d00c500d014480d014300d009240d001200d004140d0040c0d0172e860152e8202c5e0e0343e0e01c2e0e01c1e0e01f004f)) (M 3 0x348490084445001544100650410034c410014641003683100560310032431001223100a4829005422900628250062425003222500246210032821003242100160190035819002541900328190031019009701500f601500f501500d441500e3015003281500318150030c15003640d003620d003520d0024a0d001300d003220d0102e860112e820215e160273e160152e160151e16016004f)) (C 32 (C 8 (M 4 0x760490034849001284900a50410104841009444100c223100420310042629008222900420290044a2500f282500124250103019001201900c50150074415004520d006500d009480d0010a0d00e700501468050146405004580500a54050044c05004300500428050082405004180500414050030c050042e8e00c2e8a01c2e8602c5e060343e0601c2e0601c1e06) (M 2 0x64431006222900218290086021003482100844210062a21002282100826210022421008301900560150055015008480d002220d00a700500268050026405005580500a54050024c05002300500828050082405002180500214050020c050012ec20022e960032e920022e8e00e2e860165e0601a3e0600e2e0600e1e06016001f)) (M 2 0x24a6100152510044051002305100748490013049001524500750450024445001603100740310056029003482900148250084425001282500750190013019004601500246150044415002620d004600d002480d002320d002700500668050026405009580500254050024c05004300500228050022405002180500214050020c050162e820165e0601a3e0600e2e0600e1e0601600270160023))) (C 32 (C 1 (C 34 (M 4 0x4585100d604900142410034231001243100f223100e2829002202900b50250033025002282500224210012221007421900d301900e601500250150044c15004701101164110056211004541100f521100446110043011004241100422110041411004121100f500d005480d0042e960172e920112e8602c5e120343e1201c2e1201c1e120290043) (M 4 0x2588500844710035051010425100a504900244490045041006423100e223100b5029004422900128290104425004242100e601900258190044a1900c4415008301500870110066411004621100f54110045211004461100c3011004241100422110041411004121100e600d002220d004080d02c2e8a02c5e120343e1201c2e1201c1e120280043)) (W 0x14445002443100222310012429002222900328250022425001601900350190046011004501100444110023211001301100124110011411001620d002600d001520d001320d001700500568050016405005580500454050054c05004300500128050012405001180500114050010c050032e920012e8e0072e8600b5e0600d3e060072e060071e0600b001700b0013)) (M 2 0x24061002445100842510025849005504900550450023045001244500460310024a31004423100840290084425002681900460190024219002301900250150024c150044415002301500470110026411002621100a54110025211002461100230110022411002221100214110021211006600d002500d002080d0162e820165e1201a3e1200e2e1200e1e12016004b0160047016001b))) (C 32 (C 1 (C 4 (C 8 (M 3 0x65049002284500354410035041008484100c424100922310032031005422900a282900924250032025004601900b3019003601500550150034c150013015007500d008480d006700900b680900f6209003580900352090044a09003300900328090032209003180900312090030a090052e920032e8e0152e8a0042e860215e0a0273e0a0152e0a0151e0a) (W 0x24231003242500118250046021004482100442210032c210012821004262100122210014219004301900350150012215003480d002240d005700900168090016209005580900552090014a09001300900428090032209001180900112090010a090022ec20012e9a0012e8e0072e8a00b5e0a00d3e0a0072e0a0071e0a00b0037)) (W 0x142450032c3100128310024229002222900524250016015003501500460110045011004421100434110012211001640d002600d001540d001140d001700900568090026209005580900252090054a0900530090042809001220900118090010a090032e920012e8e0072e8a00b5e0a00d3e0a0072e0a0071e0a00b002f00b002b)) (W 0x14245003223100226290012429001222900248250032825001601900350190046015001501500262090026009001520900350090044809004320900128090011809001700500168050036405002580500454050054c05005300500128050032405001180500114050010c050052e8a0062e8600b5e0600d3e060072e060071e0600b000b00b000700b0003)) (M 2 0x6426100350510054251001504900848490014249006404500760310014031007602900148290024629001642500548250025419004501900242190023419004401500222150021215001640d006500d0024c0d002700900268090086209003580900252090064a09004300900228090022209002180900212090020a090162e820011e0e0165e0a01a3e0a00e2e0a00d1e0a016003f016003b0160033016000f)))
+def cp_26_4 : CertItem := CI (some (BV 0x2a00002400002400001e00002400001e00001e00001800002400001e00001e00001800001e00001800001800001200002400001e00001e00001800001e00001800001800001200001e00001800001800001200001800001200001200000c00002600002000002000001a00002000001a00001a00001400002000001a00001a00001400001a00001400001400000e00002000001a00001a00001400001a00001400001400000e00001a00001400001400000e00001400000e00000e000008 0x17000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017000017 1600 1472)) 0 0x8000000000000000 e0 (C 4 (C 0 (C 32 (M 2 0x260850062809002500500248050024405006300500524050022ec20082e920082e8a0082e860011e4a0061e460121e420061e320061e2a0061e2600d5e220052e220062e1a0062e160015e0e0052e0e00c5e0a0012e06) (M 2 0x260850024061002425100240510064249002600900250090024809002280900622090020a0900250050024805002440500430050061805001140501a2e8201a1e820121e420051e2a0061e2600b2e220071e220062e1a0042e160062e0e0022e0a0013e06)) (M 4 0x6422900c4425004602100448210044221006242100c22210064219006101900c2015006300d006200d004600900450090074809006300900c2809003180900460050034c05004480500444050062405009180500614050042e8a0042e8602c2e820345e0203c3e020242e020241e02)) (W 0x32025003682100160210052021002501900142190044415002301500460110015011001441100342110033011001241100322110031411001200d002080d00150090024a0900142090033009002280900150050022405003180500308050022e9200b2e8200d3e120092e120091e1200d5e020023e02))
+def cp_26_5 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x92e820071e420011e260071e220011e1a0012e160072e120012e0e0053e0a0022e0a0025e060053e0600d5e02)
+def cp_26_6 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x51e120051e0a0022e060031e0600b2e02)
+def wVec_27 : Fin 6 → ℕ := ![2,2,2,2,2,2]
+def fastW_27 (m : ℕ) : ℕ := cond (bitAt m 0) 2 0 + cond (bitAt m 1) 2 0 + cond (bitAt m 2) 2 0 + cond (bitAt m 3) 2 0 + cond (bitAt m 4) 2 0 + cond (bitAt m 5) 2 0
+def cFn_27 (k i : ℕ) : ℕ × ℕ := (fastW_27 i + 1 * k, 9)
+def rowZ_27 : ℕ → List ℕ
+  | 0 => (unpackBytes 49 0x2f2e2c281f1e1c1839353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 26 0xf0e0c0831292523222119151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 7 0x21110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_27 : ℕ → List ℕ
+  | 0 => (unpackBytes 3 0x403020)
+  | _ => []
+def rowFl_27 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 1 0x3d3a36)
+  | 1 => (unpackForbs 36 0x3935330000000000393532000000000039333200000000003533320000000000392d2b0000000000392d2a0000000000392b2a00000000002d2b2a0000000000352d270000000000332b270000000000352d260000000000322a26000000000035272600000000002d27260000000000332b240000000000322a24000000000033272400000000002b2724000000000032262400000000002a26240000000000391d1b0000000000391d1a0000000000391b1a00000000001d1b1a0000000000351d170000000000331b170000000000351d160000000000321a16000000000035171600000000001d17160000000000331b140000000000321a14000000000033171400000000001b1714000000000032161400000000001a1614)
+  | 2 => (unpackForbs 30 0x39352d000000000039332b000000000039322a000000000035332700000000002d2b27000000000035322600000000002d2a26000000000033322400000000002b2a240000000000272624000000000039351d0000000000392d1d0000000000352d1d000000000039331b0000000000392b1b0000000000332b1b000000000039321a0000000000392a1a0000000000322a1a00000000003533170000000000352717000000000033271700000000001d1b17000000000032261600000000001d1a1600000000003332140000000000332414000000000032241400000000001b1a140000000000171614)
+  | 3 => (unpackForbs 58 0x393733000000000039343300000000003d39320000000000373532000000000037352d000000000034332b00000000003a2d2a00000000002f2d2a000000000036352700000000003b3327000000000034332700000000003432260000000000352e2600000000003a2a2600000000002c2a26000000000037332400000000002e2a24000000000034272400000000002c272400000000002e262400000000003a391d000000000037351d00000000003a391b000000000034331b00000000002b1f1b00000000003b1d1b00000000001e1d1b000000000034321a00000000002c2a1a00000000003a1d1a00000000003b1b1a00000000003a1b1a00000000003635170000000000351f170000000000271f170000000000371d1700000000001c1b170000000000351817000000000037351600000000003a321600000000002e261600000000002826160000000000361d1600000000001c1a160000000000321816000000000037171600000000001f171600000000003b3314000000000037331400000000002c24140000000000341b1400000000001f1b1400000000003a1a140000000000341a1400000000001b181400000000001a181400000000003717140000000000341614)
+  | 4 => (unpackForbs 60 0x3129250000000000312923000000000031252300000000002925230000000000312922000000000031252200000000002925220000000000312322000000000029232200000000002523220000000000311915000000000031191300000000003115130000000000191513000000000031191200000000003115120000000000191512000000000031131200000000001913120000000000151312000000000029190d000000000025150d000000000029190b000000000023130b0000000000290d0b0000000000190d0b000000000029190a000000000022120a0000000000290d0a0000000000190d0a0000000000290b0a0000000000190b0a00000000000d0b0a000000000025150700000000002313070000000000250d070000000000150d070000000000230b070000000000130b07000000000025150600000000002212060000000000250d060000000000150d060000000000220a060000000000120a060000000000250706000000000015070600000000000d0706000000000023130400000000002212040000000000230b040000000000130b040000000000220a040000000000120a040000000000230704000000000013070400000000000b07040000000000220604000000000012060400000000000a0604)
+  | 5 => (unpackForbs 20 0x312919000000000031251500000000003123130000000000312212000000000029250d000000000019150d000000000029230b000000000019130b000000000029220a000000000019120a0000000000252307000000000015130700000000000d0b070000000000252206000000000015120600000000000d0a060000000000232204000000000013120400000000000b0a040000000000070604)
+  | 6 => ((unpackForbs 64 0x260a0600000000001a0a060000000000160a0600000000000c0a06000000000025080600000000002208060000000000150806000000000012080600000000000d080600000000000a0806000000000027070600000000002607060000000000170706000000000016070600000000000f070600000000000e0706000000000033230400000000002b23040000000000272304000000000032220400000000002a22040000000000262204000000000023140400000000002214040000000000331304000000000024130400000000001b130400000000001713040000000000321204000000000024120400000000001a120400000000001612040000000000230c040000000000220c040000000000130c040000000000120c0400000000002b0b040000000000240b0400000000001b0b040000000000140b0400000000000f0b0400000000002a0a040000000000240a0400000000001a0a040000000000140a0400000000000e0a04000000000023080400000000002208040000000000130804000000000012080400000000000b080400000000000a0804000000000027070400000000002407040000000000170704000000000014070400000000000f070400000000000c0704000000000026060400000000002406040000000000160604000000000014060400000000000e060400000000000c0604) ++ (unpackForbs 64 0xf0b0a00000000000e0b0a000000000035250700000000002d25070000000000262507000000000033230700000000002b23070000000000242307000000000025170700000000002317070000000000351507000000000027150700000000001d150700000000001615070000000000331307000000000027130700000000001b130700000000001413070000000000250f070000000000230f070000000000150f070000000000130f0700000000002d0d070000000000270d0700000000001d0d070000000000170d0700000000000e0d0700000000002b0b070000000000270b0700000000001b0b070000000000170b0700000000000c0b07000000000025080700000000002308070000000000150807000000000013080700000000000d080700000000000b0807000000000035250600000000002d25060000000000272506000000000032220600000000002a22060000000000242206000000000025160600000000002216060000000000351506000000000026150600000000001d150600000000001715060000000000321206000000000026120600000000001a120600000000001412060000000000250e060000000000220e060000000000150e060000000000120e0600000000002d0d060000000000260d0600000000001d0d060000000000160d0600000000000f0d0600000000002a0a06) ++ (unpackForbs 64 0x39290b00000000002d290b00000000002a290b000000000033230b000000000027230b000000000024230b0000000000291b0b0000000000231b0b000000000039190b00000000002b190b00000000001d190b00000000001a190b000000000033130b00000000002b130b000000000017130b000000000014130b0000000000290f0b0000000000230f0b0000000000190f0b0000000000130f0b00000000002d0d0b00000000002b0d0b00000000001d0d0b00000000001b0d0b00000000000e0d0b0000000000290c0b0000000000230c0b0000000000190c0b0000000000130c0b00000000000d0c0b000000000039290a00000000002d290a00000000002b290a000000000032220a000000000026220a000000000024220a0000000000291a0a0000000000221a0a000000000039190a00000000002a190a00000000001d190a00000000001b190a000000000032120a00000000002a120a000000000016120a000000000014120a0000000000290e0a0000000000220e0a0000000000190e0a0000000000120e0a00000000002d0d0a00000000002a0d0a00000000001d0d0a00000000001a0d0a00000000000f0d0a0000000000290c0a0000000000220c0a0000000000190c0a0000000000120c0a00000000000d0c0a00000000002b0b0a00000000002a0b0a00000000001b0b0a00000000001a0b0a) ++ (unpackForbs 64 0x23171300000000001917130000000000351513000000000033151300000000001d151300000000001b1513000000000016151300000000003114130000000000231413000000000019141300000000001514130000000000393112000000000035311200000000002a2212000000000026221200000000002422120000000000311a120000000000221a120000000000391912000000000032191200000000001d191200000000001b19120000000000311612000000000022161200000000001916120000000000351512000000000032151200000000001d151200000000001a1512000000000017151200000000003114120000000000221412000000000019141200000000001514120000000000331312000000000032131200000000001b131200000000001a131200000000001713120000000000161312000000000039290d00000000002b290d00000000002a290d000000000035250d000000000027250d000000000026250d0000000000291d0d0000000000251d0d000000000039190d00000000002d190d00000000001b190d00000000001a190d000000000035150d00000000002d150d000000000017150d000000000016150d0000000000290f0d0000000000250f0d0000000000190f0d0000000000150f0d0000000000290e0d0000000000250e0d0000000000190e0d0000000000150e0d) ++ (unpackForbs 64 0x312a220000000000392922000000000032292200000000002d292200000000002b2922000000000031262200000000002926220000000000352522000000000032252200000000002d252200000000002a252200000000002725220000000000312422000000000029242200000000002524220000000000332322000000000032232200000000002b232200000000002a23220000000000272322000000000026232200000000003531190000000000333119000000000032311900000000002d291900000000002b291900000000002a29190000000000311d190000000000291d190000000000311b190000000000291b190000000000311a190000000000291a1900000000003931150000000000333115000000000032311500000000002d2515000000000027251500000000002625150000000000311d150000000000251d150000000000391915000000000035191500000000001b191500000000001a191500000000003117150000000000251715000000000019171500000000003116150000000000251615000000000019161500000000003931130000000000353113000000000032311300000000002b2313000000000027231300000000002423130000000000311b130000000000231b130000000000391913000000000033191300000000001d191300000000001a19130000000000311713) ++ (unpackForbs 38 0x353129000000000033312900000000003231290000000000312d290000000000312b290000000000312a29000000000039312500000000003331250000000000312d250000000000392925000000000035292500000000002b292500000000002a292500000000003127250000000000292725000000000031262500000000002926250000000000393123000000000035312300000000003231230000000000312b230000000000392923000000000033292300000000002d292300000000002a2923000000000031272300000000002927230000000000352523000000000033252300000000002d252300000000002b25230000000000262523000000000031242300000000002924230000000000252423000000000039312200000000003531220000000000333122))
+  | 7 => (unpackForbs 20 0x2111090000000000211105000000000021090500000000001109050000000000211103000000000021090300000000001109030000000000210503000000000011050300000000000905030000000000211102000000000021090200000000001109020000000000210502000000000011050200000000000905020000000000210302000000000011030200000000000903020000000000050302)
+  | 8 => ((unpackForbs 64 0x191103000000000015110300000000001211030000000000210b030000000000110b0300000000002309030000000000190903000000000013090300000000000d090300000000000a0903000000000021070300000000001107030000000000090703000000000025050300000000002305030000000000150503000000000013050300000000000d050300000000000b05030000000000060503000000000021040300000000001104030000000000090403000000000005040300000000003121020000000000292102000000000025210200000000002321020000000000211202000000000031110200000000002211020000000000191102000000000015110200000000001311020000000000210a020000000000110a02000000000029090200000000002209020000000000190902000000000012090200000000000d090200000000000b0902000000000021060200000000001106020000000000090602000000000025050200000000002205020000000000150502000000000012050200000000000d050200000000000a050200000000000705020000000000210402000000000011040200000000000904020000000000050402000000000023030200000000002203020000000000130302000000000012030200000000000b030200000000000a030200000000000703020000000000060302) ++ (unpackForbs 55 0x292111000000000025211100000000002321110000000000222111000000000021191100000000002115110000000000211311000000000021121100000000003121090000000000252109000000000023210900000000002221090000000000211909000000000031110900000000002911090000000000151109000000000013110900000000001211090000000000210d090000000000110d090000000000210b090000000000110b090000000000210a090000000000110a0900000000003121050000000000292105000000000023210500000000002221050000000000211505000000000031110500000000002511050000000000191105000000000013110500000000001211050000000000210d050000000000110d05000000000029090500000000002509050000000000190905000000000015090500000000000b090500000000000a09050000000000210705000000000011070500000000000907050000000000210605000000000011060500000000000906050000000000312103000000000029210300000000002521030000000000222103000000000021130300000000003111030000000000231103))
+  | _ => []
+def rowFbs_27 : ℕ → List (List ℕ)
+  | 0 => (rowFl_27 0)
+  | 1 => (rowFl_27 1) ++ (rowFl_27 2) ++ (rowFl_27 3)
+  | 2 => (rowFl_27 4) ++ (rowFl_27 5) ++ (rowFl_27 6)
+  | 3 => (rowFl_27 7) ++ (rowFl_27 8)
+  | _ => []
+def cp_27_0 : CertItem := CI (some (BV 0xc00000a00000a00000800000a00000800000800000600000a00000800000800000600000800000600000600000400000a00000800000800000600000800000600000600000400000800000600000600000400000600000400000400000200000a000008000008000006000008000006000006000004000008000006000006000004000006000004000004000002000008000006000006000004000006000004000004000002000006000004000004000002000004000002000002000000 0x9000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009 384 576)) 0x1177fff7fff7ffe 0x8000800080000000 (fl 0x3d3a36) (C 53 (M 2 0x278e500174d900174cd0016ccd) (M 2 0x178d500172d50026cd500274cd0010003))
+def cp_27_1 : CertItem := CI (some (BV 0xd00000b00000b00000900000b00000900000900000700000b00000900000900000700000900000700000700000500000b00000900000900000700000900000700000700000500000900000700000700000500000700000500000500000300000b000009000009000007000009000007000007000005000009000007000007000005000007000005000005000003000009000007000007000005000007000005000005000003000007000005000005000003000005000003000003000001 0x9000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009 448 576)) 0x1011701177fff 0x8000000000000000 (N (N (N (N (N (N (N (fl 0x1a1614) (fl 0x39332b)) (N (fl 0x353332) (fl 0x34321a))) (N (N (fl 0x2a2624) (fl 0x1c1a16)) (N (fl 0x392a1a) (fl 0x343226)))) (N (N (N (fl 0x321a16) (fl 0x1f1b14)) (N (fl 0x333214) (fl 0x2e2624))) (N (N (fl 0x322a26) (fl 0x371d17)) (N (fl 0x272624) (fl 0x373532))))) (N (N (N (N (fl 0x321a14) (fl 0x1a1814)) (N (fl 0x171614) (fl 0x34331b))) (N (N (fl 0x322a24) (fl 0x3a3216)) (N (fl 0x39331b) (fl 0x2f2d2a)))) (N (N (N (fl 0x1d1b1a) (fl 0x3b3314)) (N (fl 0x332717) (fl 0x373324))) (N (N (fl 0x2d2b2a) (fl 0x3a1b1a)) (N (fl 0x353226) e0))))) (N (N (N (N (N (fl 0x1b1714) (fl 0x341614)) (N (fl 0x393532) (fl 0x3b1d1b))) (N (N (fl 0x2b2724) (fl 0x282616)) (N (fl 0x332b1b) (fl 0x3b3327)))) (N (N (N (fl 0x331b17) (fl 0x2c2414)) (N (fl 0x322616) (fl 0x342724))) (N (N (fl 0x332b27) (fl 0x351f17)) (N (fl 0x333224) (fl 0x393433))))) (N (N (N (N (fl 0x1d1716) (fl 0x341a14)) (N (fl 0x322414) (fl 0x37351d))) (N (N (fl 0x2d2726) (fl 0x351817)) (N (fl 0x392d1d) (fl 0x34332b)))) (N (N (N (fl 0x391d1a) (fl 0x371716)) (N (fl 0x353317) (fl 0x3a2a26))) (N (N (fl 0x392d2a) (fl 0x3a1d1a)) (N (fl 0x353327) e0)))))) (N (N (N (N (N (N (fl 0x321614) (fl 0x39352d)) (N (fl 0x393332) (fl 0x1e1d1b))) (N (N (fl 0x322624) (fl 0x361d16)) (N (fl 0x39321a) (fl 0x343327)))) (N (N (N (fl 0x351d16) (fl 0x341b14)) (N (fl 0x1d1a16) (fl 0x2c2724))) (N (N (fl 0x352d26) (fl 0x271f17)) (N (fl 0x2b2a24) (fl 0x3d3932))))) (N (N (N (N (fl 0x331b14) (fl 0x1b1814)) (N (fl 0x1b1a14) (fl 0x3a391b))) (N (N (fl 0x332b24) (fl 0x373516)) (N (fl 0x352d1d) (fl 0x3a2d2a)))) (N (N (N (fl 0x391b1a) (fl 0x1f1716)) (N (fl 0x352717) (fl 0x2c2a26))) (N (N (fl 0x392b2a) (fl 0x3b1b1a)) (N (fl 0x2d2b27) e0))))) (N (N (N (N (N (fl 0x331714) (fl 0x371714)) (N (fl 0x393533) (fl 0x2b1f1b))) (N (N (fl 0x332724) (fl 0x2e2616)) (N (fl 0x392b1b) (fl 0x363527)))) (N (N (N (fl 0x351d17) (fl 0x373314)) (N (fl 0x1d1b17) (fl 0x2e2a24))) (N (N (fl 0x352d27) (fl 0x363517)) (N (fl 0x2d2a26) (fl 0x393733))))) (N (N (N (N (fl 0x351716) (fl 0x3a1a14)) (N (fl 0x332414) (fl 0x3a391d))) (N (N (fl 0x352726) (fl 0x1c1b17)) (N (fl 0x39351d) (fl 0x37352d)))) (N (N (N (fl 0x391d1b) (fl 0x321816)) (N (fl 0x322a1a) (fl 0x352e26))) (N (N (fl 0x392d2b) (fl 0x2c2a1a)) (N (fl 0x39322a) e0))))))) (C 50 (C 41 (C 26 (C 52 (C 49 (C 38 (C 25 (C 37 (C 22 (C 19 (M 3 0x2705500446550021eb20021eaa0021e8e0061e72004007f) (W 0x254710024655002704d0021eb20021e4e)) (W 0x270590024659002544d0021eb20021e5a002001b)) (C 19 (W 0x27095002589500254710024a590021e960021e5600201a3) (M 5 0x84a7100258590025855004704d006544d00a4a4d00a1e8e00a1e4e004007f00200db0080093))) (C 37 (C 19 (W 0x25865002466500270590021eaa0021e6600200a7) (W 0x2544d002464d0022c4d0021eb20021e4e002003b002011b00201130020003)) (M 2 0x1589500254710044a65004466500158590034a590014a4d0041e960041e66002007f002003b001014f0030003))) (C 35 (C 37 (C 22 (M 2 0x270990024c71001586500154650044c4d0041e9a0041e5600300f7002003b) (W 0x15465001705900158590034c590024c550021e9a0021e5a00100f7001003b0010163002010f)) (W 0x270990024c950024a650024a59002544d0021e960021e72002005b002014b)) (W 0x2708d0024c7100258650024655002464d0021e8e0021e5a00201ab002004b00200e3))) (C 25 (C 21 (C 22 (C 19 (M 5 0x270b100462b100a62a900a629900670950041eb20061e8e00a1e7200201e70040047) (M 3 0x66271003704d003544d0014c4d0054a4d0021eb20041e9a0061e4e003007f001005b006009b)) (W 0x262b100262a9002705900262590024c590021e960021e5a0020163002009b)) (W 0x270990026255002585500246550022c550021eaa0021e5600200ab0020147002013f0020007)) (W 0x262650025865002546500262590021e9a0021e66002004700200c7002017b00200230020013))) (C 38 (C 28 (C 22 (C 56 (C 35 (W 0x268a90026865002684d0021eb20021e5600200f3) (W 0x268a9002688d00246650021e8e0021e560020067002009b)) (W 0x268a9002688d0026865002704d0021e960021e56002008b0020107)) (W 0x26895002686500170590026859001545900246590022c4d0011eb20011eaa0021e5a00201e3002016f002015b002001f)) (W 0x254710026865002684d0021e8e0021e7200200f300200df00200d7002002f0020027)) (W 0x268c50027099002689900268650024c4d0021e9a0021e5600201cf002006f002005f002004b002019b00200b7))) (C 25 (C 19 (C 22 (C 28 (C 35 (C 44 (W 0x2686900262690024c550021e960021e6a00200cf) (W 0x26269002586900258550021eb20021e6a0010067001005b00200cf)) (W 0x2688d0024c69002466900258550021e8e0021e6a002004700200cf)) (W 0x24a7100262690024c69002386900238550021e8e0021e6a00200d7002018f002003f0020187)) (W 0x246690026259002585900634590021e960021e5a00200cf002016b002016700200af0020137)) (M 2 0x3686900158690043869002704d004624d002544d0014c4d0034a4d004464d0042a4d0031eb20011e9a0041e4e001005f00200cf008012700401230040117004000b)) (W 0x258690025469001686500162650014a65002466500434650021e9a0021e6600100f30020177001017300200370020033002015f00201430020097))) (C 25 (C 35 (C 56 (C 44 (C 37 (C 19 (C 49 (W 0x268a5002526900254590024c550021ea60021e72) (W 0x268a900262a50026299002527100252690021ea60021e5a0020153)) (W 0x268a90025271002524d0024c4d0021ea60021e4e002000b0020007)) (W 0x254a500252950024c71002526900252550024a4d0021e960021e5a00201bf002006300201b7)) (W 0x262a5002589900258590025255002524d0021ea60021e6a00201d700201d3002007300200ef00200d7)) (W 0x670a500268a5001709900170590014c55002524d0021ea60011e5a00200ff002007b002007700201bb002019f0020197)) (W 0x258a5002708d004528d0025271002686900246550021e8e0021e5a002005300201af00200e700201a70020043002012b)) (W 0x2528d00252690026865008526500254590024c550021ea60021e6600201d700201bb00200c300200bf002017f002017b002011f))) (C 49 (C 22 (C 52 (C 19 (C 26 (C 35 (C 28 (C 41 (W 0x264b1002649500264650021e9a0021e560020103) (W 0x264a5002649500252550021ea60021e66002007b002006b)) (W 0x264710025271002646500264550021e960021e72002006b00200db)) (W 0x264b1002648d002466500246550021e8e0021e7200201eb0020057002004f0020043)) (W 0x2648d004646900258690015269001646500264550011ea60011e960021e6a00201cb00200d3002019300200cb002018b)) (W 0x270c90026471004644d002524d0024a4d0021eb20021e4e002006b0020133002009f0020017002011b002010b)) (W 0x868c900264a50026495002647100268650021eaa0021e6a002008f00201df00200fb00201b30020157002012f)) (W 0x26465006645900258590024a590021ea60021e5a00201ef002005700200bb00200b30020163002002b002013b002000f)) (W 0x864c500264b10026271002626900262590021ea60021e560020087002008300201db00201c700201c300200eb002018300200a3)))
+def cp_27_2 : CertItem := CI (some (BV 0xe00000c00000c00000a00000c00000a00000a00000800000c00000a00000a00000800000a00000800000800000600000c00000a00000a00000800000a00000800000800000600000a00000800000800000600000800000600000600000400000c00000a00000a00000800000a00000800000800000600000a00000800000800000600000800000600000600000400000a000008000008000006000008000006000006000004000008000006000006000004000006000004000004000002 0x9000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009 512 576)) 0x100010117 0x8000000000000000 (N (N (N (N (N (N (N (N (N (fl 0xa0604) (fl 0x14130b)) (N (fl 0xe0706) (fl 0x332322))) (N (N (fl 0xd0a06) (fl 0x242212)) (N (fl 0x271307) e0))) (N (N (N (fl 0x22120a) (fl 0x251d0d)) (N (fl 0x261506) (fl 0x392923))) (N (N (fl 0x220804) (fl 0x191715)) (N (fl 0x220e0a) e0)))) (N (N (N (N (fl 0x220a06) (fl 0x150e0d)) (N (fl 0x2a0a06) (fl 0x333122))) (N (N (fl 0xc0604) (fl 0x311713)) (N (fl 0x1a0b0a) e0))) (N (N (N (fl 0x311913) (fl 0x221412)) (N (fl 0xc0b07) (fl 0x312a29))) (N (N (fl 0x161204) (fl 0x311a19)) (N (fl 0x2d290a) e0))))) (N (N (N (N (N (fl 0x130b04) (fl 0x231b0b)) (N (fl 0x120806) (fl 0x352522))) (N (N (fl 0x19130b) (fl 0x311413)) (N (fl 0x242307) e0))) (N (N (N (fl 0x151312) (fl 0x161312)) (N (fl 0x2d2506) (fl 0x312725))) (N (N (fl 0x140b04) (fl 0x311d15)) (N (fl 0x2a190a) e0)))) (N (N (N (N (fl 0x250d07) (fl 0x16150d)) (N (fl 0x220e06) (fl 0x2d2523))) (N (N (fl 0x140704) (fl 0x272313)) (N (fl 0x290c0a) e0))) (N (N (N (fl 0x292523) (fl 0x221612)) (N (fl 0x270d07) e0)) (N (N (fl 0x221404) (fl 0x323119)) (N (fl 0x1b0d0b) e0)))))) (N (N (N (N (N (N (fl 0x130704) (fl 0x1a190b)) (N (fl 0x260706) (fl 0x272522))) (N (N (fl 0x151307) (fl 0x393112)) (N (fl 0x271507) e0))) (N (N (N (fl 0x23130b) (fl 0x35250d)) (N (fl 0x242206) (fl 0x393123))) (N (N (fl 0x1a0a04) (fl 0x1b1915)) (N (fl 0x2a120a) e0)))) (N (N (N (N (fl 0x251506) (fl 0x150f0d)) (N (fl 0x260d06) (fl 0x292423))) (N (N (fl 0x240604) (fl 0x391913)) (N (fl 0xd0c0a) e0))) (N (N (N (fl 0x312322) (fl 0x1d1512)) (N (fl 0x2b0b07) (fl 0x333129))) (N (N (fl 0x171304) (fl 0x311d19)) (N (fl 0x190c0b) e0))))) (N (N (N (N (N (fl 0xd0706) (fl 0x33230b)) (N (fl 0xc0a06) (fl 0x2d2922))) (N (N (fl 0x312212) (fl 0x331513)) (N (fl 0x2d2507) e0))) (N (N (N (fl 0x311512) (fl 0x321312)) (N (fl 0x130807) (fl 0x392925))) (N (N (fl 0x120c04) (fl 0x323115)) (N (fl 0x24220a) e0)))) (N (N (N (N (fl 0x190b0a) (fl 0x1a190d)) (N (fl 0x261206) (fl 0x312723))) (N (N (fl 0xa0804) (fl 0x393113)) (N (fl 0x2a0d0a) e0))) (N (N (N (fl 0x70604) (fl 0x321912)) (N (fl 0x230f07) e0)) (N (N (fl 0x322204) (fl 0x272322)) (N (fl 0x130f0b) e0))))))) (N (N (N (N (N (N (N (fl 0x220604) (fl 0x2b130b)) (N (fl 0x160706) (fl 0x292422))) (N (N (fl 0x252206) (fl 0x2a2212)) (N (fl 0x161507) e0))) (N (N (N (fl 0x190d0b) (fl 0x26250d)) (N (fl 0x221606) (fl 0x323123))) (N (N (fl 0xe0a04) (fl 0x311715)) (N (fl 0x14120a) e0)))) (N (N (N (N (fl 0x250d06) (fl 0x250e0d)) (N (fl 0x160d06) (fl 0x393122))) (N (N (fl 0x140604) (fl 0x1d1913)) (N (fl 0x2a0b0a) e0))) (N (N (N (fl 0x252322) (fl 0x171512)) (N (fl 0x1b0b07) (fl 0x312d29))) (N (N (fl 0x241204) (fl 0x311b19)) (N (fl 0xd0c0b) e0))))) (N (N (N (N (N (fl 0x221204) (fl 0x24230b)) (N (fl 0x220806) (fl 0x312622))) (N (N (fl 0x19150d) (fl 0x1b1513)) (N (fl 0x332307) e0))) (N (N (N (fl 0x311312) (fl 0x1a1312)) (N (fl 0xb0807) (fl 0x2b2925))) (N (N (fl 0x240b04) (fl 0x272515)) (N (fl 0x221a0a) e0)))) (N (N (N (N (fl 0x251507) (fl 0x2d150d)) (N (fl 0x141206) (fl 0x352523))) (N (N (fl 0x240704) (fl 0x323113)) (N (fl 0x1a0d0a) e0))) (N (N (N (fl 0x312923) (fl 0x1b1912)) (N (fl 0x130f07) e0)) (N (N (fl 0x262204) (fl 0x353119)) (N (fl 0x2b0d0b) e0)))))) (N (N (N (N (N (N (fl 0x120a04) (fl 0x2b190b)) (N (fl 0xa0806) (fl 0x2d2522))) (N (N (fl 0x19120a) (fl 0x191413)) (N (fl 0x231707) e0))) (N (N (N (fl 0x25150d) (fl 0x2b290d)) (N (fl 0x322206) (fl 0x312625))) (N (N (fl 0x2a0a04) (fl 0x391915)) (N (fl 0x1b190a) e0)))) (N (N (N (N (fl 0x230b07) (fl 0x250f0d)) (N (fl 0x120e06) (fl 0x262523))) (N (N (fl 0xc0704) (fl 0x311b13)) (N (fl 0x190c0a) e0))) (N (N (N (fl 0x312522) (fl 0x351512)) (N (fl 0x170d07) e0)) (N (N (fl 0x241304) (fl 0x2b2919)) (N (fl 0x290c0b) e0))))) (N (N (N (N (N (fl 0x250706) (fl 0x2d290b)) (N (fl 0x1a0a06) (fl 0x392922))) (N (N (fl 0x312515) (fl 0x191713)) (N (fl 0xe0b0a) e0))) (N (N (N (fl 0x191513) (fl 0x151412)) (N (fl 0x230807) (fl 0x333125))) (N (N (fl 0x220c04) (fl 0x393115)) (N (fl 0x32220a) e0)))) (N (N (N (N (fl 0x190d0a) (fl 0x2d190d)) (N (fl 0x171506) (fl 0x2d2923))) (N (N (fl 0x120804) (fl 0x251615)) (N (fl 0x120e0a) e0))) (N (N (N (fl 0x131204) (fl 0x221a12)) (N (fl 0x141307) e0)) (N (N (fl 0x2b2304) (fl 0x2b2322)) (N (fl 0x230f0b) e0)))))))) (N (N (N (N (N (N (N (N (fl 0x120604) (fl 0x17130b)) (N (fl 0xf0706) (fl 0x252422))) (N (N (fl 0x151206) (fl 0x262212)) (N (fl 0x331307) e0))) (N (N (N (fl 0x29190a) (fl 0x291d0d)) (N (fl 0x351506) (fl 0x312b23))) (N (N (fl 0x230804) (fl 0x251715)) (N (fl 0x290e0a) e0)))) (N (N (N (N (fl 0x150d06) (fl 0x190e0d)) (N (fl 0xf0d06) (fl 0x353122))) (N (N (fl 0xe0604) (fl 0x1a1913)) (N (fl 0x1b0b0a) e0))) (N (N (N (fl 0x311915) (fl 0x311412)) (N (fl 0x170b07) (fl 0x312b29))) (N (N (fl 0x1a1204) (fl 0x291b19)) (N (fl 0x39290a) e0))))) (N (N (N (N (N (fl 0x230b04) (fl 0x291b0b)) (N (fl 0x150806) (fl 0x292622))) (N (N (fl 0x29230b) (fl 0x161513)) (N (fl 0x2b2307) e0))) (N (N (N (fl 0x191312) (fl 0x171312)) (N (fl 0x352506) (fl 0x2a2925))) (N (N (fl 0x1b0b04) (fl 0x262515)) (N (fl 0x39190a) e0)))) (N (N (N (N (fl 0x231307) (fl 0x17150d)) (N (fl 0x250e06) (fl 0x332523))) (N (N (fl 0x170704) (fl 0x2b2313)) (N (fl 0xf0d0a) e0))) (N (N (N (fl 0x312523) (fl 0x311612)) (N (fl 0x2d0d07) e0)) (N (N (fl 0x231404) (fl 0x333119)) (N (fl 0x1d0d0b) e0)))))) (N (N (N (N (N (N (fl 0x230704) (fl 0x1d190b)) (N (fl 0x270706) (fl 0x2a2522))) (N (N (fl 0x252307) (fl 0x151413)) (N (fl 0x351507) e0))) (N (N (N (fl 0x29190b) (fl 0x2a290d)) (N (fl 0x2a2206) (fl 0x292625))) (N (N (fl 0x240a04) (fl 0x351915)) (N (fl 0x32120a) e0)))) (N (N (N (N (fl 0x130b07) (fl 0x190f0d)) (N (fl 0x2d0d06) (fl 0x312423))) (N (N (fl 0x260604) (fl 0x231b13)) (N (fl 0x120c0a) e0))) (N (N (N (fl 0x292522) (fl 0x321512)) (N (fl 0xe0d07) (fl 0x353129))) (N (N (fl 0x1b1304) (fl 0x2a2919)) (N (fl 0x230c0b) e0))))) (N (N (N (N (N (fl 0x150706) (fl 0x2a290b)) (N (fl 0x160a06) (fl 0x322922))) (N (N (fl 0x312313) (fl 0x351513)) (N (fl 0x352507) e0))) (N (N (N (fl 0x311912) (fl 0x331312)) (N (fl 0x150807) (fl 0x312d25))) (N (N (fl 0x130c04) (fl 0x333115)) (N (fl 0x26220a) e0)))) (N (N (N (N (fl 0x290b0a) (fl 0x1b190d)) (N (fl 0x321206) (fl 0x2a2923))) (N (N (fl 0xb0804) (fl 0x191615)) (N (fl 0x2d0d0a) e0))) (N (N (N (fl 0xb0a04) (fl 0x391912)) (N (fl 0x250f07) e0)) (N (N (fl 0x272304) (fl 0x2a2322)) (N (fl 0x190f0b) e0))))))) (N (N (N (N (N (N (N (fl 0xb0704) (fl 0x33130b)) (N (fl 0x170706) (fl 0x312422))) (N (N (fl 0xd0b07) (fl 0x353112)) (N (fl 0x1d1507) e0))) (N (N (N (fl 0x290d0b) (fl 0x27250d)) (N (fl 0x251606) (fl 0x353123))) (N (N (fl 0x140a04) (fl 0x1a1915)) (N (fl 0x16120a) e0)))) (N (N (N (N (fl 0x221206) (fl 0x290e0d)) (N (fl 0x1d0d06) (fl 0x252423))) (N (N (fl 0x160604) (fl 0x331913)) (N (fl 0x2b0b0a) e0))) (N (N (N (fl 0x292322) (fl 0x1a1512)) (N (fl 0x270b07) (fl 0x323129))) (N (N (fl 0x321204) (fl 0x291d19)) (N (fl 0x130c0b) e0))))) (N (N (N (N (N (fl 0x231304) (fl 0x27230b)) (N (fl 0x250806) (fl 0x2b2922))) (N (N (fl 0x29250d) (fl 0x1d1513)) (N (fl 0x262507) e0))) (N (N (N (fl 0x191512) (fl 0x1b1312)) (N (fl 0xd0807) (fl 0x352925))) (N (N (fl 0x2b0b04) (fl 0x2d2515)) (N (fl 0x291a0a) e0)))) (N (N (N (N (fl 0xd0b0a) (fl 0x35150d)) (N (fl 0x1a1206) (fl 0x292723))) (N (N (fl 0x270704) (fl 0x353113)) (N (fl 0x1d0d0a) e0))) (N (N (N (fl 0x312925) (fl 0x1d1912)) (N (fl 0x150f07) e0)) (N (N (fl 0x2a2204) (fl 0x262322)) (N (fl 0x2d0d0b) e0)))))) (N (N (N (N (N (N (fl 0x220a04) (fl 0x39190b)) (N (fl 0xd0806) (fl 0x322522))) (N (N (fl 0x29220a) (fl 0x231413)) (N (fl 0x251707) e0))) (N (N (N (fl 0x29190d) (fl 0x39290d)) (N (fl 0x272506) (fl 0x292725))) (N (N (fl 0xf0b04) (fl 0x251d15)) (N (fl 0x1d190a) e0)))) (N (N (N (N (fl 0x150d07) (fl 0x290f0d)) (N (fl 0x150e06) (fl 0x2b2523))) (N (N (fl 0xf0704) (fl 0x242313)) (N (fl 0x220c0a) e0))) (N (N (N (fl 0x312922) (fl 0x191612)) (N (fl 0x1d0d07) e0)) (N (N (fl 0x331304) (fl 0x2d2919)) (N (fl 0xe0d0b) e0))))) (N (N (N (N (N (fl 0x120a06) (fl 0x39290b)) (N (fl 0x260a06) (fl 0x312a22))) (N (N (fl 0x312919) (fl 0x231713)) (N (fl 0xf0b0a) e0))) (N (N (N (fl 0x311513) (fl 0x191412)) (N (fl 0x250807) (fl 0x393125))) (N (N (fl 0x230c04) (fl 0x291a19)) (N (fl 0x2b290a) e0)))) (N (N (N (N (fl 0x290d0a) (fl 0x39190d)) (N (fl 0x1d1506) (fl 0x332923))) (N (N (fl 0x130804) (fl 0x311615)) (N (fl 0x190e0a) e0))) (N (N (N (fl 0x232204) (fl 0x311a12)) (N (fl 0x1b1307) e0)) (N (N (fl 0x332304) (fl 0x322322)) (N (fl 0x290f0b) e0))))))))) (C 12 (C 10 (C 6 (C 9 (C 5 (C 3 (C 36 (C 40 (C 24 (C 34 (C 20 (C 18 (C 38 (C 50 (C 33 (C 17 (C 48 (M 2 0x246650012c550024a4d00268390026235002702d0021eb20021eaa0021ea60021e720021e6a0011e5a0011e560021e1e) (M 2 0x170d100170c500168c5002608d0016065002605900160550024a4d00260390026035002602d0021eb20021eaa0021ea60021e720021e6a0011e660011e560021e1e)) (M 2 0x2684500258450025445002384500234450012c450012c390026235002702d001221d0021ea60021e960021e8e0061e460011e3a0011e1e00204ff00204e700204c7)) (M 3 0x1629500270850026885003588500354850034271003426900142650034259003424d002622d003421d0091e860021e660031e560031e3a0033e360013e2e001064b0010647003063f004013300205070030503)) (M 2 0x170c900268c500264b100264a5002649500264710016469002646500264590026455002644d0017045002642d002641d0021eaa0021e8e0011e6a0051e460021e3a0025e360060643)) (M 4 0x464a900368a50047099004629900458990036095004608d00168850044c710044c69003606500142650044c590044c550044c4d0044235004422d0044c1d00c1e9a00c1e460041e3a001063f001062b)) (C 17 (C 33 (M 2 0x168490026249002544900252490014c490024a49002384900232490022a4900264390016835002702d0021eb20011e9a0021e8e0061e4a0015e360021e1e002055b00205430020523) (M 2 0x242590014c4d00168490025849002544900252490014c490024a490024249002384900232490022a490024235002422d002421d0061e860061e4a0021e3a001056f002056b002055b0010523)) (M 2 0x1684500252450024c450014a450024645002384500424450016835002222d002221d0021eb20021eaa0011e960061e460015e3a0011e3a0011e3600604c300204b700204b300600ab00204af00204ab00204a700204a3))) (C 18 (C 17 (C 33 (M 2 0x158550017051002645100262510015851002545100252510023451002284d0022835002322d002681d0021e9a0021e960021e8e0061e520021e3a00105bb00205a3002058b001057f) (M 2 0x242590014c5500164510025851002545100252510014c510024651002425100234510023251002284d0024235002422d002421d0061e860061e520021e3a00105b700205b300205a3001057f)) (M 2 0x27045002644500258450024a45002344500228390022235002221d0021eaa0011ea60021e9a0011e860061e460021e2e001050b002050300204e300204db00204d700600b300204d300204cf00204cb00204bb)) (W 0x1425100162490015849001544900152490014c490014a4900132490012835001702d001241d0011e8e0021e860031e4a0011e3a0010537001053300300bf001052f001052b0010527001051700300a3))) (C 33 (C 18 (C 48 (C 17 (M 2 0x262990027089001588900252890024a89002446500244590024455001585100254510024651002444d00144390026835002642d0061e8a0021e720021e6a0011e520013e3a0021e1e) (M 2 0x244550014a4d00168450025845002544500252450024c450014a450024445002384500234450022c450027035002442d002441d0061e8a0061e460021e3a00104db00204d700204cf00104bb)) (W 0x1588900152890014471001446900144650014459001445500160450014a4500144450016039001602d001441d0031e8a0021e520011e4e0011e360010693001068f002068b00106870010673001065700105b7)) (M 2 0x27049002584900252490024a490013849002324900124390013835002442d002241d0061e8a0061e4a0011e3a0011e36006013700205670020563002055f0020557002053f00205370020533002051f00204b300204a300200a3)) (W 0x1588900170850016885002448500142590014455001465100144510013251001424d00342450014235001422d001421d0031e860011e720011e6a0011e4a0011e3a001060300405ff00300d300105fb00105f700105f300105ef002055f))) (C 18 (C 17 (C 33 (C 20 (C 34 (M 2 0x26861002646100262610024a61002466100230590023055001304d0027035001522d001302d0014c1d001261d0021eb20021eaa0011ea60011e9a0061e620021e3a00205d300205cb00205c3) (M 2 0x1386900138650013465002586100252610024c610024a61002466100244610014459001305900144550013055001444d001304d0026235002442d002441d0061e8a0061e620021e3a002068700205eb00205e7)) (M 2 0x24a6100262510025851002545100252510024c510024651002284d0022835002302d001441d0051e8a0061e520015e3a0011e3a0011e1e002059b002059700600c70020593002058f00205830020577)) (M 2 0x1688500264850024271002586100254610024c61002466100642610023059002305500472510014251002304d0024235002422d002421d0061e860061e620021e3a002064b00205ff00205f700205ef00105eb00105cb00205c30010593)) (M 3 0x368610036461003584500352450034c450034a4500344450032c4500330390032235003222d0021eaa0051e8a0021e860091e460031e1e00105fb003050300304fb00304f700304f300900b700304ef00304eb00304df00900af00304bf)) (M 2 0x2626100268490025849002544900252490024a49001464900142490022a4900224390023035002242d0011e8a0051e860061e4a0021e1e0020563001055f00205570020553002054f00600c3002054b0020547002053b00600bb002051b00600a7))) (C 34 (C 33 (C 48 (C 24 (C 18 (C 20 (M 4 0x258a900258a500254a500468a100464a100462a100250990024c95002508d0024a8d00450590045055004504d0023845004344500250350023835004702d001221d00c1ea20041e660051e460033e3a0011e3a0031e1e) (M 2 0x14a590025055002645100162510025451002525100250510014a51002465100234510023251002284d0025035002502d0024c1d0061ea20061e520021e3a00204db00104d700204d300104cb)) (M 2 0x250590025055004504d0025849002524900250490024c490024a4900246490023849002324900324450025035002502d002241d0061ea20061e4a0021e3a00205370020533001052b001051700204b300104af)) (M 2 0x262610024c610024a6100246610025055006304500230390023035002302d0061ea20061e620021e1e00205df00205db00205d700205cf00205c700805bf001059b002059700205830010553002054f00100bb002051b)) (M 2 0x860a100260990026095002608d00138690025065006604500250390025035002502d0061ea20011e720011e6a0021e560021e4e0021e1e00206d700206d300806cf00206cb00206c700206c3006013f00405bb002058b0060573)) (M 3 0x378d50035099003688500264850034271003426900342650034259003505500650510034251003504d0035049001424900942450034235003422d003421d0091e860051e620041e4a0031e3a003063b00c063700900df0030633003062f0030627003060b00305d7001054f)) (M 3 0x362a1002688900650890034a890034471003446900344650035059003445500350510014451003444d00944490035035003442d003281d0091e8a0011e520081e460031e3a003068300c067f00900eb003067b0030677003066f003065300900cf00905db00104db))) (C 20 (C 33 (C 34 (C 17 (C 18 (C 24 (C 40 (M 2 0x27091001649100254910025291002488d00248650014a5900148590024855002484d002622d002681d0061e920021e720021e6a0021e3a0023e3600106bb00206b700206a3001069b) (M 2 0x26291001488d002486500146590025055002484d0024835002502d001481d0061e920021e720021e6a0011e5a0021e3a0013e1e00206b300206af00600ef00206ab00206a7002069f0020697)) (M 2 0x262910013465002546100252610024c610024a610024861002466100230590023055001484d001304d00248390024835002481d0061e920061e620021e2e00206bf00205eb00205e700205df00205cf00105c700105bf)) (M 2 0x25491002488d00448690024855002484d00270490026249002584900252490024a4900248490023849002324900230490024835002502d002241d0061e920061e4a0021e3a00106bb00206af002069f001054f00300c30020543)) (M 3 0x35091003488d003486900348650034861006484d0012a4d003484900364450065845003544500352450034c45003484500338450022c45005244500348390034835003222d0091e920091e460031e1e00300ef00306970030513003050f00304f300204df00104bf00104a7)) (M 2 0x2708900262890025289002447100248690024c61002486100244590024455001324d0064449002484500230390024835002441d0061e8a0011e660011e4e0041e460021e2e002066b008066700600e70020663002065f00600e3002065b002064f)) (M 2 0x170c9001649100170850025485002488500242710024269002486500248610014261002425900242550014849002424900248390024235002421d0061e860031e620031e4a0021e2e0020623002061f00600db002061b002061700600d70020613002060700600cb004050700204c3)) (W 0x170510016451001625100248510014651001345100132510033051001284d0032849003284500148390014835001481d0031e920031e520011e2e00106a7001065f00200e30030623003013b00105af00105ab00105a7004059f0040587004057b))) (C 18 (C 34 (C 33 (C 17 (C 36 (C 40 (C 20 (M 6 0x660650016061003586100654610014a610054661001465900358550054a4d0053839001343900360350032a35005622d001262d006641d007700d006680d006600d006520d0064c0d005340d0052c0d0125e0e0123e0e0061e0e00105e300105d3) (M 2 0x2585100252510024a51002465100228390022835002262d002621d002700d002680d002640d002540d0024c0d002280d0065e0e0063e0e0021e0e00205a300100c70020593002058f002058b001057f0010577)) (M 2 0x262a1002509900250710025069002505900250550024651002504d00228390025035002642d002661d002700d002680d004600d002500d0024a0d002320d002280d0065e0e0063e0e0021e0e00106c7001013f00205df00105db00205d7)) (C 20 (M 2 0x264910024871002486900248650024a6100246610024855002484d00248390024835002662d002621d002700d002680d004600d001520d001500d002480d002300d0022c0d0065e0e0063e0e0021e0e00206b700206ab00106a7002069f) (W 0x34851001484d00128390012835001462d001621d001700d001680d001640d001480d001340d001280d0035e0e0033e0e0011e0e00106af00106ab00106a7003013b00105af00105ab00105a7001059f0020597001058f0010587001057b))) (M 3 0x358450035645003544500350450034e450034c450034845001503900248390032235003700d003680d003640d002520d004500d0034a0d003480d003340d0032c0d003220d0095e0e0093e0e0031e0e00106a700304ef00900b300604bf00301cf00301cb00301c700301c300301b3003017b)) (W 0x36085002508500142710014269001586100150610014261001425900142510014235002700d001680d001640d001540d0014c0d001420d001320d001280d0011e3a0035e0e0033e0e0020607001057b00401f300301ef00101eb00101e3003002b00101bb0010183)) (M 2 0x66089001588900244710024a6100244610044455002445100134390015835002700d002680d002620d002520d00a440d001340d001320d002280d006220d0065e0e0063e0e0021e0e0060653006064f002058300801ff00201fb00201f700600ff00801e700201bf0020187)) (W 0x15849001524900350490014a49003484900124390013835002740d0026c0d001600d001540d0014c0d003420d001320d0012a0d004240d0035e0e0033e0e0011e0e0010573001056b0010537003051b002051700101df00401db003002f00101d700101d300300fb00101b7))) (C 17 (C 20 (C 3 (C 36 (C 33 (C 40 (C 34 (C 18 (M 6 0x358a900660650064a6100260590064655004304d00634390066035003542d003522d006621d006701500668150066415003581500352150064c15002381500430150042c1500226150125e160123e160061e1600405d3) (M 2 0x2544900252490024a49002464900224390022a35002242d002621d00270150026815002641500258150024c1500224150065e160063e160021e16002055b00100c3002054b00205470010543001053b0020523)) (M 6 0x55889006447100644650054a610064461008445d006445900152550014a550044455005444d001344d0014439005343900168350056235006442d006701500568150066415001581500552150064415006301500e24150061e1e0125e160123e16004068700606730060657001056b002056700100c3)) (C 18 (C 24 (M 2 0x25069002506500250550024a4d00250390026035002502d002621d00270150016815002641500160150025015002461500238150022c150065e160063e160021e1600106d700206c7002067b0020677002066f) (M 2 0x146550014455002304d0023039002502d002621d0027015002681500264150025015002441500230150022c150065e160063e160021e16002066f0010653006013f00205df00205db00205d700205cf00205c700205bf)) (M 3 0x262a1003505500460490035849003524900350490034c490014a4900346490033849003324900350390036035003502d001621d0024a1d00370150036815007641500350150014415003301500324150095e160093e160031e1600105c70030567002055700200c3003053b003051f))) (W 0x14269001426100142490015439001422d00170150016815001641500158150014c15008421500132150012c150035e160033e160011e16003062b003062700305ef001054b001051b001029b00102970010293001028b0010263001022b)) (W 0x1487100248690014865001485900130490014839001262d00164150016215001521500748150014615001301500124150035e160033e160011e1600106ab003069b0020697003065b001055300102a700102a3001029f003010b001028f0010267001022f)) (M 2 0x2546900256650015861002643900466150026215002521500138150013015002700d002680d006600d004500d0024c0d002300d0022c0d0100a0d0065e0e0063e0e0021e0e00105df00105cf006022f0060187006017f00201570020153006000b002014f002014b00201470020143)) (W 0x15451001505100144510012839001342d00170150016415001621500158150014c15001321500b281500126150030a0d0035e160033e160011e1600106770010653003057f00305770030527003028b001028700102830030053001027f001027b001025f0040227)) (M 2 0x254450025045002444500150390014439002222d00270150026815002641500252150024c15005481500238150022c1500e22150065e160063e160021e16001067b002065300604e700604df00204af00404a300102a300202770070273006004f002026f0060107002026b002025b00202230060007))) (C 3 (C 24 (C 33 (C 17 (C 40 (C 5 (C 36 (C 20 (C 18 (M 4 0x460a900444650014a5900244590045255004444d00358390012c390047235004702d004682500464250026225006602500158250034a250044625004382500434250044c1d00c5e2600c3e260041e26002068b) (M 2 0x252490024c490024a4900246490022a4900224390026235002702d00268250026425002602500258250015425001442500238250022425002601d0065e260063e260021e26001056700205570020543002051f)) (M 4 0x2446500462510045851004545100452510044c5100446510023451004284d002443900228390046035002702d002322d00170250046825004642500360250044a25004442500428250022425004441d00c5e2600c3e260041e2600105bb004058b004052f002052b0040527)) (C 34 (M 2 0x1488d00248710024869002486500146590024855002484d0025249002484900248390026235002702d0026825002642500260250025425002482500228250022425001481d001281d0065e260063e260021e2600206b700206a300205a70010587) (M 2 0x244650024455002444d006444900244390026235002702500248250024425001382500234250012825002441d0021e2e0065e260063e26002066b008066700600e70020663002065f002065b002064f00205ab001059f0020587))) (M 5 0x356490054c490055439005682500a6025008442500526250057215005701500564150036215002601500558150044615001441500538150052c15019121500f5e1600f3e160051e160010657002056b005055700f026700f025f0050243005023f005023b00502370050233005021b)) (M 3 0x3506d0035059001505500552510035051003504d0035049003503900368250036425003622500850250034a2500346250033825002342500424250022a1d001241d00912150095e260093e260031e2600606c3003069f00300eb00600e3001052b00303c700303c300303bf00303af00c03870030363)) (W 0x25a4500154450014c45001484500244450014439001662500164250014a2500248250014625001382500134250072225001221d0035e260033e260011e26001050f00204ff00304cf00204ab00104a700103c700103c300103af00103970010393001038f001038b001037b0010357003003f)) (M 2 0x660850024275004426d00248510024251002284d00242490022c3900270250046825002642500258250025425002382500234250022a250042425002421d0065e260063e260021e26001061300205f700105f300300cb00803bb006011f00203b700203b300203ab00600830020383002035f0060043)) (W 0x14c610014a610014861001466100144610013039001642500162250015425001482500930250012a250012625001441d00312150035e260033e260011e26001066300305c30010597002058f0020547001053b00303ab00103a700103a30030087001039f001039b003011b004037f001035b)) (M 2 0x2605500258510024c510024839002642500460250065025002482500238250063025002720d002700d002680d002620d002540d0014a0d001480d002340d0022c0d00a120d0065e0e0063e0e0021e0e00105a700601bf00601b7008019b0020197006001f0080193002018f006001b002018b00201730060003))) (C 34 (C 18 (C 5 (C 36 (C 20 (C 3 (C 9 (C 40 (C 33 (C 24 (M 2 0x146690025459002325500252450024c450014645001344500260390026035002642d002681d00270190026219002601900258190024a19002381900226190065e1a0063e1a0021e1a) (M 2 0x2546100252610024c61002465900260390023035002302d002641d002701900168190026219001601900258190024a19002301900226190065e1a0063e1a0021e1a00105eb00205c300204ef00204eb00204df)) (M 2 0x25485002427100242690024c610024261002425d00242590024255002424d00264390024235002322d00270190026819002621900258190024219002301900422190021e1e0065e1a0063e1a002063f002062b001060f00101330010503)) (C 24 (M 2 0x264a10025071002466500250590025055002504d00250450024c4500268390025035002502d0026c1d00270190026219004601900250190014a190014219002341900222190065e1a0063e1a0021e1a00206c30020633002062f0010627) (W 0x164610014c61001505900230450013035001302d001621d001701900168190015019001421900130190012a190011e3a0035e1a0033e1a0010627001060b003013f00105df00105db00105d700105cf00105c700305bf00104bf))) (C 17 (C 24 (C 33 (C 40 (M 2 0x14659001524d0014c4d0015235002322d00268250026425002602500254250014a250023825002601d00270190026219002601900258190014a19001461900234190022a190065e1a0063e1a0021e1a) (M 2 0x250590024a25002462500234250022a250024c1d0016419002621900160190025019002381900226190065e1a0063e1a0021e1a00206d700106d300206c300203c700203c300203bf00203af00203870020363)) (M 2 0x2424d0024c390025825002542500234250022a250022c1d002701900164190016019002421900238190065e1a0063e1a0021e1a00206470010643002063f00203bb006011f00203b700203b300203ab0020383002035f)) (W 0x14c6100164390015825001462500342250012a2500126250012c1d0016219001601900154190014a1900130190035e1a0033e1a0011e1a00105eb00105c300103a700403a30030087001039f001039b001037f001035b)) (W 0x14c450012c3900168250016425001602500154250014a2500138250013425001601d001701900160190015019001461900122190035e1a0033e1a0011e1a00103c300103af001039700103930030083003011b001038f001038b001037b0010357))) (M 3 0x5506d0016461003586100332350036219007601900350190033819003700d0046c0d002680d002640d001600d003540d0034a0d003340d005300d0032a0d0150c0d0095e0e0093e0e0031e0e00106d7003019b0090183009017b0060173003016f003016b00301670030163003015f003015b)) (M 3 0x142650035c510035851003545100352510034a510012835002502d001322d0022825003701900364190036219006501900342190033419018281900326190090c0d0095e1a0093e1a0031e1a009058b009058300904cb00303b300103af002038300303170030313003030f003030b00302ef00c02b7)) (M 2 0x6609100650910064885002487900248650024861002484d00248450012a35002522d002482500270190026419002621900254190024619002381900234190012a1900122190040c0d0065e1a0063e1a0021e1a003011b001037f00803370080333008032f002031f006006b00202f700602bf002016f)) (M 2 0x150710045061002522d002681d0026219002601900254190023419006701500264150026015002581500246150013815001321500226150120c150065e160063e160021e16001013f00105c3006022b0060223006021b00202170020213006003b002020f002020b00600370020207002020300600f3)) (M 4 0x4524900450490074e490014a490044249002542d002502d0034a25004242500470190046819004621900458190044619007421900438190042a19028241900c0c1500c5e1a00c3e1a0041e1a001062f00c054300c053b00404ab00804a700103bf004038700c031f0040307004030300402ff00c011300402fb00402eb01002b300c0013)) (M 6 0x1260890055289006446900644650034c4d00f4445003303500144250032a25006701900668190096619006621900658190064a190454419002381900430190032a1900326190125e1a0123e1a0061e1a012066f01205f3004039f003037b006035b018032b006032701201170060323006031b0120313012006700602f300602bb01202170120017))) (C 24 (C 34 (C 9 (C 6 (C 18 (C 40 (C 3 (C 5 (C 36 (C 33 (C 48 (C 20 (M 2 0x2464d0024c450024a45002384500170350015235001642d001542d00170290026829001642900262290025829001522900232290022c290022a1d0065e2a0063e2a0021e2a) (W 0x154510014c510014a5100146510012835001642d0017029001682900162290015829001522900128290012629001281d0035e2a0033e2a0011e2a00104d300104cf00104cb)) (M 2 0x24c690022c55002604d002544500252450024a4500260390026035002602d00268290026229002602900258290024629001382900232290012829002601d0065e2a0063e2a0021e2a00205bb00205b700105a3)) (M 2 0x158850014c85002427100242690024265002425900254510024251002424d002643900142350012a35002702d00268290026229002602900158290014c29002422900228290022229001601d001421d0065e2a0063e2a0021e2a001063f002060f001050b002050700104e3)) (C 20 (M 8 0xe609100748710014869008486500848590054855008484d001564500854450034845001643900734390084835007642d001522d0087029016682900862290084829008462900138290082229008481d0185e2a0183e2a0081e2a008069b008061b0070617008061300204e700104e3) (M 2 0x45c5100254510022835002642d0027029002622900648290014629001422900228290022229002281d0021e3a0065e2a0063e2a002062300206170010607006013b00205af00205ab00205a7002059f0020587002057b00204cf00204bb))) (C 17 (C 20 (C 33 (C 36 (M 2 0x14655001544d0014a4d00154390012a35002342d00268290026229002602900252290014c290023829002601d00270150026415002601500258150014c15001461500132150022c150065e160063e160021e16) (W 0x1542d00162290016029001482900132290012c2900170150016415001601500152150014615001381500126150035e160033e160011e16001069b00102a700102a3001029f001028f0010267001022f)) (W 0x1424d0015439001342d001422900138290016815001641500158150014c15001421500132150012c150035e160033e160011e16001064b002062b001029b0010297003010b0010293001028b0010263001022b)) (W 0x15439001342d0014629001282900170150016415001621500158150014c150013215004281500126150035e160033e160011e16003057f0010297002028b001028700102830030053001027f001027b001025f0010227)) (W 0x1343900152290014c2900122290017015001681500164150015815001461500138150012c1500522150035e160033e160011e1600304e7003028f00102770010273003004f001026f0030107001026b001025b0010223))) (M 2 0x160910016071002485d00158510024c510022a350026429002622900260290015829001482900138290012829002740d002700d003680d002600d002520d002480d002320d0022c0d002280d008140d0060a0d0065e0e0063e0e0021e0e00201eb00401bb00601b300201af00201ab00201a700201a3002019f0080177)) (M 4 0xc60a100c50910095085008506d0025065004505900750550045051002504500450350046829004642900462290044c2900446290043829004262900822290032815008140d00c5e2a00c3e2a0041e2a010043f010043b00d0437004042700403ff00c03db0040283002026f003022b00401af)) (M 2 0x26249004564900252490024c490024a490012a3500270290026829002582900246290044229002382900232290162429002481d00224150065e2a0063e2a0021e2a006055b006052b00604af0060427002040f002040b0020407002040300203f300203cf002010b001028f00102670060023)) (M 2 0x168950014a55001465500252450024235001682900560290024229002322900374190027019002641900262190025819001461900142190023819002221901614190065e1a0063e1a0021e1a00104c700104c300603ff00602f700602ef00202d300202cf00202cb00202c7006005700202c300202ab0060207006000f)) (M 4 0x1705100358510044c51003702900462290056029004482900238290022c2900c242900474250046825004642500460250014a250034825004462500c422500238250022825004262500822250042a1d00c141900c121500c5e2600c3e260041e26003069b00205870040357004034f010034b00c0077010034700c0343010033f010033b00c00f7)) (M 2 0x16295001447100244590024455004545100244450014a350012235002702900162290025829002522901444290022829001262900122290061425002681d0024415001381500126150065e2a0063e2a0021e2a0060687006065f00605fb00204330060127002042f002042b0020423006009300203fb00803d7006005b002026f0060027)) (M 2 0x24269006606100252610024a610024861002466100248550063051006304500130350026829002642900262290024829002422900630290022c290022629006141900258150024c150013015004140d0065e2a0063e2a0021e2a0060423008041f002041b006009700804170080413006012300803f700603d3006007300102630020177))) (C 5 (C 36 (C 9 (C 10 (C 40 (C 20 (C 24 (C 6 (C 3 (C 34 (C 18 (C 17 (M 6 0x67085006688500254850024c7100242710014c5900658550014c4d002324d0032c4d006603900460350023835006643100662310066031004543100652310024c31004343100432310022c31004462d002342d0064a1d0125e320123e320061e32002060f) (M 2 0x2584500252450024c450024a45002464500234450026835002703100264310026231002543100242310022c310022231001602d001422d002221d0021e3a0065e320063e32001013300204fb00204e700204c7)) (M 8 0x6427100b60490025849006544900852490084c490084a490074649001424900832490026839006583900668350023835008703101364310086231002543100842310062a310082431008422d008241d0185e320183e320081e320080523001050300500ab00804af00804a700204a3)) (C 17 (C 18 (M 2 0x2447100244590024455002444d002683900270350026431002623100260310024a31002443100234310023231002442d002441d0065e320063e320021e320010673002065700100d300205fb00205f700105f3) (W 0x1584900132490012a490016839001383500164310016231001443100142310012431001442d001441d0035e320033e320011e3200105f700105ef003013700105670010563001055f0010557001053f001051f)) (M 2 0x2445900244550044449002544500252450024c450024a450024445005424500234450023839002583500268310066431006623100244310022231002442d002221d0065e320063e320021e32002065700105ff002051300204c700204ab))) (C 17 (C 18 (C 33 (C 34 (W 0x158550014a4d001383500164310016231001603100152310014c310013431001602d001461d001700d001680d001600d001540d001320d0012c0d0035e0e0033e0e0011e0e) (W 0x1583500162310016031001443100132310012c31001700d001680d001600d001520d0014a0d001340d0012a0d0035e0e0033e0e0011e0e001065700101ff00101fb00101f700101e700101bf0010187)) (W 0x142550015839001383500142310013431001680d001640d001540d0014c0d001420d001320d0012c0d0035e0e0033e0e0011e0e001064b002060f00101f300101ef00101eb00300ff00101e300101bb0010183)) (W 0x1583900138350014a310012431001700d001680d001620d001540d0014c0d001320d0012a0d004240d0035e0e0033e0e0011e0e003052300101ef00201e300101df00101db003002f00101d700101d300101b7001017f)) (W 0x1383900152310014c310012231001700d001680d001640d001540d0014a0d001340d0012c0d005220d0035e0e0033e0e0011e0e00304c700301e700101cf00101cb003002b00101c700101c300300fb00101b3001017b))) (M 4 0x4524500446450066c310046431004603100442310042a31004322d002701900468190046219006601900454190014a1900c4419003421900434190042619008181900c0c0d00c5e1a00c3e1a0041e1a002064b003050700c02eb00402e701002e300402df00402db00402d701002af)) (M 3 0x154a5003426d00154610034c610034a6100346610024461003426100630450036831003643100362310034431003423100f30310032c310032a31002522d001302d0091819005300d0095e320093e320031e3200905d3009054b00304bf003047f003047b0030477009047300c0457003044700101fb0030187)) (W 0x14c710014a710016051001545100152510024651001445100142510032849003284500164310016231001603100144310014231001343100132310012831001262d001421d001440d001280d0035e320033e320011e3200105bb002046f001046b003012b0040467004046300104530010443003005f)) (M 2 0x660a100550890065085001506500250590025055002504d004504900350450027431002723100268310026431002623100750310024c310024a3100234310022231002500d0065e320063e320021e320010653008049f007049b00804970020487006009f006046b002045f002044f00302e700202af00101c700201b7001016b)) (M 4 0x3606d0044255004683900460390047031004643100452310043231004622900460290044c29002462900242290042c2900c2429007222901c18290044a1d00c140d00c5e2a00c3e2a0041e2a001060f001050300404c300c045300c03fb00403ef00403eb00c008f00403e701003e300c008b00403df01003cb00c010f)) (M 2 0x15c690024c4d003564900260350026231002603100344310022c31006283100270250026825002642500254250024a25002462500144250022a25002242500c1825002441d0061819006120d0065e260063e260021e26001055b0060383006037b00203770020373006007f008036f002036b006007b00803670080353006006f)) (W 0x36091001628d003488900348850024875001486900148650014859003484d0014845001703100164310015431001523100448310012a31001243100222310031825001481d002240d0035e320033e320011e320040493003012f004048f004048b0010483003047b003009b001045b004044b00203ef00103cb0030063)) (W 0x1548d00160490014c4900144490016a31001623100160310035031001443100134310033031001262d003182900170150016815003641500160150015215001441500132150012c1500518150030a0d0035e160033e160011e160030263003025b00402570010253003004b004024f001024b003004700402470030103004021f0030033)))
+def cp_27_3 : CertItem := CI (some (BV 0xf00000d00000d00000b00000d00000b00000b00000900000d00000b00000b00000900000b00000900000900000700000d00000b00000b00000900000b00000900000900000700000b00000900000900000700000900000700000700000500000d00000b00000b00000900000b00000900000900000700000b00000900000900000700000900000700000700000500000b000009000009000007000009000007000007000005000009000007000007000005000007000005000005000003 0x9000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009 576 576)) 1 0x8000000000000000 (N (N (N (N (N (N (N (N (fl 0x50302) (fl 0x232109)) (N (fl 0x60503) e0)) (N (N (fl 0x70502) e0) (N (fl 0x210705) e0))) (N (N (N (fl 0x110905) e0) (N (fl 0x210b03) e0)) (N (N (fl 0x110a02) e0) (N (fl 0x232105) e0)))) (N (N (N (N (fl 0x210902) (fl 0x232111)) (N (fl 0x110703) e0)) (N (N (fl 0x110602) e0) (N (fl 0x210d05) e0))) (N (N (N (fl 0x120302) e0) (N (fl 0x252103) e0)) (N (N (fl 0x232102) e0) (N (fl 0x210d09) e0))))) (N (N (N (N (N (fl 0x90502) (fl 0x211311)) (N (fl 0x150503) e0)) (N (N (fl 0x150502) e0) (N (fl 0x190905) e0))) (N (N (N (fl 0x60302) e0) (N (fl 0x231103) e0)) (N (N (fl 0x191102) e0) (N (fl 0x210a09) e0)))) (N (N (N (N (fl 0x210503) e0) (N (fl 0x130903) e0)) (N (N (fl 0x120902) e0) (N (fl 0x251105) e0))) (N (N (N (fl 0x50402) e0) (N (fl 0x110605) e0)) (N (N (fl 0x50403) e0) (N (fl 0x291109) e0)))))) (N (N (N (N (N (N (fl 0x110302) (fl 0x312109)) (N (fl 0xd0503) e0)) (N (N (fl 0xd0502) e0) (N (fl 0xb0905) e0))) (N (N (N (fl 0x211105) e0) (N (fl 0x151103) e0)) (N (N (fl 0x131102) e0) (N (fl 0x312105) e0)))) (N (N (N (N (fl 0x90503) (fl 0x292111)) (N (fl 0xa0903) e0)) (N (N (fl 0xb0902) e0) (N (fl 0x131105) e0))) (N (N (N (fl 0x220302) e0) (N (fl 0x312103) e0)) (N (N (fl 0x292102) e0) (N (fl 0x131109) e0))))) (N (N (N (N (N (fl 0x210502) (fl 0x211911)) (N (fl 0x250503) e0)) (N (N (fl 0x250502) e0) (N (fl 0x290905) e0))) (N (N (N (fl 0xa0302) e0) (N (fl 0x211303) e0)) (N (N (fl 0x311102) e0) (N (fl 0x210b09) e0)))) (N (N (N (N (fl 0x210903) e0) (N (fl 0x230903) e0)) (N (N (fl 0x220902) e0) (N (fl 0x211505) e0))) (N (N (N (fl 0x110402) e0) (N (fl 0x90705) e0)) (N (N (fl 0x110403) e0) (N (fl 0x211909) e0))))))) (N (N (N (N (N (N (N (fl 0x90302) (fl 0x252109)) (N (fl 0xb0503) e0)) (N (N (fl 0xa0502) e0) (N (fl 0xa0905) e0))) (N (N (N (fl 0x210905) e0) (N (fl 0x121103) e0)) (N (N (fl 0x210a02) e0) (N (fl 0x292105) e0)))) (N (N (N (N (fl 0x211102) (fl 0x252111)) (N (fl 0x210703) e0)) (N (N (fl 0x210602) e0) (N (fl 0x121105) e0))) (N (N (N (fl 0x130302) e0) (N (fl 0x292103) e0)) (N (N (fl 0x252102) e0) (N (fl 0x121109) e0))))) (N (N (N (N (N (fl 0x110502) (fl 0x211511)) (N (fl 0x230503) e0)) (N (N (fl 0x220502) e0) (N (fl 0x250905) e0))) (N (N (N (fl 0x70302) e0) (N (fl 0x311103) e0)) (N (N (fl 0x221102) e0) (N (fl 0x110b09) e0)))) (N (N (N (N (fl 0x110903) e0) (N (fl 0x190903) e0)) (N (N (fl 0x190902) e0) (N (fl 0x311105) e0))) (N (N (N (fl 0x90402) e0) (N (fl 0x210605) e0)) (N (N (fl 0x90403) e0) (N (fl 0x311109) e0)))))) (N (N (N (N (N (N (fl 0x210302) (fl 0x211211)) (N (fl 0x130503) e0)) (N (N (fl 0x120502) e0) (N (fl 0x150905) e0))) (N (N (N (fl 0x211109) e0) (N (fl 0x191103) e0)) (N (N (fl 0x151102) e0) (N (fl 0x110a09) e0)))) (N (N (N (N (fl 0x110503) e0) (N (fl 0xd0903) e0)) (N (N (fl 0xd0902) e0) (N (fl 0x191105) e0))) (N (N (N (fl 0x230302) e0) (N (fl 0x90605) e0)) (N (N (fl 0x312102) e0) (N (fl 0x151109) e0))))) (N (N (N (N (N (fl 0x110902) (fl 0x222111)) (N (fl 0x90703) e0)) (N (N (fl 0x90602) e0) (N (fl 0x110d05) e0))) (N (N (N (fl 0xb0302) e0) (N (fl 0x222103) e0)) (N (N (fl 0x211202) e0) (N (fl 0x110d09) e0)))) (N (N (N (N (fl 0x211103) e0) (N (fl 0x110b03) e0)) (N (N (fl 0x290902) e0) (N (fl 0x222105) e0))) (N (N (N (fl 0x210402) e0) (N (fl 0x110705) e0)) (N (N (fl 0x210403) e0) (N (fl 0x222109) e0)))))))) (C 10 (C 4 (C 1 (C 8 (C 2 (C 3 (C 18 (C 5 (C 9 (C 6 (C 33 (C 32 (M 3 0x2446100244510043051002444500438450061ea20061e9200c1e420061e32) (C 16 (M 3 0x45091004588900244610025045002484500c1e820041e620061e520021e460061e32) (W 0x41e820041e420021e320020223002021b0020217002020f))) (W 0x25091002608d0025885002448500242510041e860021e620021e460021e32004021f)) (W 0x250190024219002301900222190045e1a0043e1a0021e1a00202230020217)) (W 0x2602500248250024425002282500222190045e260043e260021e26002021f002021b)) (M 5 0x8484500860250024425002401d0062a190022219002601500a5015008441500a3015004281500220150020c150145e160143e1600a1e16002022700a021f0060217)) (M 12 0xe605100e68490076049018504900a48490114249007304900a28490076445007344500a2c45003603101124310112425007301900a301500e241500e1e920181e8a0071e860301e4a0035e320071e260111e1a0300213)) (C 16 (W 0x244450024231002282500226190026015002500d002480d002300d002240d0045e0e0043e0e0021e0e) (W 0x246410022231002262500230190026015002500d002480d002420d002280d002200d0045e0e0043e0e0021e0e00202230020213))) (C 16 (C 32 (C 3 (C 6 (W 0x234510024249002504500244310024825002601500230090045e0a0043e0a0021e0a) (W 0x22231002242500260190025019002421900230190022c1500228090045e0a0043e0a0021e0a)) (M 5 0x242510044849002483500822310044425006242500450190043019002221900644150023015002181500a600d006500d004480d004300d008280d0145e0a0143e0a00a1e0a)) (W 0x222310024425002281d0020a090045e0a0043e0a0021e0a002016b00201670020163002015f002015b002012700200ff)) (W 0x24c310022425002501500248090045e0a0043e0a0021e0a00201570020153004003f002014f002014b0020147002012300200fb))) (C 16 (C 32 (C 34 (C 3 (M 3 0x2505100242510045049002384900252450042231006482500242210022821002421900430190046015002301500c100900c5e2200c3e220061e22) (W 0x22621002222100230190023215002600d002500d002480d002280d002240d0045e0e0043e0e0021e0e00400f7)) (W 0x258850024451002504500244310024425002482100230190024415002600d0045e220043e220021e22002013b0020133)) (W 0x2505100222210022415002320d0045e220043e220021e22002020b0020207002020300201ff00201fb00201e300201d3002003b002011f)) (W 0x142610024821001422100258190024415001520d0045e220043e220021e2200201f700201f3004004f00201ef00201eb00201e700201df00201cf0040037))) (C 2 (C 8 (C 32 (C 16 (C 3 (C 9 (M 2 0x34251001504900248490012a4900250450014845001444500344310014231002601900150190014a190043015001480500128050085e060083e060041e06) (W 0x1586100142450015031002602500248250024425001282500224250012a1900122190016215001301500128050045e060043e060021e06)) (W 0x24c490022231002422500244190025015002600d002520d002480d002300d002280d0045e060043e060021e06)) (W 0x2223100250190045e060043e060021e0600200db00200d700200d300200cf00200cb00200c300200a3002007b)) (W 0x2243100242190045e060043e060021e0600200ef00200eb00200e700200e300200df00200d300200cf00200c700200a7002007f)) (W 0x228250022425002601900210050045e060043e060021e0600200bf00200bb004002300200b700200b3004001f00200af002009f0020077)) (W 0x26031002300d002280d00204050045e060043e060021e06002006f002006b004000f00200670020063004000b002005b004000700200570020053))) (C 1 (C 8 (C 2 (C 32 (C 16 (C 3 (C 5 (W 0x242510024c49002504500260310024825002301900244110045e120043e120021e12) (W 0x24265002283100222250023019002601500250150024415002381500224150045e120043e120021e12)) (W 0x244450022431002462500250190026015002480d002420d002300d002280d0045e0e0043e0e0021e0e)) (W 0x22825002500d0045e120043e120021e1200201b700201b300201af00201ab00201a7002019f002017f0020173)) (W 0x22425002480d0045e120043e120021e1200201cb00201c700201c300201bf00201bb00201af00201a700201a300201830020177)) (W 0x260250023019002221900208090045e0a0043e0a0021e0a002011b002011700400330020113002010f004002f002010b002010300200f3)) (W 0x14445002243100242210025211001600d0045e120043e120021e12002019b002019700400470020193002018f00400430020187002017b002016f004002b)) (W 0x2504900230150045e060043e060021e06002009b0020097004001b0020093002008f0040017002008b00200870040013002008300200730040003))) (C 32 (C 16 (C 1 (C 4 (C 33 (C 6 (M 3 0x42431006602900648290022829006222900428250064415006500d00c5e2a00c3e2a0061e2a00601370020133002012f002012b) (C 3 (W 0x2486100224290022825002601900250190023419002221900244150045e1a0043e1a0021e1a004011f) (W 0x14c290022c2900122290014425001282500144190022419001221900150150013015002600d001500d002480d001300d001280d0045e0e0043e0e0021e0e00400f7))) (W 0x14261001424d00242310026029002482900242290022829001222900242190022415001300d001220d0045e2a0043e2a0021e2a002013b002012b)) (C 3 (M 3 0x25051002484900660290024c290044829006422900438290022c290042825002242500622190044415002301500244110043011002241100c5e1200c3e120061e1200c018b00c0107) (W 0x222310024c2900242290022c29002501500244110022411002600d002480d002300d002280d0045e0e0043e0e0021e0e0020187002017b00400f3))) (C 33 (W 0x2523100260290024829002462900228290022229002261900230150025005002440500224050045e060043e060021e0600400ab00200870020073004005f) (M 3 0x44245002443100232310022431004622900260290044829006422900432290022229002482500428250024219004261900250150044415004600d002280d0063005004240500c5e0600c3e060061e0600c00ab00c009700c005f))) (C 4 (C 1 (W 0x25441002444100264310025029002482900242290022829002242500222190023015002600d0045e2a0043e2a0021e2a00401d7004013f) (W 0x248290022229002221900220050045e060043e060021e0600200db00200d700200d300200cf00200cb00200c300400ab00200a3002007b004005f)) (W 0x24c2900228250024411002500d0045e120043e120021e1200201b700201b300201af00201ab00201a7002019f004018b002017f002017300401070040017))) (C 4 (C 1 (C 16 (W 0x25861002544900240310024829002402900228290022229002442500242190025015002600d0045e2a0043e2a0021e2a00401db0040143) (W 0x260290022a25002201d00220150020c0d0045e2a0043e2a0021e2a002022b00202270020223002021f002021b00202170020213002020f00401d7004013f)) (W 0x24229002282900224190022c050045e060043e060021e0600200ef00200eb00200e700200e300200df002002700200d300200c700400ab00200a7002007f004005f)) (W 0x1242900122290014825001242500134110012211001480d0012a0d0045e120043e120021e1200201cb00201c700201c300201bf00201bb002004b00201af00201a3004018b002018300201770040107004001b))))
+def cp_27_4 : CertItem := CI (some (BV 0x1000000e00000e00000c00000e00000c00000c00000a00000e00000c00000c00000a00000c00000a00000a00000800000e00000c00000c00000a00000c00000a00000a00000800000c00000a00000a00000800000a00000800000800000600000e00000c00000c00000a00000c00000a00000a00000800000c00000a00000a00000800000a00000800000800000600000c00000a00000a00000800000a00000800000800000600000a000008000008000006000008000006000006000004 0x9000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009000009 640 576)) 0 0x8000000000000000 e0 (C 3 (C 8 (C 0 (C 1 (M 2 0x2421100224110021211002220900218090010a090021e920021e8a0061e820021e620021e520061e420021e2a0021e1a0011e160011e0a) (W 0x1300500128050012405001180500114050010c0500304050055e060053e060031e06)) (M 2 0x24045001484100220290014025001202500140190022015001601100250110014411001421100130110016009001420900228090021809001480500144050013005002240500a5e0200a3e020061e02)) (M 4 0x24261008404100440250046021004442100428210022421004222100410190042015004601100450110024211002241100360090044809002300900160050041805004140500304050143e2200c1e220145e02)) (M 60 0x3c444100440290112425067202103c4019011221502b101503c421103840110041411074480d03c400d0a3300d03c280d011200d022100d03c080d038500902b2209038180901a120903c6005004500500418050331e2a0111e2612c3e0e06f1e0612c5e02))
+def cp_27_5 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x21e0a0021e060043e02)
+def cp_27_6 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x11e220011e120011e0a0011e060023e020011e02)
+def wVec_28 : Fin 5 → ℕ := ![3,3,3,2,2]
+def fastW_28 (m : ℕ) : ℕ := cond (bitAt m 0) 3 0 + cond (bitAt m 1) 3 0 + cond (bitAt m 2) 3 0 + cond (bitAt m 3) 2 0 + cond (bitAt m 4) 2 0
+def cFn_28 (k i : ℕ) : ℕ × ℕ := (fastW_28 i + 1 * k, 10)
+def rowZ_28 : ℕ → List ℕ
+  | 0 => (unpackBytes 25 0x1d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 22 0x1716140f0e0c19151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 6 0x110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_28 : ℕ → List ℕ
+  | 0 => (unpackBytes 3 0x201810)
+  | _ => []
+def rowFl_28 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 1 0x1d1b1a)
+  | 1 => (unpackForbs 16 0x1915130000000000191512000000000019131200000000001513120000000000190d0b0000000000190d0a0000000000190b0a00000000000d0b0a0000000000150d070000000000130b070000000000150d060000000000120a060000000000130b040000000000120a04000000000013070400000000000b0704)
+  | 2 => (unpackForbs 7 0x19150d000000000019130b000000000019120a00000000000d0b07000000000015120600000000000d0a060000000000131204)
+  | 3 => (unpackForbs 30 0x1d191300000000001a191300000000001d151300000000001d191200000000001b191200000000001d151200000000001a151200000000001a131200000000001b190d00000000001a190d0000000000150f0d00000000001d190b00000000001a190b00000000001d0d0b00000000001b0d0b00000000001d190a00000000001b190a00000000001d0d0a00000000001a0d0a00000000000d0c0a00000000001b0b0a00000000001b130700000000001d0d0700000000001b0b0700000000001a120600000000001d0d0600000000000f0d0600000000001a0a0600000000001a120400000000001b0b04)
+  | 4 => (unpackForbs 3 0x1d1b1900000000001d1a1900000000001b1a19)
+  | 5 => (unpackForbs 9 0x11090500000000001109030000000000110503000000000009050300000000001109020000000000110502000000000009050200000000001103020000000000090302)
+  | 6 => (unpackForbs 47 0x151109000000000013110900000000001211090000000000110d090000000000110b090000000000191105000000000013110500000000001211050000000000110d050000000000190905000000000015090500000000000b090500000000000a090500000000001107050000000000090705000000000011060500000000000906050000000000191103000000000015110300000000001211030000000000190903000000000013090300000000000d090300000000000a09030000000000090703000000000013050300000000000b050300000000000904030000000000191102000000000015110200000000001311020000000000110a020000000000190902000000000012090200000000000d090200000000000b0902000000000011060200000000000906020000000000150502000000000012050200000000000a0502000000000011040200000000000904020000000000130302000000000012030200000000000b030200000000000a0302)
+  | 7 => (unpackForbs 16 0x15131100000000001912110000000000190d090000000000190b0900000000000d0b090000000000190a0900000000000d0a0900000000000b0a0900000000000d070500000000000d06050000000000130b0300000000000b0703000000000013040300000000000a060200000000001204020000000000060402)
+  | 8 => (unpackForbs 6 0x11090100000000001105010000000000090501000000000011030100000000000903010000000000090201)
+  | _ => []
+def rowFbs_28 : ℕ → List (List ℕ)
+  | 1 => (rowFl_28 0)
+  | 2 => (rowFl_28 1) ++ (rowFl_28 2) ++ (rowFl_28 3) ++ (rowFl_28 4)
+  | 3 => (rowFl_28 5) ++ (rowFl_28 6) ++ (rowFl_28 7)
+  | 4 => (rowFl_28 8)
+  | _ => []
+def cp_28_0 : CertItem := CI none 0x177f7ffe 0x80808000 e0 (W 0)
+def cp_28_1 : CertItem := CI none 0x17f7f7f 0x80000000 (fl 0x1d1b1a) (W 0x20003)
+def cp_28_2 : CertItem := CI (some (BV 0xf00000c00000c00000900000c00000900000900000600000d00000a00000a00000700000a00000700000700000400000d00000a00000a00000700000a00000700000700000400000b000008000008000005000008000005000005000002 0xa00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a 272 320)) 0x10117 0x80000000 (N (N (N (N (N (N (fl 0xb0704) (fl 0x1b0b0a)) (N (fl 0x131204) (fl 0x1b1912))) (N (N (fl 0xd0b0a) (fl 0x1a190b)) (N (fl 0x1a1204) e0))) (N (N (N (fl 0x120a06) (fl 0x1b190a)) (N (fl 0x19120a) (fl 0x1d1913))) (N (N (fl 0x151312) (fl 0x1b190d)) (N (fl 0x1a1206) e0)))) (N (N (N (N (fl 0x120a04) (fl 0x1a0d0a)) (N (fl 0x151206) (fl 0x1d1513))) (N (N (fl 0x190d0a) (fl 0x150f0d)) (N (fl 0xf0d06) e0))) (N (N (N (fl 0x130b07) (fl 0x1b0d0b)) (N (fl 0x19150d) (fl 0x1d1a19))) (N (N (fl 0x191512) (fl 0x1a1512)) (N (fl 0x1d0d07) e0))))) (N (N (N (N (N (fl 0x130704) (fl 0xd0c0a)) (N (fl 0xd0a06) (fl 0x1d1912))) (N (N (fl 0x190b0a) (fl 0x1d190b)) (N (fl 0x1a0a06) e0))) (N (N (N (fl 0x150d06) (fl 0x1d190a)) (N (fl 0x19130b) (fl 0x1b1a19))) (N (N (fl 0x191312) (fl 0x1a1312)) (N (fl 0x1b0b07) e0)))) (N (N (N (N (fl 0x130b04) (fl 0x1d0d0a)) (N (fl 0xd0b07) (fl 0x1a1913))) (N (N (fl 0x190d0b) (fl 0x1a190d)) (N (fl 0x1d0d06) e0))) (N (N (N (fl 0x150d07) (fl 0x1d0d0b)) (N (fl 0x1b0b04) (fl 0x1d1b19))) (N (N (fl 0x191513) (fl 0x1d1512)) (N (fl 0x1b1307) e0)))))) (C 24 (C 12 (C 3 (C 5 (C 17 (M 2 0x2345100232510023829002282500324250032e4a0041e2a0011e260032e1a0011e1a) (M 4 0x4384500822290042825004341900c2e460021e2a0081e260021e1a00100bb00300b70070033002001b)) (M 4 0x12829001242900122290072425004381500432150040c1500c2e1600c1e160050083004001b00b004b)) (M 2 0x4282900228250023815002340d002320d0020a0d0062e0e0061e0e0020043001000f004000b00300070010003)) (C 10 (C 17 (C 9 (M 3 0x33231003340d0030a0d0012e520082e4a0091e3200100cb006001f002006f0010017) (W 0x128310022825002120d0022e4a0031e260012e1a002008f001008b0020087001007f0020047)) (M 2 0x23445004243100422310062e460061e3200100bf0020033001007b003001f00400130020063002000b)) (W 0x13229001222900518290012e4a0022e460031e2a00300ab001009f001009b0030023002004f002006b002000f))) (C 12 (C 10 (C 9 (C 17 (C 18 (M 2 0x23015004300d0062e520041e1a0021e1600100df00100db00100d7) (W 0x2300d0032e4a0011e1a0021e1600100d300100cf003003f001007f)) (W 0x2300d0032e460021e1a0011e1600100c700100c3003003b00300370010073)) (W 0x3304900230190013015002300d0032e520031e260010097004009300300530010067)) (W 0x1305100130450023029002282900222290031e2a0012e1a0022e1600200a700200a3003005700300270010077002005f)) (M 2 0x2303100424310043015004300d0012e4a0052e460061e32001003700200b300200af006005b006002f006002b004007b)))
+def cp_28_3 : CertItem := CI (some (BV 0x1000000d00000d00000a00000d00000a00000a00000700000e00000b00000b00000800000b00000800000800000500000e00000b00000b00000800000b00000800000800000500000c000009000009000006000009000006000006000003 0xa00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a 304 320)) 1 0x80000000 (N (N (N (N (N (N (N (fl 0x90302) (fl 0xb0a09)) (N (fl 0xa0903) e0)) (N (N (fl 0x120502) e0) (N (fl 0x121105) e0))) (N (N (N (fl 0x110905) e0) (N (fl 0x110605) e0)) (N (N (fl 0x110a02) e0) (N (fl 0x60402) e0)))) (N (N (N (N (fl 0x110902) (fl 0x190b09)) (N (fl 0x121103) e0)) (N (N (fl 0xb0902) e0) (N (fl 0x110d09) e0))) (N (N (N (fl 0x130302) e0) (N (fl 0xb0905) e0)) (N (N (fl 0x90403) e0) (N (fl 0xb0703) e0))))) (N (N (N (N (N (fl 0x90502) (fl 0x190a09)) (N (fl 0x130903) e0)) (N (N (fl 0x90602) e0) (N (fl 0x191105) e0))) (N (N (N (fl 0xb0302) e0) (N (fl 0x110705) e0)) (N (N (fl 0x151102) e0) (N (fl 0xa0602) e0)))) (N (N (N (N (fl 0x110503) (fl 0x191211)) (N (fl 0x191103) e0)) (N (N (fl 0x120902) e0) (N (fl 0x131109) e0))) (N (N (N (fl 0x110402) e0) (N (fl 0x190905) e0)) (N (N (fl 0x130503) e0) (N (fl 0xd0605) e0)))))) (N (N (N (N (N (N (fl 0x110302) (fl 0xd0a09)) (N (fl 0xd0903) e0)) (N (N (fl 0x150502) e0) (N (fl 0x131105) e0))) (N (N (N (fl 0xa0302) e0) (N (fl 0x90705) e0)) (N (N (fl 0x131102) e0) (N (fl 0x120402) e0)))) (N (N (N (N (fl 0x90503) (fl 0x190d09)) (N (fl 0x151103) e0)) (N (N (fl 0xd0902) e0) (N (fl 0x121109) e0))) (N (N (N (fl 0x90402) e0) (N (fl 0x150905) e0)) (N (N (fl 0xb0503) e0) (N (fl 0x130b03) e0))))) (N (N (N (N (N (fl 0x110502) (fl 0xd0b09)) (N (fl 0x190903) e0)) (N (N (fl 0x110602) e0) (N (fl 0x110b09) e0))) (N (N (N (fl 0x120302) e0) (N (fl 0xa0905) e0)) (N (N (fl 0x191102) e0) (N (fl 0x130403) e0)))) (N (N (N (N (fl 0x110903) (fl 0x151311)) (N (fl 0x90605) e0)) (N (N (fl 0x190902) e0) (N (fl 0x151109) e0))) (N (N (N (fl 0xa0502) e0) (N (fl 0x110d05) e0)) (N (N (fl 0x90703) e0) (N (fl 0xd0705) e0))))))) (C 4 (C 1 (C 2 (C 9 (C 8 (M 6 0x6284900528450042445001243100530190063015004300d002200d0182e4200b1e3200c1e2a0011e1a001011f003011b) (C 16 (M 2 0x210190021015002100d0042e4a0042e460081e2200301170030113001010f) (M 2 0x10c150010c0d0010a0d0082e420081e2200400df00400db00400d700400d300400cf))) (M 2 0x118290042825004242500220190021215002120d0022e460062e420081e26002011b004010b00301070030103)) (C 8 (W 0x128090012209001180900112090010a090042e0a0041e0a003009b0010097001009300100f700100f300100ef) (W 0x122090010a090042e0a0041e0a003008f002008b005001f00200870020083001007f0010073))) (C 8 (C 16 (M 2 0x2182900228050022405002180500214050020c050082e060081e0600100eb00100e700100e30020033003002f0030027) (W 0x114050010c050042e060041e06003006f002006b00200670020063001004f001003b0030007001002b)) (W 0x124050010c050042e060041e06003005f002005b005001300200570020053001004b00100370040003))) (C 16 (C 8 (M 2 0x1303900534110022411002221100314110021211002080d00530090082e120081e1200200ff00200fb002007b001007700400470020043002003f) (W 0x12211001080d0042e120041e1200300bb00200b700200b300200af00100a7001009f0040017004000b)) (W 0x11211001080d0042e120041e1200300cb00200c700200c300200bf002002300200b300100af00100ab00100a3004001b004000f)))
+def cp_28_4 : CertItem := CI (some (BV 0x1100000e00000e00000b00000e00000b00000b00000800000f00000c00000c00000900000c00000900000900000600000f00000c00000c00000900000c00000900000900000600000d00000a00000a00000700000a000007000007000004 0xa00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a00000a 336 320)) 0 0x80000000 (N (N (N (fl 0x90201) (fl 0x110501)) (N (fl 0x110301) e0)) (N (N (fl 0x90301) (fl 0x110901)) (N (fl 0x90501) e0))) (C 0 (M 2 0x12411002121100230090022209002180900230050012805001240500214050012e520082e420081e220012e120021e12) (C 8 (W 0x13045001180900112090012805001240500114050052e020051e020030013001000b) (W 0x122210052e020051e020040017003000f00300070030003)))
+def cp_28_5 : CertItem := CI none 0 0x80000000 e0 (W 0x21e120021e0a0021e060052e02)
+def cp_28_6 : CertItem := CI none 0 0x80000000 e0 (W 0x41e02)
+def cp_28_7 : CertItem := CI none 0 0x80000000 e0 (W 0)
+def wVec_29 : Fin 6 → ℕ := ![3,3,3,3,3,3]
+def fastW_29 (m : ℕ) : ℕ := cond (bitAt m 0) 3 0 + cond (bitAt m 1) 3 0 + cond (bitAt m 2) 3 0 + cond (bitAt m 3) 3 0 + cond (bitAt m 4) 3 0 + cond (bitAt m 5) 3 0
+def cFn_29 (k i : ℕ) : ℕ × ℕ := (fastW_29 i + 1 * k, 12)
+def rowZ_29 : ℕ → List ℕ
+  | 0 => (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 22 0x31292523222119151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 7 0x21110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_29 : ℕ → List ℕ
+  | 0 => (unpackBytes 3 0x403020)
+  | _ => []
+def rowFl_29 : ℕ → List (List ℕ)
+  | 0 => ((unpackForbs 64 0x272600000000000032240000000000002b240000000000002a24000000000000272400000000000026240000000000002d1d000000000000391b000000000000331b0000000000002b1b0000000000001d1b000000000000391a000000000000321a0000000000002a1a0000000000001d1a0000000000001b1a0000000000003517000000000000331700000000000027170000000000001d170000000000001b170000000000003516000000000000321600000000000026160000000000001d160000000000001a1600000000000017160000000000003314000000000000321400000000000024140000000000001b140000000000001a14000000000000171400000000000016140000000000002d0f0000000000002b0f000000000000270f0000000000001d0f0000000000001b0f000000000000170f0000000000002d0e0000000000002a0e000000000000260e0000000000001d0e0000000000001a0e000000000000160e0000000000000f0e0000000000002b0c0000000000002a0c000000000000240c0000000000001b0c0000000000001a0c000000000000140c0000000000000f0c0000000000000e0c0000000000002708000000000000260800000000000024080000000000001708000000000000160800000000000014080000000000000f080000000000000e080000000000000c08) ++ (unpackForbs 10 0x3533000000000000353200000000000033320000000000002d2b000000000000392a0000000000002d2a0000000000002b2a0000000000002d270000000000002b270000000000002d26))
+  | 1 => (unpackForbs 40 0x3933310000000000353331000000000039323100000000002d2b290000000000392a2900000000002d2a2900000000002d2725000000000035262500000000002b27230000000000332423000000000032262200000000002a2622000000000032242200000000002a242200000000002624220000000000391d1900000000001d1b190000000000391a1900000000001d1a1900000000001b1a1900000000001d1715000000000035161500000000001b1713000000000033141300000000001a1612000000000032141200000000001d0f0d00000000002d0e0d00000000002b1b0b00000000001b0f0b00000000002b0c0b00000000002a0e0a00000000002a0c0a00000000002717070000000000170f0700000000002708070000000000160e0600000000002608060000000000140c040000000000240804)
+  | 2 => (unpackForbs 60 0x312900000000000031250000000000002925000000000000312300000000000029230000000000002523000000000000312200000000000029220000000000002522000000000000232200000000000031190000000000002919000000000000311500000000000025150000000000001915000000000000311300000000000023130000000000001913000000000000151300000000000031120000000000002212000000000000191200000000000015120000000000001312000000000000290d000000000000250d000000000000190d000000000000150d000000000000290b000000000000230b000000000000190b000000000000130b0000000000000d0b000000000000290a000000000000220a000000000000190a000000000000120a0000000000000d0a0000000000000b0a00000000000025070000000000002307000000000000150700000000000013070000000000000d070000000000000b0700000000000025060000000000002206000000000000150600000000000012060000000000000d060000000000000a06000000000000070600000000000023040000000000002204000000000000130400000000000012040000000000000b040000000000000a0400000000000007040000000000000604)
+  | 3 => (unpackForbs 56 0x312921000000000031252100000000002925210000000000312321000000000029232100000000002523210000000000312221000000000029222100000000002522210000000000232221000000000031191100000000003115110000000000191511000000000019131100000000001513110000000000151211000000000013121100000000002919090000000000290d090000000000190d090000000000290b090000000000190b0900000000000d0b090000000000290a090000000000190a0900000000000d0a0900000000000b0a0900000000002515050000000000150d050000000000250705000000000015070500000000000d07050000000000250605000000000015060500000000000d0605000000000007060500000000002313030000000000230b030000000000130b030000000000230703000000000013070300000000000b07030000000000230403000000000013040300000000000b0403000000000007040300000000002212020000000000220a020000000000120a020000000000220602000000000012060200000000000a06020000000000220402000000000012040200000000000a04020000000000060402)
+  | 4 => (unpackForbs 15 0x211100000000000021090000000000001109000000000000210500000000000011050000000000000905000000000000210300000000000011030000000000000903000000000000050300000000000021020000000000001102000000000000090200000000000005020000000000000302)
+  | 5 => (unpackForbs 15 0x21110100000000002109010000000000110901000000000021050100000000001105010000000000090501000000000021030100000000001103010000000000090301000000000005030100000000002102010000000000110201000000000009020100000000000502010000000000030201)
+  | _ => []
+def rowFbs_29 : ℕ → List (List ℕ)
+  | 1 => (rowFl_29 0)
+  | 2 => (rowFl_29 1) ++ (rowFl_29 2)
+  | 3 => (rowFl_29 3) ++ (rowFl_29 4)
+  | 4 => (rowFl_29 5)
+  | _ => []
+def cp_29_0 : CertItem := CI none 0x117177f177f7ffe 0x8000800080000000 e0 (W 0)
+def cp_29_1 : CertItem := CI (some (BV 0x1300001000001000000d00001000000d00000d00000a00001000000d00000d00000a00000d00000a00000a00000700001000000d00000d00000a00000d00000a00000a00000700000d00000a00000a00000700000a00000700000700000400001000000d00000d00000a00000d00000a00000a00000700000d00000a00000a00000700000a00000700000700000400000d00000a00000a00000700000a00000700000700000400000a000007000007000004000007000004000004000001 0xc00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c 640 768)) 0x101170117177f 0x8000000000000000 (N (N (N (N (N (N (N (fl 0xc08) (fl 0x2d26)) (N (fl 0x1a14) e0)) (N (N (fl 0x2b0c) e0) (N (fl 0x1b1a) e0))) (N (N (N (fl 0x2708) (fl 0x3532)) (N (fl 0x2616) e0)) (N (N (fl 0x170f) e0) (N (fl 0x391b) e0)))) (N (N (N (N (fl 0x1608) (fl 0x2d2a)) (N (fl 0x3314) e0)) (N (N (fl 0x1d0e) e0) (N (fl 0x391a) e0))) (N (N (N (fl 0x1a0c) e0) (N (fl 0x1d17) e0)) (N (N (fl 0x2b0f) e0) (N (fl 0x2a24) e0))))) (N (N (N (N (N (fl 0xf08) (fl 0x2d27)) (N (fl 0x2414) e0)) (N (N (fl 0x160e) e0) (N (fl 0x2a1a) e0))) (N (N (N (fl 0xf0c) e0) (N (fl 0x3516) e0)) (N (N (fl 0x1d0f) e0) (N (fl 0x2624) e0)))) (N (N (N (N (fl 0x2408) (fl 0x2d2b)) (N (fl 0x1a16) e0)) (N (N (fl 0x2a0e) e0) (N (fl 0x2b1b) e0))) (N (N (N (fl 0x240c) e0) (N (fl 0x3317) e0)) (N (N (fl 0x1614) e0) (N (fl 0x3224) e0)))))) (N (N (N (N (N (N (fl 0xe08) (fl 0x2b27)) (N (fl 0x1b14) e0)) (N (N (fl 0xf0e) e0) (N (fl 0x1d1a) e0))) (N (N (N (fl 0xe0c) (fl 0x3533)) (N (fl 0x3216) e0)) (N (N (fl 0x1b0f) e0) (N (fl 0x2d1d) e0)))) (N (N (N (N (fl 0x1708) (fl 0x392a)) (N (fl 0x1716) e0)) (N (N (fl 0x260e) e0) (N (fl 0x1d1b) e0))) (N (N (N (fl 0x1b0c) e0) (N (fl 0x2717) e0)) (N (N (fl 0x2d0f) e0) (N (fl 0x2b24) e0))))) (N (N (N (N (N (fl 0x1408) (fl 0x2b2a)) (N (fl 0x3214) e0)) (N (N (fl 0x1a0e) e0) (N (fl 0x321a) e0))) (N (N (N (fl 0x140c) e0) (N (fl 0x1b17) e0)) (N (N (fl 0x270f) e0) (N (fl 0x2724) e0)))) (N (N (N (N (fl 0x2608) (fl 0x3332)) (N (fl 0x1d16) e0)) (N (N (fl 0x2d0e) e0) (N (fl 0x331b) e0))) (N (N (N (fl 0x2a0c) e0) (N (fl 0x3517) e0)) (N (N (fl 0x1714) e0) (N (fl 0x2726) e0))))))) (C 7 (C 11 (C 13 (C 14 (C 19 (C 21 (C 22 (C 25 (C 26 (C 35 (W 0x25e9a0025e960023e7200101270010123001011f002011b0020117) (W 0x45e8e0023e7200200fb00200f700200f300200ef00200eb)) (W 0x25e960025e8e0043e6a002010b00200e300200df00200db00200d7)) (W 0x25e960025e8e0043e66002010700200d300200cf00200cb00200c700200c3)) (W 0x25eaa0015e960015e8e0043e5a00100eb00200cb00200bf00200bb00200b700200b300200af)) (W 0x25e9a0025e8e0043e56002010f00200df00200ab00200a700200a3002009f002009b0020097)) (W 0x25e9a0025e960043e4e002010f00200e70020093002008f002008b00200870020083002007f002007b)) (W 0x45e3a0043e3a00100eb00200cb00100a700100a3001008f001008b00200770020073002006f002006b00200670020063)) (W 0x45e360043e36002011f001010700100f700100ef00100af0010087002005f002005b00200570020053002004f002004b0020047)) (W 0x45e2e0043e2e002011f001010b001010300100ff00100b3001009f0020043002003f002003b00200370020033002002f002002b0020027)) (W 0x45e1e0043e1e002011f001011b0010113001010f00100d700100c70020023002001f002001b00200170020013002000f002000b00200070020003))
+def cp_29_2 : CertItem := CI (some (BV 0x1400001100001100000e00001100000e00000e00000b00001100000e00000e00000b00000e00000b00000b00000800001100000e00000e00000b00000e00000b00000b00000800000e00000b00000b00000800000b00000800000800000500001100000e00000e00000b00000e00000b00000b00000800000e00000b00000b00000800000b00000800000800000500000e00000b00000b00000800000b00000800000800000500000b000008000008000005000008000005000005000002 0xc00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c 704 768)) 0x100010117 0x8000000000000000 (N (N (N (N (N (N (N (fl 0x240804) (fl 0x190a)) (N (fl 0x352625) (fl 0x3123))) (N (N (fl 0x331413) (fl 0x3112)) (N (fl 0x706) e0))) (N (N (N (fl 0x2a0e0a) (fl 0x150d)) (N (fl 0x604) e0)) (N (N (fl 0x391d19) (fl 0x2919)) (N (fl 0xd07) e0)))) (N (N (N (N (fl 0x270807) (fl 0x130b)) (N (fl 0x2d2b29) e0)) (N (N (fl 0x1b1a19) (fl 0x3113)) (N (fl 0x1506) e0))) (N (N (N (fl 0x2d0e0d) (fl 0x1312)) (N (fl 0x1204) e0)) (N (N (fl 0x2a2622) (fl 0x2922)) (N (fl 0x2507) e0))))) (N (N (N (N (N (fl 0x260806) (fl 0x290a)) (N (fl 0x2d2a29) (fl 0x3125))) (N (N (fl 0x351615) (fl 0x1913)) (N (fl 0xd06) e0))) (N (N (N (fl 0x1b0f0b) (fl 0x250d)) (N (fl 0xa04) e0)) (N (N (fl 0x2a2422) (fl 0x2322)) (N (fl 0x1507) e0)))) (N (N (N (N (fl 0x271707) (fl 0x230b)) (N (fl 0x353331) e0)) (N (N (fl 0x391a19) (fl 0x2515)) (N (fl 0x2506) e0))) (N (N (N (fl 0x321412) (fl 0x1912)) (N (fl 0x2204) e0)) (N (N (fl 0x332423) (fl 0x2523)) (N (fl 0xd0a) e0)))))) (N (N (N (N (N (N (fl 0x140c04) (fl 0x220a)) (N (fl 0x2d2725) (fl 0x2925))) (N (N (fl 0x1b1713) (fl 0x1513)) (N (fl 0xa06) e0))) (N (N (N (fl 0x2b0c0b) (fl 0x190d)) (N (fl 0x704) e0)) (N (N (fl 0x262422) (fl 0x3119)) (N (fl 0x1307) e0)))) (N (N (N (N (fl 0x170f07) (fl 0x190b)) (N (fl 0x393231) e0)) (N (N (fl 0x1d1a19) (fl 0x1915)) (N (fl 0x2206) e0))) (N (N (N (fl 0x1d0f0d) (fl 0x1512)) (N (fl 0x1304) e0)) (N (N (fl 0x322622) (fl 0x3122)) (N (fl 0xb0a) e0))))) (N (N (N (N (N (fl 0x160e06) (fl 0xd0b)) (N (fl 0x392a29) (fl 0x3129))) (N (N (fl 0x1d1715) (fl 0x2313)) (N (fl 0x1206) e0))) (N (N (N (fl 0x2b1b0b) (fl 0x290d)) (N (fl 0xb04) e0)) (N (N (fl 0x322422) (fl 0x2522)) (N (fl 0x2307) e0)))) (N (N (N (N (fl 0x2a0c0a) (fl 0x290b)) (N (fl 0x393331) e0)) (N (N (fl 0x1d1b19) (fl 0x3115)) (N (fl 0xb07) e0))) (N (N (N (fl 0x1a1612) (fl 0x2212)) (N (fl 0x2304) e0)) (N (N (fl 0x2b2723) (fl 0x2923)) (N (fl 0x120a) e0))))))) (C 12 (C 34 (C 5 (C 3 (C 9 (C 17 (C 6 (C 18 (C 10 (C 20 (C 24 (C 33 (C 36 (C 48 (M 2 0x22a4d0014c390026235002642d0045ea20015e9a0025e960025e8e0023e720023e6a0023e660023e5a0015e3a0023e1e0020093002008f) (M 2 0x22a4d0012c390024a35002602d0025eb20025eaa0025ea60025e9a0025e8e0023e720023e6a0023e660013e5a0013e3a0023e1e002009b0020097008018f)) (M 2 0x22c390012a35002462d002481d00a5e920023e720023e6a0023e660013e560023e4e0013e36008018b008018700200870020083)) (M 2 0x22c390012a35002422d002421d00a5e860023e720023e6a0023e660013e560023e4e0013e36008017700801730020073008016f002006f)) (M 2 0x2646100262610012c550012c4d0012a4d00230390023035002302d002681d0025eb20025eaa0025ea60025e9a0015e960015e8e00a3e62007016f001006700801670080163002005f002005b)) (M 2 0x26451001465100234510023251002284d0022835002622d002281d0025eb20025eaa0025e9a0025e9600a3e520025e3a0070173001006b008015f008015b0080157002004f002004b)) (M 2 0x2582900252290024c290024629002382900232290022c2900226290021a29002141d00a5e2a00a3e2a002009f001018b0020077006016f005015f001015b002004b008011f0080117002002b0020027)) (W 0x17049001684900162490015849001384900132490012a490011c35001242d001241d0015eaa0015ea60015e9a0015e960015e8e0053e4a00201870020173002016f0040153004014b0010047004014700100430040113)) (M 2 0x27019002681900264190026219002541900234190022a1900226190021a19002161900a5e1a00a3e1a001018f002008b0010177005017300200670060167002005700800f300800eb00800e7002001700800df0020013)) (M 3 0x37045003644500352450064845003464500338450032c4500322350031c2d006222900268190024a19003341900322190035eb20035eaa0015ea20035e9a00f3e460035e1e0025e1a0050187001008300c014300c013f00c013b003003f00c0137003003b00c0133006011f)) (M 2 0x27025002682500264250026225002582500254250024a250024625002382500234250022a2500226250021c25002121d00a5e2600a3e26008018b0050147008010b0080107008010300800ff002001f00800f7002001b00300eb00300e7)) (W 0x15835001700d001680d001640d001620d001540d001520d0014c0d0014a0d001340d001320d0012c0d0012a0d0011c0d0013e720055e0e0043e0e00401870020167002015f002015700400bb00400b700400b3001000700400af00400ab001000300400a7)) (M 2 0x2701500268150026415002581500252150024c150024615002381500232150022c1500226150021c15002161500a5e1600a3e16005018f00301670030163002014b002002f006011300800db00800d700800d300800cf002000f00800c7002000b00800c300800a3)) (C 5 (M 2 0x270890026889002628900258890024a890024469002446500244590024455002444d0024439002442d002441d0015ea60095e8a0023e720013e360073e260080183008017f002007f008017b002007b008016b0040157008014f004013b0040137008011b001002300800ef00800bf) (W 0x2441500230150012c1500126150011c1500116150055e160053e160040183004017f001007f001007b00100630010053004014f004011b00400db00400d700400d300400cf001000f00400c7001000b00400c300400a3))) (C 18 (W 0x17031001683100164310016231001543100152310014c310014a31001343100132310012c310012a31001182d001181d0055e320053e320040183002013f004012f004012b0040127004012300100370010033004010f00400fb00400e300400cb00200bb00200b3) (W 0x2423100132310012a310022431001182d001181d0055e320053e320010073001006f0040153004014f001004700100430040133004012f004012b0040127004012300100370010033004010f00400fb00400e300400cb00400b7)))
+def cp_29_3 : CertItem := CI (some (BV 0x1500001200001200000f00001200000f00000f00000c00001200000f00000f00000c00000f00000c00000c00000900001200000f00000f00000c00000f00000c00000c00000900000f00000c00000c00000900000c00000900000900000600001200000f00000f00000c00000f00000c00000c00000900000f00000c00000c00000900000c00000900000900000600000f00000c00000c00000900000c00000900000900000600000c000009000009000006000009000006000006000003 0xc00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c 768 768)) 1 0x8000000000000000 (N (N (N (N (N (N (N (fl 0x60402) (fl 0x2103)) (N (fl 0x290a09) e0)) (N (N (fl 0x230703) e0) (N (fl 0x292221) e0))) (N (N (N (fl 0x220a02) e0) (N (fl 0x151211) e0)) (N (N (fl 0xd0705) e0) (N (fl 770) e0)))) (N (N (N (N (fl 0xa0602) (fl 0x1109)) (N (fl 0x190d09) e0)) (N (N (fl 0x70605) e0) (N (fl 0x312321) e0))) (N (N (N (fl 0x130403) e0) (N (fl 0x311511) e0)) (N (N (fl 0x251505) e0) (N (fl 0x2102) e0))))) (N (N (N (N (N (fl 0x120402) (fl 0x1105)) (N (fl 0x190b09) e0)) (N (N (fl 0x230b03) e0) (N (fl 0x252321) e0))) (N (N (N (fl 0x70403) e0) (N (fl 0x191311) e0)) (N (N (fl 0x250705) e0) (N (fl 0x902) e0)))) (N (N (N (N (fl 0x220602) (fl 0x2111)) (N (fl 0x291909) e0)) (N (N (fl 0x150605) e0) (N (fl 0x312521) e0))) (N (N (N (fl 0xb0703) e0) (N (fl 0x232221) e0)) (N (N (fl 0xd0a09) e0) (N (fl 0x903) e0)))))) (N (N (N (N (N (N (fl 0xa0402) (fl 0x905)) (N (fl 0xd0b09) e0)) (N (N (fl 0x130b03) e0) (N (fl 0x312221) e0))) (N (N (N (fl 0x221202) e0) (N (fl 0x151311) e0)) (N (N (fl 0x150705) e0) (N (fl 0x502) e0)))) (N (N (N (N (fl 0x120602) (fl 0x2109)) (N (fl 0x290d09) e0)) (N (N (fl 0xd0605) e0) (N (fl 0x292521) e0))) (N (N (N (fl 0x230403) e0) (N (fl 0x311911) e0)) (N (N (fl 0xb0a09) e0) (N (fl 0x503) e0))))) (N (N (N (N (N (fl 0x220402) (fl 0x2105)) (N (fl 0x290b09) e0)) (N (N (fl 0x231303) e0) (N (fl 0x292321) e0))) (N (N (N (fl 0xb0403) e0) (N (fl 0x191511) e0)) (N (N (fl 0x150d05) e0) (N (fl 0x1102) e0)))) (N (N (N (N (fl 0x120a02) e0) (N (fl 0x131211) e0)) (N (N (fl 0x250605) e0) (N (fl 0x312921) e0))) (N (N (N (fl 0x130703) e0) (N (fl 0x252221) e0)) (N (N (fl 0x190a09) e0) (N (fl 0x1103) e0))))))) (C 8 (C 1 (C 4 (C 2 (C 32 (C 9 (C 3 (C 6 (C 18 (C 24 (C 16 (W 0x34231003482900360150035ea20035e8a0033e520033e46) (C 5 (C 10 (W 0x3444500342310035ea20035e920063e4200300b3) (W 0x34829003422900322290065e2a0063e2a00300b3)) (W 0x360150035015003441500314150065e160063e1600300a3))) (W 0x348610034231003222900330150035ea20035e8a0063e6200300b700300af)) (W 0x3504900348490034249003243100322290035e8a0063e4a0035e1600300ab00300a7)) (W 0x34c4100360310035019003441900342190033019003221900314150065e1a0063e1a00300a7)) (W 0x34641003422900360190035015003480d003440d003300d003280d003180d0065e0e0063e0e003009f)) (C 16 (W 0x32231003282900360250034425003242500312190035015003480d0065e260063e26) (M 2 0x3486500344650065241006323100632290034825003442500642250122025003201d00612190035015003500d0030a0d00c5e2600c3e2600600b700300a700300a3003009f))) (C 12 (C 17 (C 3 (C 5 (C 33 (C 34 (C 36 (W 0x3242500330190065e820033e520033e2a00300df006011b) (W 0x348290022425002301900112190065e820023e620033e5200300db00300d7006011b)) (W 0x3282900312190065e820033e620033e4a00300d300300cf00300cb006011b)) (W 0x3282900312190065e820033e620033e4a00300c700300c300300bf00300bb006011b)) (W 0x32425003281d0034415003301500314150030c150065e160063e1600300df00300bf006011b)) (W 0x34049003402900312190034015003640d003540d0034a0d003300d003280d0065e0e0063e0e00200d700200cf00300c7006011b)) (M 4 0x6405100c4049006684500c644500c5045006484500c222900c44250064619006221900c3015006400d006280d0185e820183e4600300db00900c700300bf018011b)) (W 0x340610034051003403500368310035431003243100322310034029003442500370190031815003180d0065e320063e3200300df00300bf006011b))) (C 3 (C 5 (C 6 (C 9 (C 10 (M 4 0x25061007426100550510054251002305100550450074845007603100548310027009005580900238090185e0a0183e0a018010300c004f01800ff) (W 0x348290034229003282900322290065e0a0063e0a006010300600ff003004b0030047)) (W 0x3484500342310036025003502500330250032825003520900332090065e0a0063e0a0060103002004f00600ff0020047)) (W 0x3501900342190033019003221900312190065e0a0063e0a006010300600ff0030043003003f003003b)) (W 0x322250036015003501500342150033015003281500318150034a0900332090032a090031a090065e0a0063e0a006010300600ff00300470030043)) (W 0x3600d003500d003480d003300d003280d003180d0065e0a0063e0a006010300600ff00300370030033003002f003002b))) (C 3 (C 5 (C 6 (C 9 (C 10 (W 0x342610035049003444500360310065e120063e12006010f0030073006010b00600f7) (W 0x360290034429003422900324290032229003541100334110065e120063e12006010f0020073006010b002006f00600f7)) (W 0x3444500342290036025003502500330250032425003521100332110065e120063e12006010f0020073006010b002006f00600f7)) (W 0x3501900342190033019003221900312190065e120063e12006010f006010b003006b0030067003006300600f7)) (W 0x3501500344150033015003241500314150065e120063e12006010f006010b003005f003005b0030057003005300600f7)) (M 2 0x3444500342250032225003601d003441d003421d006241d006141d00352110033211003600d006500d006300d015080d00c5e0e00c3e0e00c010f006007300c010b00300630030057003005300c00f7))) (C 3 (C 5 (C 6 (C 9 (C 10 (M 4 0x25061007446100550510054451002305100550490074849007603100548310027005005580500238050185e060183e0601800f300c002701800ef01800e701800e3) (W 0x34849003443100360290033029003282900334050065e060063e0600600f3003002700600ef00600e700600e3)) (W 0x3602500348250034425003282500324250065e060063e0600600f300600ef0030023003001f00600e700600e3)) (W 0x324290036019003501900344190033019003281900318190034c0500334050032c050031c050065e060063e0600600f3002002700600ef002001f00600e700600e3)) (W 0x36015003501500344150033015003241500314150065e060063e0600600f300600ef003001b0030017003001300600e700600e3)) (W 0x3600d003500d003480d003300d003280d003180d0065e060063e0600600f300600ef00600e7003000f003000b0030007003000300600e3))) (C 9 (C 10 (C 3 (C 5 (C 6 (M 2 0x358890037085003445100342510037049003484900622310066021003482100c5e2200c3e2200c0117006009b00c011300c010700c00fb00c00eb) (W 0x344210032421003601900354190034219003341900322190065e1a0063e1a0060117002009b00601130020093003006b003006700600fb00600eb)) (M 2 0x348450036021006422100328210032221003701500360150065215006441500338150033215006241500c5e1600c3e1600c0117003009b00c011300300970030093003005f003005b006005300c00fb00c00eb)) (W 0x342210032421003222100310190033215003600d003520d003480d003340d003280d0031c0d0065e0e0063e0e0060117002009b00601130020093006010700300fb003003700600eb)) (W 0x348290032829003222900342190032415003600d0065e220063e2200601170060113003008f003008b0030087006010700600fb00600eb)) (W 0x344250032825003242500322190036015003480d0065e220063e22006011700601130030083003007f003007b0030077006010700600fb00600eb)))
+def cp_29_4 : CertItem := CI (some (BV 0x1600001300001300001000001300001000001000000d00001300001000001000000d00001000000d00000d00000a00001300001000001000000d00001000000d00000d00000a00001000000d00000d00000a00000d00000a00000a00000700001300001000001000000d00001000000d00000d00000a00001000000d00000d00000a00000d00000a00000a00000700001000000d00000d00000a00000d00000a00000a00000700000d00000a00000a00000700000a000007000007000004 0xc00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c 832 768)) 0 0x8000000000000000 (N (N (N (N (fl 0x30201) (fl 0x210301)) (N (fl 0x210201) (fl 0x110901))) (N (N (fl 0x90201) (fl 0x110501)) (N (fl 0x90301) (fl 0x211101)))) (N (N (N (fl 0x50201) (fl 0x90501)) (N (fl 0x50301) (fl 0x210901))) (N (N (fl 0x110201) (fl 0x210501)) (N (fl 0x110301) e0)))) (C 8 (C 1 (C 4 (C 2 (C 17 (C 16 (C 0 (M 2 0x148290024025002142500250190021819002501500148150014015002480d002400d0045e8a0045e860055e820043e620043e520043e4a0015e320013e320013e2a) (M 2 0x2406100242510024051002604900242490026031002403100348290024425002402500250190024019001501500230150011415001500d001480d002440d00e5e0200e3e02)) (M 2 0x2504900230490025041002484100244410024241002203100228290021829002282500220250026019002201900260150022015002300d002200d0025e920025e8a0025e860015e8200e3e420075e02009003b)) (M 2 0x23049002604500450450044845004444500230450022845002244500222290022825004221900260150021415004180d0045e860015e8200e3e460025e260075e02009003b)) (M 2 0x14841001464100242410022431002282900222290022425002501900230190024415002600d001480d001440d0026009002500900248090024209002300900228090022209002180900212090020a0900e5e0a00e3e0a00a0023006001f)) (C 0 (C 32 (M 2 0x1282900220290022025002301900324150010c15002601100250110024411002421100230110012411002221100114110021211003180d0010c0d00260090025009002420900128090022209001180900e5e1200e3e12) (M 8 0x8505100842510034849003504100844410154041003483100524310014c2900840290072029008402500f601900122190073015001201501660110055011008441100842110083011008241100722110081211008480d008400d00e680900148090013009008220900818090080a090385e120383e12)) (M 2 0x13049002424500130290012c290042825002601900250190024415002181500260110025011002441100242110023011003241100222110021411002180d002080d00e5e0200e3e0200a002f00a002b00a0017))) (C 0 (C 6 (C 4 (M 3 0x340490034445002404500642410084041001203100240290012229004602500228250066015003480d001320d002180d00962090025209001500900230090012a090046005005500500348050034405004300500428050032405003180500314050155e060153e06) (W 0x44041001203100222250046211001601100150110014411003321100124110011411001280d001080d00508090056005001500500148050014405002300500128050012405001180500114050075e060073e06)) (W 0x14c4900148410024041001201d00242190024019002221900120190021219002461100130110011411002600d0016009001500900140090012a090011a090016005001500500148050034405001300500228050012405002180500114050020c050075e060073e06)) (M 2 0x122310012229001182900228250022425002221900244150023015002500d002480d0026005002500500248050024405002300500228050022405002180500214050020c0500e5e0200e3e0200a001300a000f00a000700a0003))) (C 0 (C 40 (C 1 (M 2 0x1444100420390014825002242500260210024821002442100a402100228210022421002222100430190011415002101500260110014411002421100222110031411002200d001180d001100d001480900242090022809003180900112090010a0900e5e2200e3e22) (M 2 0x260210014a21002482100146210024421002422100a402100228210022421004222100a202100210190041415001421100832110011611001420d001300d0021a0d0073209003100900260050024805002440500d300500228050022405004180500314050020c0500e5e0600e3e06)) (C 34 (M 24 0x2b5261018505101d50490135045005404503d58410155241018484100d203500b60310185029030502502560210184821028422101828210132421018222101b50190151019060501503d501100842110031411030500d0734009005300900d70050251805015140503008050a85e220a83e22) (C 4 (W 0x4544100142410014431001222900444250016021001482100544210014221001282100124210012221002501900114150011015002300d001600900148090012809001180900112090014405001240500310050075e220073e22) (W 0x1445100440410012829001202900168210016021007442100142210012c210013819001221900244150026411002601100454110015011003441100142110023011002241100122110011211001180d001080d00360090011809001120900254050024c0500144050075e120073e12)))) (M 2 0x250450024431002482900242290026025002282500260210024821002442100242210022821002242100222210012419002101900230150021015001240d002180d0010c0d00e5e0200e3e0200a003700a003300a002700a001b00a000b)))
+def cp_29_5 : CertItem := CI (some (BV 0x1700001400001400001100001400001100001100000e00001400001100001100000e00001100000e00000e00000b00001400001100001100000e00001100000e00000e00000b00001100000e00000e00000b00000e00000b00000b00000800001400001100001100000e00001100000e00000e00000b00001100000e00000e00000b00000e00000b00000b00000800001100000e00000e00000b00000e00000b00000b00000800000e00000b00000b00000800000b000008000008000005 0xc00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c 896 768)) 0 0x8000000000000000 e0 (C 0 (M 2 0x1441100242110021411002100d0026009002220900212090020a090022805002240500218050020c050025ea20025e920015e8a0085e820023e620083e420063e220035e12) (C 4 (W 0x1202500160210014421001422100120190011015001400d001500900148090013009001220900128050012405001180500114050085e020083e02) (W 0x12021001201900110190014015001601100150110014411001421100230110012411001221100114110011211002100d00148090030809001280500118050020c050085e020083e02)))
+def cp_29_6 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x33e0a0033e060035e020033e02)
+def wVec_30 : Fin 5 → ℕ := ![3,3,3,3,3]
+def fastW_30 (m : ℕ) : ℕ := cond (bitAt m 0) 3 0 + cond (bitAt m 1) 3 0 + cond (bitAt m 2) 3 0 + cond (bitAt m 3) 3 0 + cond (bitAt m 4) 3 0
+def cFn_30 (k i : ℕ) : ℕ × ℕ := (fastW_30 i + 1 * k, 11)
+def rowZ_30 : ℕ → List ℕ
+  | 0 => (unpackBytes 25 0x1d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 20 0xf0e0c0819151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 6 0x110905030201)
+  | 3 => [0]
+  | _ => []
+def rowO_30 : ℕ → List ℕ
+  | 0 => (unpackBytes 2 0x2010)
+  | _ => []
+def rowFl_30 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 1 0x1614)
+  | 1 => (unpackForbs 25 0x15130000000000001912000000000000150d000000000000190b000000000000130b0000000000000d0b000000000000190a000000000000120a0000000000000d0a0000000000000b0a000000000000150700000000000013070000000000000d070000000000000b07000000000000150600000000000012060000000000000d060000000000000a060000000000000706000000000000130400000000000012040000000000000b040000000000000a0400000000000007040000000000000604)
+  | 2 => (unpackForbs 10 0x1109000000000000110500000000000009050000000000001103000000000000090300000000000005030000000000001102000000000000090200000000000005020000000000000302)
+  | 3 => (unpackForbs 26 0x191500000000000019130000000000001513000000000000191200000000000015120000000000001312000000000000190d000000000000150d000000000000190b000000000000130b0000000000000d0b000000000000190a000000000000120a0000000000000d0a0000000000000b0a00000000000013070000000000000d0700000000000012060000000000000a060000000000000706000000000000130400000000000012040000000000000b040000000000000a0400000000000007040000000000000604)
+  | 4 => (unpackForbs 10 0x1109000000000000110500000000000009050000000000001103000000000000090300000000000005030000000000001102000000000000090200000000000005020000000000000302)
+  | _ => []
+def rowFbs_30 : ℕ → List (List ℕ)
+  | 1 => (rowFl_30 0)
+  | 2 => (rowFl_30 1)
+  | 3 => (rowFl_30 2) ++ (rowFl_30 3)
+  | 4 => (rowFl_30 4)
+  | _ => []
+def cp_30_0 : CertItem := CI none 0x177f7ffe 0x80008000 e0 (W 0)
+def cp_30_1 : CertItem := CI none 0x1177fff 0x80000000 (fl 0x1614) (W 0x10003)
+def cp_30_2 : CertItem := CI (some (BV 0x1100000e00000e00000b00000e00000b00000b00000800000e00000b00000b00000800000b00000800000800000500000e00000b00000b00000800000b00000800000800000500000b000008000008000005000008000005000005000002 0xb00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b 304 352)) 0x10117 0x80000000 (N (N (N (N (N (fl 0x604) (fl 0xd0a)) (N (fl 0xd06) (fl 0x1513))) (N (N (fl 0x1204) (fl 0x130b)) (N (fl 0xd07) e0))) (N (N (N (fl 0xa04) (fl 0x190a)) (N (fl 0x1506) e0)) (N (N (fl 0x706) (fl 0x150d)) (N (fl 0x1507) e0)))) (N (N (N (N (fl 0x704) (fl 0x120a)) (N (fl 0x1206) e0)) (N (N (fl 0x1304) (fl 0x190b)) (N (fl 0x1307) e0))) (N (N (N (fl 0xb04) (fl 0xd0b)) (N (fl 0xb07) e0)) (N (N (fl 0xa06) (fl 0x1912)) (N (fl 0xb0a) e0))))) (C 3 (C 5 (C 6 (C 9 (C 10 (W 0x31e320030063003005f) (W 0x31e2a00300570030053003004f)) (W 0x31e26003004b00300470030043003003f)) (W 0x31e1a0030047003003b00300370030033003002f)) (W 0x31e160030053003002b00300270030023003001f003001b)) (W 0x31e0e003005b00300170030013003000f003000b00300070030003))
+def cp_30_3 : CertItem := CI (some (BV 0x1200000f00000f00000c00000f00000c00000c00000900000f00000c00000c00000900000c00000900000900000600000f00000c00000c00000900000c00000900000900000600000c000009000009000006000009000006000006000003 0xb00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b 336 352)) 1 0x80000000 (N (N (N (N (N (N (fl 770) (fl 0x1912)) (N (fl 0x706) e0)) (N (N (fl 0x1105) e0) (N (fl 0x190a) e0))) (N (N (N (fl 0x503) e0) (N (fl 0x1307) e0)) (N (N (fl 0xa04) e0) (N (fl 0x150d) e0)))) (N (N (N (N (fl 0x902) (fl 0x1913)) (N (fl 0x1206) e0)) (N (N (fl 0x604) e0) (N (fl 0x130b) e0))) (N (N (N (fl 0x1103) e0) (N (fl 0xd0a) e0)) (N (N (fl 0x1204) e0) (N (fl 0x1312) e0))))) (N (N (N (N (N (fl 0x502) (fl 0x1513)) (N (fl 0xa06) e0)) (N (N (fl 0x1109) e0) (N (fl 0xd0b) e0))) (N (N (N (fl 0x903) e0) (N (fl 0xb0a) e0)) (N (N (fl 0xb04) e0) (N (fl 0x190d) e0)))) (N (N (N (N (fl 0x1102) (fl 0x1915)) (N (fl 0xd07) e0)) (N (N (fl 0x704) e0) (N (fl 0x190b) e0))) (N (N (N (fl 0x905) e0) (N (fl 0x120a) e0)) (N (N (fl 0x1304) e0) (N (fl 0x1512) e0)))))) (C 8 (C 9 (C 1 (C 2 (C 4 (C 16 (W 0x21e160021e0e0010087001007f001007b002006f002004f) (C 3 (C 17 (C 18 (M 2 0x22029002201900220150021e320021e2a0021e1a0021e16003008f00100770010073) (W 0x21e320021e16002008b0020087002006b0020053)) (M 2 0x220190031e320031e2a0021e1a0040083004007f004007b0010067004004b)) (W 0x41e0e0020073002003f002003b0020037002002f002002b))) (M 2 0x23011002241100222110021411002080d0081e12002007b0040073002006f003004300a0023001002f001002b)) (M 2 0x230090022809002220900218090020a090081e0a002007b0020073002006f002006b0010043003002f001002b00a001b00a0013)) (M 2 0x228050022405002180500214050020c050081e06002007f002007b0020077002006f0010043001002f003002b00a000f00a000700a0003)) (M 2 0x42825004242500220250022019002121100212090020c050081e260040063004005f004005b0040057004004700600230040033001001300100070070003)) (C 3 (M 2 0x2282100224210022221002101900210150081e220020073002006f00200670020063001005f00a00270020053001004b001004700a001f00a001700a000b) (W 0x41e0e00200730050027005001f002003f002003b00200370020033002002f002002b0050017005000b)))
+def cp_30_4 : CertItem := CI (some (BV 0x1300001000001000000d00001000000d00000d00000a00001000000d00000d00000a00000d00000a00000a00000700001000000d00000d00000a00000d00000a00000a00000700000d00000a00000a00000700000a000007000007000004 0xb00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b 368 352)) 0 0x80000000 (N (N (N (N (fl 770) (fl 0x1105)) (N (fl 0x503) e0)) (N (N (fl 0x902) e0) (N (fl 0x1103) e0))) (N (N (N (fl 0x502) (fl 0x1109)) (N (fl 0x903) e0)) (N (N (fl 0x1102) e0) (N (fl 0x905) e0)))) (C 1 (C 2 (C 4 (C 8 (C 16 (M 2 0x21425001181900118150010c15002220d00a1e02) (W 0x12849001304500120310012029001202500120190012015002200d0051e02)) (M 2 0x118290011825001142500228210022421002222100210190021015003100d00a1e020080027)) (M 2 0x1181900118150010c1500230110022411002221100214110021211003080d00a1e020080023008001f)) (M 2 0x11419001140d0010c0d002300900228090022209002180900212090030a0900a1e02008001b00800170080013)) (M 2 0x11215001120d0010a0d002300500228050022405002180500214050030c0500a1e02008000f008000b00800070080003))
+def cp_30_5 : CertItem := CI (some (BV 0x1400001100001100000e00001100000e00000e00000b00001100000e00000e00000b00000e00000b00000b00000800001100000e00000e00000b00000e00000b00000b00000800000e00000b00000b00000800000b000008000008000005 0xb00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b00000b 400 352)) 0 0x80000000 e0 (C 0 (W 0x31e0a0031e06) (C 1 (W 0x3101100318090061e02) (W 0x310110032009003240500318050061e02)))
+def cp_30_6 : CertItem := CI none 0 0x80000000 e0 (W 0x51e02)
+def cp_30_7 : CertItem := CI none 0 0x80000000 e0 (W 0x41e02)
+def wVec_31 : Fin 6 → ℕ := ![3,3,3,3,3,3]
+def fastW_31 (m : ℕ) : ℕ := cond (bitAt m 0) 3 0 + cond (bitAt m 1) 3 0 + cond (bitAt m 2) 3 0 + cond (bitAt m 3) 3 0 + cond (bitAt m 4) 3 0 + cond (bitAt m 5) 3 0
+def cFn_31 (k i : ℕ) : ℕ × ℕ := (fastW_31 i + 1 * k, 12)
+def rowZ_31 : ℕ → List ℕ
+  | 0 => (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302)
+  | 1 => (unpackBytes 30 0x333224140f0e0c0831292523222119151312110d0b0a0907060504030201)
+  | 2 => (unpackBytes 7 0x21110905030201)
+  | 3 => [0]
+  | _ => []
+def rowFl_31 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 1 0x1716)
+  | 1 => (unpackForbs 53 0x31250000000000003122000000000000232200000000000031190000000000002919000000000000311500000000000025150000000000001915000000000000311300000000000023130000000000001913000000000000151300000000000031120000000000002212000000000000191200000000000015120000000000001312000000000000290d000000000000250d000000000000190d000000000000150d000000000000290b000000000000230b000000000000190b000000000000130b0000000000000d0b000000000000290a000000000000220a000000000000190a000000000000120a0000000000000d0a0000000000000b0a00000000000025070000000000002307000000000000150700000000000013070000000000000d070000000000000b0700000000000025060000000000002206000000000000150600000000000012060000000000000d060000000000000a06000000000000070600000000000023040000000000002204000000000000130400000000000012040000000000000b040000000000000a0400000000000007040000000000000604)
+  | 2 => (unpackForbs 28 0x353300000000000033320000000000002d2b000000000000352700000000000035260000000000002726000000000000322400000000000035170000000000003317000000000000321600000000000017160000000000003314000000000000321400000000000017140000000000001614000000000000270f000000000000170f0000000000002d0e0000000000002a0e0000000000001d0e0000000000001a0e000000000000160e000000000000240c0000000000001b0c0000000000002708000000000000260800000000000024080000000000001708)
+  | 3 => (unpackForbs 39 0x3331000000000000323100000000000032220000000000001d190000000000001b1900000000000035150000000000001d15000000000000161500000000000033130000000000001b13000000000000171300000000000014130000000000003212000000000000161200000000000014120000000000002d0d0000000000001d0d0000000000000f0d0000000000000e0d0000000000002b0b0000000000001b0b0000000000000f0b0000000000000c0b0000000000002a0a0000000000001a0a0000000000000e0a0000000000000c0a000000000000270700000000000017070000000000000f070000000000000807000000000000260600000000000016060000000000000e060000000000000806000000000000240400000000000014040000000000000c040000000000000804)
+  | 4 => (unpackForbs 14 0x21110000000000002109000000000000210500000000000011050000000000000905000000000000210300000000000011030000000000000903000000000000050300000000000021020000000000001102000000000000090200000000000005020000000000000302)
+  | 5 => (unpackForbs 9 0x3112000000000000131200000000000023070000000000001307000000000000220600000000000007060000000000000a0400000000000007040000000000000604)
+  | 6 => (unpackForbs 19 0x19110000000000001311000000000000121100000000000019090000000000000d090000000000000b090000000000000a0900000000000015050000000000000d050000000000000705000000000000060500000000000013030000000000000b030000000000000703000000000000040300000000000022020000000000000a0200000000000006020000000000000402)
+  | 7 => (unpackForbs 6 0x110900000000000005030000000000001102000000000000090200000000000005020000000000000302)
+  | 8 => (unpackForbs 6 0x210100000000000011010000000000000901000000000000050100000000000003010000000000000201)
+  | _ => []
+def rowFbs_31 : ℕ → List (List ℕ)
+  | 1 => (rowFl_31 0)
+  | 2 => (rowFl_31 1) ++ (rowFl_31 2) ++ (rowFl_31 3)
+  | 3 => (rowFl_31 4) ++ (rowFl_31 5) ++ (rowFl_31 6)
+  | 4 => (rowFl_31 7) ++ (rowFl_31 8)
+  | _ => []
+def cp_31_0 : CertItem := CI none 0x117177f177f7ffe 0x8000000000000000 e0 (W 0)
+def cp_31_1 : CertItem := CI none 0x7011f011f7fff 0x8000000000000000 (fl 0x1716) (W 0x21eaa0021ea6002669a00266960021e72002666a00266660011e5a0011e560010003)
+def cp_31_2 : CertItem := CI (some (BV 0x1400001100001100000e00001100000e00000e00000b00001100000e00000e00000b00000e00000b00000b00000800001100000e00000e00000b00000e00000b00000b00000800000e00000b00000b00000800000b00000800000800000500001100000e00000e00000b00000e00000b00000b00000800000e00000b00000b00000800000b00000800000800000500000e00000b00000b00000800000b00000800000800000500000b000008000008000005000008000005000005000002 0xc00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c 704 768)) 0x100010117 0x8000000000000000 (N (N (N (N (N (N (N (fl 0x604) (fl 0x170f)) (N (fl 0x150d) (fl 0x2a0a))) (N (N (fl 0xd07) (fl 0x3533)) (N (fl 0x2919) (fl 0x1615)))) (N (N (N (fl 0x706) (fl 0x3317)) (N (fl 0x3112) (fl 0x2d0d))) (N (N (fl 0x190a) (fl 0x2606)) (N (fl 0x2708) e0)))) (N (N (N (N (fl 0x1204) (fl 0x3214)) (N (fl 0x1312) (fl 0x2b0b))) (N (N (fl 0x2507) (fl 0x2404)) (N (fl 0x3125) (fl 0x1d19)))) (N (N (N (fl 0x1506) (fl 0x3526)) (N (fl 0x3113) (fl 0x1413))) (N (N (fl 0x130b) (fl 0x2707)) (N (fl 0x1a0e) e0))))) (N (N (N (N (N (fl 0xa04) (fl 0x1614)) (N (fl 0x250d) (fl 0xf0b))) (N (N (fl 0x1507) (fl 0xc04)) (N (fl 0x2322) (fl 0x3515)))) (N (N (N (fl 0xd06) (fl 0x3224)) (N (fl 0x1913) (fl 0x1612))) (N (N (fl 0x290a) (fl 0xf07)) (N (fl 0x240c) e0)))) (N (N (N (N (fl 0x2204) (fl 0x1716)) (N (fl 0x1912) (fl 0xf0d))) (N (N (fl 0xd0a) (fl 0xe06)) (N (fl 0x2408) (fl 0x3231)))) (N (N (N (fl 0x2506) (fl 0x2d2b)) (N (fl 0x2515) (fl 0x1b13))) (N (N (fl 0x230b) (fl 0xe0a)) (N (fl 0x2a0e) e0)))))) (N (N (N (N (N (N (fl 0x704) (fl 0x270f)) (N (fl 0x190d) (fl 0xc0b))) (N (N (fl 0x1307) (fl 0x804)) (N (fl 0x3119) (fl 0x1d15)))) (N (N (N (fl 0xa06) (fl 0x3517)) (N (fl 0x1513) (fl 0x1412))) (N (N (fl 0x220a) (fl 0x807)) (N (fl 0x1b0c) e0)))) (N (N (N (N (fl 0x1304) (fl 0x3314)) (N (fl 0x1512) (fl 0xe0d))) (N (N (fl 0xb0a) (fl 0x806)) (N (fl 0x1708) (fl 0x3222)))) (N (N (N (fl 0x2206) (fl 0x3527)) (N (fl 0x1915) (fl 0x1713))) (N (N (fl 0x190b) (fl 0xc0a)) (N (fl 0x1d0e) e0))))) (N (N (N (N (N (fl 0xb04) (fl 0x1714)) (N (fl 0x290d) (fl 0x1b0b))) (N (N (fl 0x2307) (fl 0x1404)) (N (fl 0x3122) (fl 0x1b19)))) (N (N (N (fl 0x1206) (fl 0x2726)) (N (fl 0x2313) (fl 0x3212))) (N (N (fl 0xd0b) (fl 0x1707)) (N (fl 0x160e) e0)))) (N (N (N (N (fl 0x2304) (fl 0x3216)) (N (fl 0x2212) (fl 0x1d0d))) (N (N (fl 0x120a) (fl 0x1606)) (N (fl 0x2608) (fl 0x3331)))) (N (N (N (fl 0xb07) (fl 0x3332)) (N (fl 0x3115) (fl 0x3313))) (N (N (fl 0x290b) (fl 0x1a0a)) (N (fl 0x2d0e) e0))))))) (C 3 (C 5 (C 6 (C 9 (C 10 (C 12 (C 17 (C 18 (C 20 (C 24 (M 2 0x266aa00266a600666a20021ea2002669a0011e9600766920011e920021e8e004668a0041e8a0021e720021e6a0021e660021e560021e4e0021e3a0021e2e001661e001014300101db00101d700700cf0010127001012300200ff00100df) (W 0x466920031e8a00266860021e8600566620051e620011e3a0011e1e00400c700400c300101d300101cf001011b00100f300100eb)) (W 0x466a20031e8a00266860021e86001666200566520051e520011e3a0011e1e00101cb00400bf00400bb00101c700300b700101c3001010f00100e7)) (W 0x466a2001669600466920041e860016666002664a0051e4a0011e3a0011e2e00400b300400af00101bb00400ab00101b700400a700101b300100ef00100db)) (W 0x366a2001669600466920011e8e0041e8a001666a001666600266460051e460011e3a0011e2e00400a3004009f004009b00101ab004009700101a7004009300100f700100d7)) (M 2 0x2223100266e200266d200266aa00266a6002669a00266960071e8a00466860031e86002666a0021e66002665a0021e560021e4e0041e4a0041e32002662e002661e002012b00100cb00201bf00200b300600a300201a3008008f008008b002019f00800870080083002019b0020197)) (M 2 0x466920041e920021e8e00466860041e860021e720021e660021e5a00666520021e520021e4e00a662a0041e2a001012f002011f00800a300200fb0020193008007f008007b002018f00800770080073002018b008006f002018700100e300100df)) (M 2 0x466920041e920021e8e004668a0041e8a0021e720021e6a0021e5a001665600566520031e520011e4e00a66260041e26002013b001010b00800b300201070020183008006b0080067002017f0080063008005f002017b008005b0020177008005700200df)) (M 2 0x266e20021eb20021eaa0021e8e00466860041e860021e720021e6a002666600466620041e620021e56002662e00a661a0041e1a00101db0020133002011700101af00700a300200fb008006b00201730080053008004f002016f008004b0080047002016b0080043008003f0020167)) (M 2 0x266e200166c600266c20021eb20021eaa0021ea600466a20041ea20021e720021e6a0021e6600466620041e62001664e00a66160041e160020137001011300201bf00600b3002010300200eb008007b0020163008003b0080037002015f0080033008002f002015b008002b008002700201570080023)) (M 2 0x2300d004280d00266e200266d20021eb20021eaa0021ea600666a20021e9a0021e960021e720021e6a00266660061e62002665a00266560046652004660e0041e0e001013f00101df00101db00600d3002008f002008b002019b00201970020153008001f008001b002014f00800170080013002014b008000f008000b002014700800070080003))
+def cp_31_3 : CertItem := CI (some (BV 0x1500001200001200000f00001200000f00000f00000c00001200000f00000f00000c00000f00000c00000c00000900001200000f00000f00000c00000f00000c00000c00000900000f00000c00000c00000900000c00000900000900000600001200000f00000f00000c00000f00000c00000c00000900000f00000c00000c00000900000c00000900000900000600000f00000c00000c00000900000c00000900000900000600000c000009000009000006000009000006000006000003 0xc00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c 768 768)) 1 0x8000000000000000 (N (N (N (N (N (N (fl 770) (fl 0x705)) (N (fl 0xa04) e0)) (N (N (fl 0x2103) (fl 0x1311)) (N (fl 0x602) e0))) (N (N (N (fl 0x2102) (fl 0xb09)) (N (fl 0x2307) e0)) (N (N (fl 0x2109) e0) (N (fl 0x703) e0)))) (N (N (N (N (fl 0x902) (fl 0x1505)) (N (fl 0x2206) e0)) (N (N (fl 0x1105) e0) (N (fl 0x2202) e0))) (N (N (N (fl 0x903) (fl 0x1909)) (N (fl 0x3112) e0)) (N (N (fl 0x604) e0) (N (fl 0x1303) e0))))) (N (N (N (N (N (fl 0x502) (fl 0xd05)) (N (fl 0x706) e0)) (N (N (fl 0x905) (fl 0x1911)) (N (fl 0xa02) e0))) (N (N (N (fl 0x503) (fl 0xd09)) (N (fl 0x1312) e0)) (N (N (fl 0x2111) e0) (N (fl 0xb03) e0)))) (N (N (N (N (fl 0x1102) (fl 0xa09)) (N (fl 0x1307) e0)) (N (N (fl 0x2105) e0) (N (fl 0x403) e0))) (N (N (N (fl 0x1103) (fl 0x1211)) (N (fl 0x402) e0)) (N (N (fl 0x704) e0) (N (fl 0x605) e0)))))) (C 1 (C 2 (C 4 (C 8 (C 16 (C 32 (M 2 0x61ea200666920061e8a00666860061e6200666520031e4a0031e460061e32006662a006662600300570030047003003f003003b) (W 0x366a2003669200366820061e820031e6200366520031e4a0031e32003662a003005b0030053003004b0030043)) (W 0x31e8a0031e86003665200366420061e420031e32003662a0036626003661a006003700300a700300a3003009f003003b)) (W 0x366920031e8a0031e8600366520031e4600366420031e4200666220031e220060033003009b00300970030093003008f003004f003003b)) (W 0x31e8a0031e8600266620021e620031e4a00266460011e46003662a00666120031e12001660e006002f003008b006002b003008700600270030083003007f0020043)) (W 0x366920031e8a0031e8600366620031e520031e4600366260036616003660a0031e0a0060023003007b006001f0030077006001b00300730060017003006f)) (W 0x31e920031e8a003666200366520031e4a0031e46003662a003661a00366060031e06003006b0060013006000f0030067006000b00300630060007003005f0060003))
+def cp_31_4 : CertItem := CI (some (BV 0x1600001300001300001000001300001000001000000d00001300001000001000000d00001000000d00000d00000a00001300001000001000000d00001000000d00000d00000a00001000000d00000d00000a00000d00000a00000a00000700001300001000001000000d00001000000d00000d00000a00001000000d00000d00000a00000d00000a00000a00000700001000000d00000d00000a00000d00000a00000a00000700000d00000a00000a00000700000a000007000007000004 0xc00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c00000c 832 768)) 0 0x8000000000000000 (N (N (N (N (fl 770) (fl 0x501)) (N (fl 0x503) e0)) (N (N (fl 0x902) (fl 0x1101)) (N (fl 513) e0))) (N (N (N (fl 0x502) (fl 0x901)) (N (fl 0x1109) e0)) (N (N (fl 0x1102) (fl 0x2101)) (N (fl 769) e0)))) (C 0 (C 1 (M 2 0x26009002500900466920041e8a0041e8600466820061e8200466620041e520041e4a0041e460021e420041e32004662a00466260026622004661a004661600266120031e12003660e0011e0e001660a00800170050013) (W 0x21e860051e82002666200266520021e4a0021e460031e42002662a00266260016622002661a002661600466060041e06002000f004000b00400070050003)) (W 0x21e8a0021e860031e82002666200266520021e4a0021e460031e42002662a00266260016622002661a0026616001661200466020041e02002002f002002b00400270040023005001f005001b))
+def cp_31_5 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x11e860041e820011e620011e520011e4a0011e460041e42001662a00166260046622001661a001661600466120031e0600566020021e02)
+def cp_31_6 : CertItem := CI none 0 0x8000000000000000 e0 (W 0x3662200366120031e0a0031e060066602)
+def wVec_32 : Fin 4 → ℕ := ![5,5,5,5]
+def fastW_32 (m : ℕ) : ℕ := cond (bitAt m 0) 5 0 + cond (bitAt m 1) 5 0 + cond (bitAt m 2) 5 0 + cond (bitAt m 3) 5 0
+def cFn_32 (k i : ℕ) : ℕ × ℕ := (fastW_32 i + 2 * k, 18)
+def rowZ_32 : ℕ → List ℕ
+  | 0 => (unpackBytes 14 0xf0e0d0c0b0a0908070605040302)
+  | 2 => (unpackBytes 11 0xd0b0a0706040905030201)
+  | 3 => [0]
+  | _ => []
+def rowFl_32 : ℕ → List (List ℕ)
+  | 0 => (unpackForbs 6 0x90500000000000009030000000000000503000000000000090200000000000005020000000000000302)
+  | 1 => (unpackForbs 3 0xb0a00000000000007060000000000000704)
+  | 2 => (unpackForbs 12 0xd090000000000000b090000000000000a090000000000000d05000000000000070500000000000006050000000000000b03000000000000070300000000000004030000000000000a0200000000000006020000000000000402)
+  | 3 => (unpackForbs 2 0x5030000000000000902)
+  | 4 => (unpackForbs 4 0x901000000000000050100000000000003010000000000000201)
+  | _ => []
+def rowFbs_32 : ℕ → List (List ℕ)
+  | 3 => (rowFl_32 0) ++ (rowFl_32 1) ++ (rowFl_32 2)
+  | 4 => (rowFl_32 3) ++ (rowFl_32 4)
+  | _ => []
+def cp_32_0 : CertItem := CI none 0x7ffe 0x8000 e0 (W 0)
+def cp_32_2 : CertItem := CI none 0x177f 0x8000 e0 (W 0)
+def cp_32_3 : CertItem := CI (some (BV 0x1a00001500001500001000001500001000001000000b00001500001000001000000b00001000000b00000b000006 0x12000012000012000012000012000012000012000012000012000012000012000012000012000012000012000012 256 288)) 1 0x8000 (N (N (N (N (N (fl 770) (fl 0x705)) (N (fl 0xb0a) e0)) (N (N (fl 0x903) (fl 0xd09)) (N (fl 0x403) e0))) (N (N (N (fl 0x902) (fl 0xa09)) (N (fl 0x602) e0)) (N (N (fl 0x704) e0) (N (fl 0xb03) e0)))) (N (N (N (N (fl 0x502) (fl 0xd05)) (N (fl 0x402) e0)) (N (N (fl 0x905) e0) (N (fl 0x703) e0))) (N (N (N (fl 0x503) (fl 0xb09)) (N (fl 0xa02) e0)) (N (N (fl 0x706) e0) (N (fl 0x605) e0))))) (C 1 (C 2 (C 4 (C 8 (W 0x20023001001f001001b) (W 0x210190021015002100d0020053002004f002004b)) (W 0x214110021211002080d002004700700170020043002003f)) (W 0x2180900212090020a09002003b00700130020037007000f0020033)) (W 0x2180500214050020c05002002f007000b002002b007000700200270070003))
+def cp_32_4 : CertItem := CI (some (BV 0x1c00001700001700001200001700001200001200000d00001700001200001200000d00001200000d00000d000008 0x12000012000012000012000012000012000012000012000012000012000012000012000012000012000012000012 288 288)) 0 0x8000 (N (N (N (fl 0x902) (fl 0x501)) (N (fl 513) e0)) (N (N (fl 0x503) (fl 0x901)) (N (fl 769) e0))) (C 0 (W 0x500070050003) (W 0x500170050013005000f005000b))
+def cp_32_5 : CertItem := CI (some (BV 0x1e00001900001900001400001900001400001400000f00001900001400001400000f00001400000f00000f00000a 0x12000012000012000012000012000012000012000012000012000012000012000012000012000012000012000012 320 288)) 0 0x8000 e0 (C 1 (M 2 0x3101100310090030809) (M 2 0x1101100110090010809004100500408050040405))
+def cp_32_6 : CertItem := CI none 0 0x8000 e0 (W 0)
+def cp_32_7 : CertItem := CI none 0 0x8000 e0 (W 0)
+def cp_32_8 : CertItem := CI none 0 0x8000 e0 (W 0)
 
--- Helper for K.card bounds
-lemma K_card_le {r : ℕ} (e : Fin r ↪ Fin 12) {K : Finset (Fin 12)}
-    (hKsub : K ⊆ univ \ (univ.map e)) : K.card ≤ 12 - r := by
-  have hcap : (univ \ (univ.map e)).card = 12 - r := by
-    rw [card_sdiff_of_subset (subset_univ _), card_univ, Fintype.card_fin, card_map, card_univ, Fintype.card_fin]
-  exact (card_le_card hKsub).trans_eq hcap
+theorem cert_7_0 : checkCertItem 64 0 (cFn_7 0) 0 0 0x8888888088808001 [] (rowZ_7 0) (rowO_7 0) cp_7_0 = true := by
+  decide +kernel
 
-lemma K_eq_top_iff {r : ℕ} (e : Fin r ↪ Fin 12) {K : Finset (Fin 12)}
-    (hKsub : K ⊆ univ \ (univ.map e)) : K = univ \ (univ.map e) ↔ K.card = 12 - r := by
-  have hcap : (univ \ (univ.map e)).card = 12 - r := by
-    rw [card_sdiff_of_subset (subset_univ _), card_univ, Fintype.card_fin, card_map, card_univ, Fintype.card_fin]
-  constructor
-  · intro h; rw [h, hcap]
-  · intro h; exact eq_of_subset_of_card_le hKsub (by omega)
+theorem cert_7_1 : checkCertItem 64 0 (cFn_7 1) 0 0 0x8888888088808001 [] (rowZ_7 1) [63] cp_7_1 = true := by
+  decide +kernel
 
--- Compact 1-multiplier Term constructors (saves ~50 KiB on certificate data!)
-abbrev j1 (a b : ℕ) : Term := Term.j 1 a b
-abbrev f1 (a g : ℕ) : Term := Term.f 1 a g
-abbrev z1 (a : ℕ) : Term := Term.z 1 a
-abbrev o1 (a : ℕ) : Term := Term.o 1 a
-abbrev c1 (idx : ℕ) : Term := Term.c 1 idx
+theorem cert_7_2 : checkCertItem 64 0 (cFn_7 2) 0 0 0x8888888088808001 [] (rowZ_7 2) [63] cp_7_2 = true := by
+  decide +kernel
 
+theorem cert_7_3 : checkCertItem 64 0 (cFn_7 3) 0 0 0x8888888088808001 [] (rowZ_7 3) [63] cp_7_3 = true := by
+  decide +kernel
 
-open Term BnbTree FCutCert
+theorem cert_7_4 : checkCertItem 64 0 (cFn_7 4) 0 0 0x8888888088808001 [] [] [63] cp_7_4 = true := by
+  decide +kernel
 
--- ==================== Row 7 (r=6) ====================
-private def r7_ws : List ℕ := [5,5,4,4,4,4]
-private def r7_fi : List ℕ := [0,15,23,27,31,39,43,47,51,55,59,63]
-private def r7_prev : List ℕ := []
-private def r7_k0_fc : List FCutCert := []
-private def r7_k0_tr : BnbTree := lf 1 [1343489,1343490,688131,1474564,819205,819206,163847,1474568,819209,819210,163851,950284,294925,294926,180239,1474576,819217,819218,163859,950292,294933,294934,180247,950296,294937,294938,180251,426012,704543,1474592,819233,819234,163875,950308,294949,294950,180263,950312,294953,294954,180267,426028,704559,950320,294961,294962,180275,426036,704567,426040,704571,1228863]
-private lemma r7_k0_ok : checkLayer (r := 6) (cd := 1) 0 (VTree.ofFun 6 (fun a => (maskWeightFast r7_ws a : ℤ) + (1 : ℤ) * (0 : ℤ) - (16 : ℤ))) (0 : ℤ) (patGens 7) r7_fi r7_prev r7_k0_fc r7_k0_tr = true := by decide +kernel
-private def r7_k1_fc : List FCutCert := []
-private def r7_k1_tr : BnbTree := lf 1 [21383,19851,149389,18318,19342,18323,149397,150422,150937,152986,280476,19363,150437,152486,149417,149418,280492,19377,22961,150962,281524,282040,1867776,1212417,1212418,557059,1343492,688133,688134,1343496,688137,688138,819212,1343504,688145,688146,819220,819224,1343520,688161,688162,819236,819240,819248,1359935]
-private lemma r7_k1_ok : checkLayer (r := 6) (cd := 1) 1 (VTree.ofFun 6 (fun a => (maskWeightFast r7_ws a : ℤ) + (1 : ℤ) * (1 : ℤ) - (16 : ℤ))) (0 : ℤ) (patGens 7) r7_fi r7_prev r7_k1_fc r7_k1_tr = true := by decide +kernel
-private def r7_k2_fc : List FCutCert := []
-private def r7_k2_tr : BnbTree := br 12 (br 20 (br 5 (br 6 (lf 1 [280451,19331,19337,281993,22921,19850,18317,21393,154001,150418,284050,19349,21398,673688,18330,19873,22945,19362,415138,18340,19364,414628,18341,673704,19882,281520,22961,19378,150968,4874,268298,5646,134673,5273,5665,137761,1736704,1081345,1081346,1212420,557061,557062,1212424,688140,1212432,688148,1212448,1491007]) (lf 2 [808323,22915,935814,936838,1985926,938886,1987974,1988998,937354,808337,415122,150945,282018,809378,21929,658438,134406,660486,136454,268294,137478,6662,400390,138502,133769,135689,530441,6281,137226,135821,137230,266769,660498,136982,397848,135960,136729,397468,135710,136737,137761,6308,6697,3571712,2260993,2260994,2523140,1212421,11714566,2523144,1474572,2523152,1474580,2523168,3063871])) (lf 3 [1199491,152963,1460101,1461125,3034501,1463173,3036549,3037573,939401,152970,150929,940433,1068449,416161,1854882,789509,1053701,399365,268421,137733,662533,1051654,661510,792585,1053194,399882,133261,6157,268558,267793,266770,660498,267538,267794,267413,267286,135320,266777,267034,266780,266908,5406720,3440641,3440642,3833860,16171013,3833864,2261004,3833872,2261012,3833888,4636735])) (lf 1 [280451,19843,152965,18310,283526,19849,150929,21905,21906,416146,935828,412564,940436,546200,415137,542628,21412,18342,19888,267269,5126,264713,6665,2570,268298,6666,6157,2574,136209,3348,4244,266516,4756,5268,5396,6292,138260,7444,5653,5654,6424,6169,135452,1736704,1081345,1081346,1212420,1212424,688140,1212432,3981332,1212448,1491007])) (lf 1 [150915,153987,281477,416134,150921,285065,152970,411532,937356,939404,19348,414612,415128,154017,414628,19880,21928,21930,138245,6662,268298,133260,264460,3212,135308,266508,4748,5260,137228,6284,6412,6157,6670,267281,135698,4244,5653,5142,4888,5784,5658,135452,1736704,1081345,1081346,1212420,1212424,3981324,1212432,1212448,1491007])
-private lemma r7_k2_ok : checkLayer (r := 6) (cd := 1) 2 (VTree.ofFun 6 (fun a => (maskWeightFast r7_ws a : ℤ) + (1 : ℤ) * (2 : ℤ) - (16 : ℤ))) (0 : ℤ) (patGens 7) r7_fi r7_prev r7_k2_fc r7_k2_tr = true := by decide +kernel
-private def r7_k3_fc : List FCutCert := []
-private def r7_k3_tr : BnbTree := br 4 (br 8 (br 16 (br 1 (lf 1 [542594,281474,150403,22915,19845,152453,283526,284041,19850,152970,281484,414609,413074,411540,18332,1066912,416161,543652,544168,282032,19896,6661,3078,1289,137228,5652,397592,1605632,950273,1081348,1081352,1081360,1622079]) (lf 1 [2901889,543617,544129,545665,546177,2906497,1068431,1070479,1070003,1070515,769,1281,3073,2562,5634,7170,2307,398341,5126,137222,2185,264713,268298,264460,135436,266769,4372,4118,135320,135704,135193,4124,4385,6689,1605632,7913473,1081348,1081352,1081360,1622079])) (lf 1 [18305,545665,673666,21891,18310,283535,1066896,543632,544144,1069968,1070480,547216,542624,415136,18338,769,2049,1154,2050,2051,4227,398341,3078,7174,133641,6153,399370,133260,264460,5648,135697,6673,135698,135444,5140,266392,4632,4380,1605632,1081348,1081352,4767760,1622079])) (lf 1 [543617,283521,152450,547202,542600,1067912,544136,1069960,546184,1071496,807824,150432,642,1027,2051,4355,3077,137221,398342,4104,397833,399370,133260,264460,4112,136209,4626,135316,266516,135320,5656,4124,7220,1605632,1081348,4505608,1622079])) (lf 4 [2772353,284034,2513282,2508676,2509700,4607364,2511748,4609412,4610436,2119048,2119056,152987,2117024,661505,399873,514,393858,398850,394243,395267,397315,1841284,269316,1051653,136197,7173,1971206,6150,1050760,264456,268936,1970697,264714,1579018,788620,1575180,1052816,136848,399120,1839380,136212,790680,397848,1052697,266266,266268,4380,6717440,19709956,6733887])
-private lemma r7_k3_ok : checkLayer (r := 6) (cd := 1) 3 (VTree.ofFun 6 (fun a => (maskWeightFast r7_ws a : ℤ) + (1 : ℤ) * (3 : ℤ) - (16 : ℤ))) (0 : ℤ) (patGens 7) r7_fi r7_prev r7_k3_fc r7_k3_tr = true := by decide +kernel
-private def r7_k4_fc : List FCutCert := []
-private def r7_k4_tr : BnbTree := br 0 (lf 1 [413057,283521,18306,674690,152963,542596,281988,21894,674696,19337,152969,152970,283532,807824,150929,152978,283540,415128,149408,413088,154016,283556,411560,416176,131845,1029,2184,1546,4368,2578,135457,4641,1474560,1753151]) (lf 10 [33965952,7752576,7753088,7754624,7755136,33970560,12995983,12998031,12997555,12998067,3539457,2491137,1181185,1444097,5114882,1314306,1053186,1184770,1836035,528387,1028,3802372,1181828,1183876,4356,3150853,4200453,1181702,4460552,1183880,2365704,1181705,1577481,792585,1312780,2492556,1181710,1183758,1183888,3674384,2232850,5116948,3805210,83804160,18268223])
-private lemma r7_k4_ok : checkLayer (r := 6) (cd := 1) 4 (VTree.ofFun 6 (fun a => (maskWeightFast r7_ws a : ℤ) + (1 : ℤ) * (4 : ℤ) - (16 : ℤ))) (0 : ℤ) (patGens 7) r7_fi r7_prev r7_k4_fc r7_k4_tr = true := by decide +kernel
-private def r7_k5_fc : List FCutCert := []
-private def r7_k5_tr : BnbTree := lf 1 [411520,805760,675201,19842,545666,21379,806276,21381,22917,153990,150408,546184,152969,150410,280460,152976,547216,152465,152978,283540,284056,542624,154016,150945,150946,280484,280488,281520,1884223]
-private lemma r7_k5_ok : checkLayer (r := 6) (cd := 1) 5 (VTree.ofFun 6 (fun a => (maskWeightFast r7_ws a : ℤ) + (1 : ℤ) * (5 : ℤ) - (16 : ℤ))) (0 : ℤ) (patGens 7) r7_fi r7_prev r7_k5_fc r7_k5_tr = true := by decide +kernel
-private def r7_k6_fc : List FCutCert := []
-private def r7_k6_tr : BnbTree := lf 1 [673664,412544,412545,19841,544130,150916,414596,21381,21382,19336,545672,21897,19338,149388,673680,21393,21394,149396,150936,673696,19361,18338,150436,150952,150448,2015295]
-private lemma r7_k6_ok : checkLayer (r := 6) (cd := 1) 6 (VTree.ofFun 6 (fun a => (maskWeightFast r7_ws a : ℤ) + (1 : ℤ) * (6 : ℤ) - (16 : ℤ))) (0 : ℤ) (patGens 7) r7_fi r7_prev r7_k6_fc r7_k6_tr = true := by decide +kernel
-private lemma solve_row7 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem cert_7_5 : checkCertItem 64 0 (cFn_7 5) 0 0 0x8888888088808001 [] [] [63] cp_7_5 = true := by
+  decide +kernel
+
+theorem cert_7_6 : checkCertItem 64 0 (cFn_7 6) 0 0 0x8888888088808001 [] [] [63] cp_7_6 = true := by
+  decide +kernel
+
+theorem cert_8_0 : checkCertItem 128 0 (cFn_8 0) 0 0 0x80808080808080808080808080808001 [] (rowZ_8 0) (rowO_8 0) cp_8_0 = true := by
+  decide +kernel
+
+theorem cert_8_1 : checkCertItem 128 5 (cFn_8 1) 0 0 0x80808080808080808080808080808001 (rowFbs_8 1) (rowZ_8 1) [127] cp_8_1 = true := by
+  decide +kernel
+
+theorem cert_8_2 : checkCertItem 128 5 (cFn_8 2) 0 0 0x80808080808080808080808080808001 (rowFbs_8 2) (rowZ_8 2) [127] cp_8_2 = true := by
+  decide +kernel
+
+theorem cert_8_3 : checkCertItem 128 0 (cFn_8 3) 0 0 0x80808080808080808080808080808001 [] (rowZ_8 3) [127] cp_8_3 = true := by
+  decide +kernel
+
+theorem cert_8_4 : checkCertItem 128 0 (cFn_8 4) 0 0 0x80808080808080808080808080808001 [] [] [127] cp_8_4 = true := by
+  decide +kernel
+
+theorem cert_8_5 : checkCertItem 128 0 (cFn_8 5) 0 0 0x80808080808080808080808080808001 [] [] [127] cp_8_5 = true := by
+  decide +kernel
+
+theorem cert_12_0 : checkCertItem 64 0 (cFn_12 0) 0 0 0x8080808080808001 [] (rowZ_12 0) (rowO_12 0) cp_12_0 = true := by
+  decide +kernel
+
+theorem cert_12_1 : checkCertItem 64 0 (cFn_12 1) 0 0 0x8080808080808001 [] (rowZ_12 1) [63] cp_12_1 = true := by
+  decide +kernel
+
+theorem cert_12_2 : checkCertItem 64 4 (cFn_12 2) 0 0 0x8080808080808001 (rowFbs_12 2) (rowZ_12 2) [63] cp_12_2 = true := by
+  decide +kernel
+
+theorem cert_12_3 : checkCertItem 64 4 (cFn_12 3) 0 0 0x8080808080808001 (rowFbs_12 3) (rowZ_12 3) [63] cp_12_3 = true := by
+  decide +kernel
+
+theorem cert_12_4 : checkCertItem 64 0 (cFn_12 4) 0 0 0x8080808080808001 [] [] [63] cp_12_4 = true := by
+  decide +kernel
+
+theorem cert_12_5 : checkCertItem 64 0 (cFn_12 5) 0 0 0x8080808080808001 [] [] [63] cp_12_5 = true := by
+  decide +kernel
+
+theorem cert_12_6 : checkCertItem 64 0 (cFn_12 6) 0 0 0x8080808080808001 [] [] [63] cp_12_6 = true := by
+  decide +kernel
+
+theorem cert_16_0 : checkCertItem 32 0 (cFn_16 0) 0 2 0x88808001 [] (rowZ_16 0) (rowO_16 0) cp_16_0 = true := by
+  decide +kernel
+
+theorem cert_16_1 : checkCertItem 32 0 (cFn_16 1) 0 0 0x88808001 [] (rowZ_16 1) [31] cp_16_1 = true := by
+  decide +kernel
+
+theorem cert_16_2 : checkCertItem 32 3 (cFn_16 2) 0 0 0x88808001 (rowFbs_16 2) (rowZ_16 2) [31] cp_16_2 = true := by
+  decide +kernel
+
+theorem cert_16_3 : checkCertItem 32 4 (cFn_16 3) 0 0 0x88808001 (rowFbs_16 3) (rowZ_16 3) [31] cp_16_3 = true := by
+  decide +kernel
+
+theorem cert_16_4 : checkCertItem 32 0 (cFn_16 4) 0 0 0x88808001 [] [] [31] cp_16_4 = true := by
+  decide +kernel
+
+theorem cert_16_5 : checkCertItem 32 0 (cFn_16 5) 0 0 0x88808001 [] [] [31] cp_16_5 = true := by
+  decide +kernel
+
+theorem cert_16_6 : checkCertItem 32 0 (cFn_16 6) 0 0 0x88808001 [] [] [31] cp_16_6 = true := by
+  decide +kernel
+
+theorem cert_16_7 : checkCertItem 32 0 (cFn_16 7) 2 0 0x88808001 [] [] [31] cp_16_7 = true := by
+  decide +kernel
+
+theorem cert_26_0 : checkCertItem 64 2 (cFn_26 0) 0 0 0x8000800080808001 (rowFbs_26 0) (rowZ_26 0) (rowO_26 0) cp_26_0 = true := by
+  decide +kernel
+
+theorem cert_26_1 : checkCertItem 64 6 (cFn_26 1) 0 0 0x8000800080808001 (rowFbs_26 1) (rowZ_26 1) [63] cp_26_1 = true := by
+  decide +kernel
+
+theorem cert_26_2 : checkCertItem 64 7 (cFn_26 2) 0 0 0x8000800080808001 (rowFbs_26 2) (rowZ_26 2) [63] cp_26_2 = true := by
+  decide +kernel
+
+theorem cert_26_3 : checkCertItem 64 5 (cFn_26 3) 0 0 0x8000800080808001 (rowFbs_26 3) (rowZ_26 3) [63] cp_26_3 = true := by
+  decide +kernel
+
+theorem cert_26_4 : checkCertItem 64 0 (cFn_26 4) 0 0 0x8000800080808001 [] [] [63] cp_26_4 = true := by
+  decide +kernel
+
+theorem cert_26_5 : checkCertItem 64 0 (cFn_26 5) 0 0 0x8000800080808001 [] [] [63] cp_26_5 = true := by
+  decide +kernel
+
+theorem cert_26_6 : checkCertItem 64 0 (cFn_26 6) 0 0 0x8000800080808001 [] [] [63] cp_26_6 = true := by
+  decide +kernel
+
+theorem cert_27_0 : checkCertItem 64 0 (cFn_27 0) 0 7 0x8000800080008001 (rowFbs_27 0) (rowZ_27 0) (rowO_27 0) cp_27_0 = true := by
+  decide +kernel
+
+theorem cert_27_1 : checkCertItem 64 7 (cFn_27 1) 0 0 0x8000800080008001 (rowFbs_27 1) (rowZ_27 1) [63] cp_27_1 = true := by
+  decide +kernel
+
+theorem cert_27_2 : checkCertItem 64 9 (cFn_27 2) 0 0 0x8000800080008001 (rowFbs_27 2) (rowZ_27 2) [63] cp_27_2 = true := by
+  decide +kernel
+
+theorem cert_27_3 : checkCertItem 64 8 (cFn_27 3) 0 0 0x8000800080008001 (rowFbs_27 3) (rowZ_27 3) [63] cp_27_3 = true := by
+  decide +kernel
+
+theorem cert_27_4 : checkCertItem 64 0 (cFn_27 4) 0 0 0x8000800080008001 [] [] [63] cp_27_4 = true := by
+  decide +kernel
+
+theorem cert_27_5 : checkCertItem 64 0 (cFn_27 5) 0 0 0x8000800080008001 [] [] [63] cp_27_5 = true := by
+  decide +kernel
+
+theorem cert_27_6 : checkCertItem 64 0 (cFn_27 6) 7 0 0x8000800080008001 [] [] [63] cp_27_6 = true := by
+  decide +kernel
+
+theorem cert_28_0 : checkCertItem 32 0 (cFn_28 0) 0 5 0x80808001 [] (rowZ_28 0) (rowO_28 0) cp_28_0 = true := by
+  decide +kernel
+
+theorem cert_28_1 : checkCertItem 32 0 (cFn_28 1) 0 0 0x80808001 (rowFbs_28 1) (rowZ_28 1) [31] cp_28_1 = true := by
+  decide +kernel
+
+theorem cert_28_2 : checkCertItem 32 6 (cFn_28 2) 0 0 0x80808001 (rowFbs_28 2) (rowZ_28 2) [31] cp_28_2 = true := by
+  decide +kernel
+
+theorem cert_28_3 : checkCertItem 32 7 (cFn_28 3) 0 0 0x80808001 (rowFbs_28 3) (rowZ_28 3) [31] cp_28_3 = true := by
+  decide +kernel
+
+theorem cert_28_4 : checkCertItem 32 3 (cFn_28 4) 0 0 0x80808001 (rowFbs_28 4) [] [31] cp_28_4 = true := by
+  decide +kernel
+
+theorem cert_28_5 : checkCertItem 32 0 (cFn_28 5) 0 0 0x80808001 [] [] [31] cp_28_5 = true := by
+  decide +kernel
+
+theorem cert_28_6 : checkCertItem 32 0 (cFn_28 6) 0 0 0x80808001 [] [] [31] cp_28_6 = true := by
+  decide +kernel
+
+theorem cert_28_7 : checkCertItem 32 0 (cFn_28 7) 5 0 0x80808001 [] [] [31] cp_28_7 = true := by
+  decide +kernel
+
+theorem cert_29_0 : checkCertItem 64 0 (cFn_29 0) 0 0 0x8000800080000001 [] (rowZ_29 0) (rowO_29 0) cp_29_0 = true := by
+  decide +kernel
+
+theorem cert_29_1 : checkCertItem 64 7 (cFn_29 1) 0 0 0x8000800080000001 (rowFbs_29 1) (rowZ_29 1) [63] cp_29_1 = true := by
+  decide +kernel
+
+theorem cert_29_2 : checkCertItem 64 7 (cFn_29 2) 0 0 0x8000800080000001 (rowFbs_29 2) (rowZ_29 2) [63] cp_29_2 = true := by
+  decide +kernel
+
+theorem cert_29_3 : checkCertItem 64 7 (cFn_29 3) 0 0 0x8000800080000001 (rowFbs_29 3) (rowZ_29 3) [63] cp_29_3 = true := by
+  decide +kernel
+
+theorem cert_29_4 : checkCertItem 64 4 (cFn_29 4) 0 0 0x8000800080000001 (rowFbs_29 4) [] [63] cp_29_4 = true := by
+  decide +kernel
+
+theorem cert_29_5 : checkCertItem 64 0 (cFn_29 5) 0 0 0x8000800080000001 [] [] [63] cp_29_5 = true := by
+  decide +kernel
+
+theorem cert_29_6 : checkCertItem 64 0 (cFn_29 6) 0 0 0x8000800080000001 [] [] [63] cp_29_6 = true := by
+  decide +kernel
+
+theorem cert_30_0 : checkCertItem 32 0 (cFn_30 0) 0 6 0x80008001 [] (rowZ_30 0) (rowO_30 0) cp_30_0 = true := by
+  decide +kernel
+
+theorem cert_30_1 : checkCertItem 32 0 (cFn_30 1) 0 0 0x80008001 (rowFbs_30 1) (rowZ_30 1) [31] cp_30_1 = true := by
+  decide +kernel
+
+theorem cert_30_2 : checkCertItem 32 5 (cFn_30 2) 0 0 0x80008001 (rowFbs_30 2) (rowZ_30 2) [31] cp_30_2 = true := by
+  decide +kernel
+
+theorem cert_30_3 : checkCertItem 32 6 (cFn_30 3) 0 0 0x80008001 (rowFbs_30 3) (rowZ_30 3) [31] cp_30_3 = true := by
+  decide +kernel
+
+theorem cert_30_4 : checkCertItem 32 4 (cFn_30 4) 0 0 0x80008001 (rowFbs_30 4) [] [31] cp_30_4 = true := by
+  decide +kernel
+
+theorem cert_30_5 : checkCertItem 32 0 (cFn_30 5) 0 0 0x80008001 [] [] [31] cp_30_5 = true := by
+  decide +kernel
+
+theorem cert_30_6 : checkCertItem 32 0 (cFn_30 6) 0 0 0x80008001 [] [] [31] cp_30_6 = true := by
+  decide +kernel
+
+theorem cert_30_7 : checkCertItem 32 0 (cFn_30 7) 6 0 0x80008001 [] [] [31] cp_30_7 = true := by
+  decide +kernel
+
+theorem cert_31_0 : checkCertItem 64 0 (cFn_31 0) 0 6 0x8008000000008001 [] (rowZ_31 0) [63] cp_31_0 = true := by
+  decide +kernel
+
+theorem cert_31_1 : checkCertItem 64 0 (cFn_31 1) 0 0 0x8008000000008001 (rowFbs_31 1) (rowZ_31 1) [63] cp_31_1 = true := by
+  decide +kernel
+
+theorem cert_31_2 : checkCertItem 64 7 (cFn_31 2) 0 0 0x8008000000008001 (rowFbs_31 2) (rowZ_31 2) [63] cp_31_2 = true := by
+  decide +kernel
+
+theorem cert_31_3 : checkCertItem 64 6 (cFn_31 3) 0 0 0x8008000000008001 (rowFbs_31 3) (rowZ_31 3) [63] cp_31_3 = true := by
+  decide +kernel
+
+theorem cert_31_4 : checkCertItem 64 4 (cFn_31 4) 0 0 0x8008000000008001 (rowFbs_31 4) [] [63] cp_31_4 = true := by
+  decide +kernel
+
+theorem cert_31_5 : checkCertItem 64 0 (cFn_31 5) 0 0 0x8008000000008001 [] [] [63] cp_31_5 = true := by
+  decide +kernel
+
+theorem cert_31_6 : checkCertItem 64 0 (cFn_31 6) 6 0 0x8008000000008001 [] [] [63] cp_31_6 = true := by
+  decide +kernel
+
+theorem cert_32_0 : checkCertItem 16 0 (cFn_32 0) 0 16 0x8001 [] (rowZ_32 0) [15] cp_32_0 = true := by
+  decide +kernel
+
+theorem cert_32_2 : checkCertItem 16 0 (cFn_32 2) 0 0 0x8001 [] (rowZ_32 2) [15] cp_32_2 = true := by
+  decide +kernel
+
+theorem cert_32_3 : checkCertItem 16 5 (cFn_32 3) 0 0 0x8001 (rowFbs_32 3) (rowZ_32 3) [15] cp_32_3 = true := by
+  decide +kernel
+
+theorem cert_32_4 : checkCertItem 16 3 (cFn_32 4) 0 0 0x8001 (rowFbs_32 4) [] [15] cp_32_4 = true := by
+  decide +kernel
+
+theorem cert_32_5 : checkCertItem 16 0 (cFn_32 5) 0 0 0x8001 [] [] [15] cp_32_5 = true := by
+  decide +kernel
+
+theorem cert_32_6 : checkCertItem 16 0 (cFn_32 6) 0 0 0x8001 [] [] [15] cp_32_6 = true := by
+  decide +kernel
+
+theorem cert_32_7 : checkCertItem 16 0 (cFn_32 7) 0 0 0x8001 [] [] [15] cp_32_7 = true := by
+  decide +kernel
+
+theorem cert_32_8 : checkCertItem 16 0 (cFn_32 8) 16 0 0x8001 [] [] [15] cp_32_8 = true := by
+  decide +kernel
+
+theorem solve_7 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 7) (hprev : ∀ pr ∈ r7_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r7_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 7, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 7, g < 2 ^ r7_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 7).all (· < 2 ^ r7_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r7_fi, b < 2 ^ r7_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r7_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r7_ws.length - 1 ∈ r7_fi := by decide
-  apply weight_from_fibers (r := r7_ws.length) (by decide) F e full (fun i => r7_ws[i.val]'i.isLt) 1 16 (by decide) (by decide) (0 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 6 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 6 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (0 : ℤ) else 0) - (if K = ∅ then (0 : ℤ) else 0) =
-      (if K.card = 6 then (0 : ℤ) else 0) - (if K.card = 0 then (0 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r7_ws) hKsub hk hne hGens hFi hTop hprev r7_k0_fc r7_k0_tr r7_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 1) 1 closed minSize (ws := r7_ws) hKsub hk hne hGens hFi hTop hprev r7_k1_fc r7_k1_tr r7_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 1) 2 closed minSize (ws := r7_ws) hKsub hk hne hGens hFi hTop hprev r7_k2_fc r7_k2_tr r7_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 1) 3 closed minSize (ws := r7_ws) hKsub hk hne hGens hFi hTop hprev r7_k3_fc r7_k3_tr r7_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r7_ws) hKsub hk hne hGens hFi hTop hprev r7_k4_fc r7_k4_tr r7_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r7_ws) hKsub hk hne hGens hFi hTop hprev r7_k5_fc r7_k5_tr r7_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r7_ws) hKsub hk hne hGens hFi hTop hprev r7_k6_fc r7_k6_tr r7_k6_ok
-    simpa [hk] using h
-  | _ + 7 => omega
+    (hcopy : HasCopy 6 mi_7 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 6 F closed empty full minSize mi_7 miExp_7 [(15,23),(15,39),(15,51),(23,39),(27,43)] 0x8888888088808001 wVec_7 fastW_7 1 16 0 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro _e _K _sub _D _hD v _hv _hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 6) ≤ 255 := by decide
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 6 0 hn255 (cFn_7 0) 0 0 0x8888888088808001 [] (rowZ_7 0) (rowO_7 0) bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_list (stable 0 hk_eq) (rowO_7 0) (by decide +kernel)) cert_7_0
+  · exact cert_step 6 0 hn255 (cFn_7 1) 0 0 0x8888888088808001 [] (rowZ_7 1) [63] bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 1 hk_eq) (unpackBytes 22 0x31292523222119151312110d0b0a0907060504030201) (by decide +kernel)) (stable_top (stable 1 hk_eq 63 (Or.inl rfl))) cert_7_1
+  · exact cert_step 6 0 hn255 (cFn_7 2) 0 0 0x8888888088808001 [] (rowZ_7 2) [63] bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 2 hk_eq) (unpackBytes 7 0x21110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 63 (Or.inl rfl))) cert_7_2
+  · exact cert_step 6 0 hn255 (cFn_7 3) 0 0 0x8888888088808001 [] (rowZ_7 3) [63] bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 63 (Or.inl rfl))) cert_7_3
+  · exact cert_step 6 0 hn255 (cFn_7 4) 0 0 0x8888888088808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 63 (Or.inl rfl))) cert_7_4
+  · exact cert_step 6 0 hn255 (cFn_7 5) 0 0 0x8888888088808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 63 (Or.inl rfl))) cert_7_5
+  · exact cert_step 6 0 hn255 (cFn_7 6) 0 0 0x8888888088808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 63 (Or.inl rfl))) cert_7_6
 
--- ==================== Row 8 (r=7) ====================
-private def r8_ws : List ℕ := [8,8,8,6,6,6,6]
-private def r8_fi : List ℕ := [0,15,23,31,39,47,55,63,71,79,87,95,103,111,119,127]
-private def r8_prev : List ℕ := [7]
-private def r8_k0_fc : List FCutCert := []
-private def r8_k0_tr : BnbTree := lf 2 [144667,136861,146462,138411,138542,138419,145589,146486,144057,404666,10044,142012,142140,13116,141771,142925,13134,144729,670298,407772,144739,670825,670060,5406721,5406722,3309571,5406724,3309573,3309574,1212423,5931016,3833865,3833866,1736715,3833868,1736717,1736718,180239,5931024,3833873,3833874,1736723,3833876,1736725,1736726,180247,4358168,2261017,2261018,2261020,1753119,5931040,3833889,3833890,1736739,3833892,1736741,1736742,180263,4358184,2261033,2261034,2261036,1753135,4358192,2261041,2261042,2261044,1753143,2785336,3326015,5931072,3833921,3833922,1736771,3833924,1736773,1736774,180295,4358216,2261065,2261066,2261068,1753167,4358224,2261073,2261074,2261076,1753175,2785368,3326047,4358240,2261089,2261090,2261092,1753191,2785384,3326063,2785392,3326071,4898943]
-private lemma r8_k0_ok : checkLayer (r := 7) (cd := 1) 0 (VTree.ofFun 7 (fun a => (maskWeightFast r8_ws a : ℤ) + (2 : ℤ) * (0 : ℤ) - (29 : ℤ))) (0 : ℤ) (patGens 8) r8_fi r8_prev r8_k0_fc r8_k0_tr = true := by decide +kernel
-private def r8_k1_fc : List FCutCert := []
-private def r8_k1_t0 : BnbTree := br 44 (br 56 (br 88 (br 104 (br 112 (lf 1 [281479,543627,280461,21389,545678,542611,280469,152469,411542,938911,280483,19363,150437,283557,412582,680881,149426,549810,542644,150467,287683,543685,281542,152518,281545,414665,149450,152522,804812,804817,411604,21463,18396,807905,804834,18410,18412,19441,19442,19444,13453,4886,6307,146484,7481,15420,272970,799314,11609,3440640,2392065,2392066,1343491,2392068,1343493,1343494,2654216,1605641,1605642,1605644,2654224,1605649,1605650,1605652,1867800,819225,819226,819228,2654240,1605665,1605666,1605668,1867816,819241,819242,819244,1867824,1081400,2654272,1605697,1605698,1605700,1867848,1867856,1081432,1867872,1081448,1081456,2670719]) (lf 1 [281479,280462,18323,542613,280470,411555,280485,149414,283558,542641,150449,804786,805812,18361,18362,18364,287683,280521,411594,149452,152524,805841,542674,150482,804820,18393,18394,18396,807905,542690,152546,804836,18409,1854448,538635,538637,145422,407571,145430,14371,145445,145475,538693,538694,407625,276554,276556,14442,14444,15473,15474,15476,3440640,2392065,2392066,1343491,2392068,1343493,1343494,2654216,1605641,1605642,1605644,2654224,1605649,1605650,1605652,1867800,819225,819226,819228,2654240,1605665,1605666,1605668,1867816,819241,819242,819244,1867824,1081400,2654272,1605697,1605698,1605700,1867848,1867856,1081432,1867872,1081448,6602864,2670719])) (lf 2 [674695,1198987,673677,150414,673685,411555,676771,1197989,411558,1723313,1198002,412594,1722292,149433,149434,149436,680902,1723337,411594,1199050,1722316,411601,150481,674770,1199060,149466,1201121,1330146,19428,938980,3819496,2247664,406541,930830,1192979,406549,1192982,668710,1193027,1193029,408646,930897,930898,406612,143961,144476,143969,144737,12898,144610,145640,145768,146024,146540,6979584,4882433,4882434,2785283,4882436,2785285,2785286,5406728,3309577,3309578,3309580,5406736,3309585,3309586,3309588,3833880,1736729,1736730,1736732,5406752,3309601,3309602,3309604,3833896,1736745,1736746,1736748,3833904,2261048,5406784,3309633,3309634,3309636,3833928,3833936,2261080,3833952,13287528,5423231])) (lf 1 [287623,150411,152459,280461,152461,545678,542611,149397,281493,283557,542641,150449,805810,804788,18361,18362,18364,542665,545738,411596,21452,676817,281554,674772,1853400,414689,414690,21476,1066984,1068016,11275,535574,535587,142373,535590,535619,535621,142406,277574,9545,11849,9802,11468,11601,10834,275026,274648,274776,275032,13528,13656,13912,14552,14680,14936,3440640,2392065,2392066,1343491,2392068,1343493,1343494,2654216,1605641,1605642,1605644,2654224,1605649,1605650,1605652,1867800,819225,819226,819228,2654240,1605665,1605666,1605668,1867816,819241,819242,819244,1867824,1081400,2654272,1605697,1605698,1605700,1867848,1867856,6602840,1867872,2670719])) (lf 2 [680839,1198987,936845,673678,674707,1197987,411557,411558,676774,1461169,674738,943028,3819448,804809,542666,673740,281553,1460178,150482,1592276,2246616,412641,807905,1332194,1198052,2246632,149481,2247664,138253,400398,400403,1186837,1186838,670757,137777,137778,664754,138420,1188280,1188536,1188664,927032,665144,927928,142520,142904,144696,144952,140858,141500,9545,10833,145626,12641,143969,143970,146034,6979584,4882433,4882434,2785283,4882436,2785285,2785286,5406728,3309577,3309578,3309580,5406736,3309585,3309586,3309588,3833880,1736729,1736730,1736732,5406752,3309601,3309602,3309604,3833896,1736745,1736746,1736748,3833904,13287480,5406784,3309633,3309634,3309636,3833928,3833936,3833952,5423231])) (lf 3 [1074055,542603,411533,674701,1854350,1067925,1066902,680854,287647,1723299,1461157,19366,1069990,3426220,5786540,5792684,2253748,680899,1854405,21446,674759,1460170,1067978,1853388,673748,3033048,280540,938977,2249700,3427312,1192971,273421,145933,1848339,665109,7203,267813,267814,137766,2365612,2234668,138412,269612,2630828,2631852,2631980,1845804,273580,273708,2634028,276652,276780,144433,6706,144946,1188664,1585336,275768,13881,275644,1064003,275014,14918,10518528,7372801,7372802,4227075,7372804,4227077,4227078,8159240,5013513,5013514,5013516,8159248,5013521,5013522,5013524,5799960,2654233,2654234,2654236,8159264,5013537,5013538,5013540,5799976,2654249,2654250,33341484,5799984,8159296,5013569,5013570,5013572,5800008,5800016,5800032,8175743])
-private def r8_k1_t1 : BnbTree := br 25 (br 26 (br 28 (br 41 (br 42 (r8_k1_t0) (lf 2 [673671,936843,1198989,942990,674707,942998,943011,676773,412582,680870,2246570,3820458,3826602,1723314,674755,418757,281542,156614,412617,411594,674762,673740,19410,2246616,149466,412641,1723362,414692,1461232,140555,140558,406547,1186837,144662,136483,406565,136746,1448106,1710634,138410,533290,1189034,927274,1714346,141610,1714730,142506,142890,143530,12842,144554,145578,145706,145962,670762,141612,405676,669740,144433,139704,405688,144952,139706,144444,668741,1061458,6979584,4882433,4882434,2785283,4882436,2785285,2785286,5406728,3309577,3309578,3309580,5406736,3309585,3309586,3309588,3833880,1736729,1736730,1736732,5406752,3309601,3309602,3309604,3833896,1736745,22200362,3833904,5406784,3309633,3309634,3309636,3833928,3833936,3833952,5423231])) (lf 2 [680839,673675,418699,1198989,418702,281491,414611,935829,156565,281494,156566,1074083,412581,676773,1199014,2246569,3820457,3826601,1598385,935875,935877,1723337,674767,1723345,1198040,281569,1070049,281570,1068016,150513,269326,275470,267411,537622,6435,660777,136745,1317161,1448489,138793,139689,1451305,1713705,1714473,1714729,11305,142633,142889,1062953,145705,145961,671273,136746,137770,142506,146474,408619,797740,274732,12849,144562,405816,1061432,144696,144953,144442,143941,140614,930886,143713,143970,6979584,4882433,4882434,2785283,4882436,2785285,2785286,5406728,3309577,3309578,3309580,5406736,3309585,3309586,3309588,3833880,1736729,1736730,1736732,5406752,3309601,3309602,3309604,3833896,23511081,3833904,5406784,3309633,3309634,3309636,3833928,3833936,3833952,5423231])) (lf 2 [680839,149387,411533,418701,1205134,1201043,938901,674710,2246556,3822492,3826588,545699,21413,287654,935849,1197994,549809,811956,1201093,545734,149449,1460172,1201103,412626,1723348,1591268,804840,2247664,924683,140813,134677,134678,141590,1053340,791324,136348,268444,792860,1451164,1451292,142492,142620,1716380,1716508,1192988,144540,144668,145564,145692,535587,136489,136745,142890,927916,403756,137777,142385,145969,797746,533300,1188280,142393,142394,141628,144970,670801,12882,13394,6979584,4882433,4882434,2785283,4882436,2785285,2785286,5406728,3309577,3309578,3309580,5406736,3309585,3309586,3309588,3833880,1736729,1736730,22200348,5406752,3309601,3309602,3309604,3833896,3833904,5406784,3309633,3309634,3309636,3833928,3833936,3833952,5423231])) (lf 2 [676743,673675,25483,545678,680851,674709,938902,2246554,3822490,3826586,418725,1467305,1197994,673708,287663,1199026,156594,414659,680899,1201093,1329098,673740,1461204,411618,1199074,1066984,149482,2247664,9483,145675,134669,662541,144397,136462,275470,134419,137491,404501,134422,1448090,1448474,138394,138778,1188634,1451162,140826,142490,142874,1716378,1716762,406554,144538,144922,145562,145946,670746,660124,665756,1190179,137766,141606,666662,136489,928812,142641,140472,140856,927928,140858,140874,141906,6979584,4882433,4882434,2785283,4882436,2785285,2785286,5406728,3309577,3309578,3309580,5406736,3309585,3309586,3309588,3833880,1736729,22200346,5406752,3309601,3309602,3309604,3833896,3833904,5406784,3309633,3309634,3309636,3833928,3833936,3833952,5423231])) (lf 2 [680839,673675,414603,1201037,25486,150419,414611,156563,412565,938902,2246553,3822489,3826585,676771,674725,411561,680873,943020,943026,18371,938949,674758,21446,1722313,149452,1199057,414673,1070049,1984488,2247664,928782,15374,139667,134293,137365,141845,140054,134425,135577,1447193,398873,1186329,1451545,1452313,403993,142617,536729,1716505,1716761,144665,144921,145561,145689,145945,277529,134682,1184538,399644,8988,533788,146460,144547,273445,11429,136489,136745,137521,141617,928305,404532,795064,1058104,143032,139961,11322,11450,142396,144476,6979584,4882433,4882434,2785283,4882436,2785285,2785286,5406728,3309577,3309578,3309580,5406736,3309585,3309586,3309588,3833880,22462489,5406752,3309601,3309602,3309604,3833896,3833904,5406784,3309633,3309634,3309636,3833928,3833936,3833952,5423231])
-private def r8_k1_tr : BnbTree := r8_k1_t1
-private lemma r8_k1_ok : checkLayer (r := 7) (cd := 1) 1 (VTree.ofFun 7 (fun a => (maskWeightFast r8_ws a : ℤ) + (2 : ℤ) * (1 : ℤ) - (29 : ℤ))) (0 : ℤ) (patGens 8) r8_fi r8_prev r8_k1_fc r8_k1_tr = true := by decide +kernel
-private def r8_k2_fc : List FCutCert := [d [3,5,6,17,18,20] 7 [7,8,0,1,2,4],d [3,9,10,17,18,24] 7 [7,8,0,1,3,4],d [3,9,10,33,34,40] 7 [7,8,0,1,3,5],d [3,9,10,65,66,72] 7 [7,8,0,1,3,6],d [3,17,18,33,34,48] 7 [7,8,0,1,4,5],d [5,9,12,33,36,40] 7 [7,8,0,2,3,5],d [5,9,12,65,68,72] 7 [7,8,0,2,3,6],d [5,33,36,65,68,96] 7 [7,8,0,2,5,6],d [9,17,24,33,40,48] 7 [7,8,0,3,4,5],d [9,17,24,65,72,80] 7 [7,8,0,3,4,6],d [9,33,40,65,72,96] 7 [7,8,0,3,5,6],d [17,33,48,65,80,96] 7 [7,8,0,4,5,6],d [6,10,12,66,68,72] 7 [7,8,1,2,3,6],d [6,18,20,34,36,48] 7 [7,8,1,2,4,5],d [6,18,20,66,68,80] 7 [7,8,1,2,4,6],d [6,34,36,66,68,96] 7 [7,8,1,2,5,6],d [10,18,24,34,40,48] 7 [7,8,1,3,4,5],d [10,18,24,66,72,80] 7 [7,8,1,3,4,6],d [10,34,40,66,72,96] 7 [7,8,1,3,5,6],d [18,34,48,66,80,96] 7 [7,8,1,4,5,6],d [12,20,24,36,40,48] 7 [7,8,2,3,4,5],d [12,20,24,68,72,80] 7 [7,8,2,3,4,6],d [12,36,40,68,72,96] 7 [7,8,2,3,5,6],d [20,36,48,68,80,96] 7 [7,8,2,4,5,6],d [24,40,48,72,80,96] 7 [7,8,3,4,5,6]]
-private def r8_k2_t0 : BnbTree := br 34 (br 36 (br 65 (br 66 (lf 1 [149379,280453,543621,21382,942982,21383,25485,287630,21395,283541,280470,152473,411546,411548,283555,280485,280486,150441,542634,543660,280497,150449,543666,542644,281539,411588,545732,280517,281542,283591,543689,543690,543692,149457,281553,150482,283602,545748,150497,283617,542690,542692,804840,805872,793603,11269,142347,15371,139789,134291,11289,3610,273449,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,1343508,1605656,2392096,1343521,1343522,1343524,1605672,1605680,2392128,1343553,1343554,1605704,1605712,1605728,2932863]) (lf 1 [805763,152451,1067909,1066886,19335,21387,281485,280462,150415,545679,152469,283542,1460119,545690,676767,150435,283557,281510,542634,411570,19378,149432,5785538,1330114,3560386,549826,2116559,2118607,2116583,143627,274707,8725,532761,532764,9507,532777,532780,532785,532788,532792,271554,271938,272578,272962,11330,274626,406082,144450,14402,277058,15426,142403,13379,141508,11332,12484,13380,13636,407620,142405,13381,11334,144454,141641,141898,12874,14410,10572,14412,12498,13138,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,1343508,1605656,2392096,1343521,1343522,1343524,1605672,1605680,2392128,1343553,18268226,1605704,1605712,1605728,2932863])) (lf 3 [3427203,1460101,1856389,3427206,280455,281483,545675,674701,1067918,1069971,542613,1066902,3032983,1856407,1856409,2904991,1066915,1066917,1067942,1197993,1591217,17582017,4213697,10900417,1860545,6573007,6575055,6573031,10379,272525,405653,1843354,1843356,532777,1843370,1843372,139825,1843378,1843380,2629816,1058113,1058369,403777,1059393,273473,1061185,406081,275521,800065,538177,276545,665154,534722,406082,1193026,276546,1062979,271684,272708,273476,536772,274756,930884,276548,277572,1059909,666694,276550,928073,799305,272586,274769,667860,9732096,6586369,6586370,6586372,7372808,4227081,4227082,4227084,7372816,4227089,4227090,4227092,5013528,7372832,4227105,4227106,4227108,5013544,5013552,7372864,53657665,5013576,5013584,5013600,8962175])) (lf 2 [1722243,412547,1729413,673670,1467270,149383,674702,1461135,674707,156565,411548,11683748,2771876,1201060,7234468,4344751,4350895,2247617,549826,2508740,150468,412613,2640839,149452,1066964,3164119,4344807,407557,532747,8587,668173,397845,659990,1184281,1184282,135708,398108,662563,660644,660772,137380,664356,1189028,1189156,140836,1190052,1190180,1453092,667812,406820,145444,146468,531493,10789,142374,268841,14377,138282,139690,399660,139948,405804,930865,139442,406066,401716,274612,12472,145473,665154,145474,276547,668770,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,2785300,3309592,4882464,2785313,2785314,36093988,3309608,3309616,4882496,3309640,3309648,3309664,5947519])) (lf 2 [1197955,936835,1067909,1854342,156551,418710,2770839,11683746,2771874,1201058,7234466,4344751,4350895,1722305,935874,1067970,549827,2771908,287685,1199050,1198034,1591255,18392,4344807,1061893,265478,8331,536843,659981,4366,532750,659731,531477,8853,136470,1184025,135450,397722,4634,1184028,660642,529954,662050,663714,664354,1189026,1189410,1190050,1190434,1453090,144418,145442,408098,146466,145443,661668,8356,144420,669732,11301,537125,531494,13350,407593,399530,274602,12842,536876,8626,536754,406066,138292,139956,143544,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,2785300,3309592,4882464,2785313,36093986,3309608,3309616,4882496,3309640,3309648,3309664,5947519])
-private def r8_k2_t1 : BnbTree := br 96 (br 18 (br 20 (br 33 (r8_k2_t0) (lf 12 [14044035,14043013,14050182,1461127,4606862,6179727,1066899,4605846,7751575,7365535,70666145,17189793,7754657,43934625,26626991,26633135,17188801,2509762,4606915,10898372,4613061,10898375,7097289,11945943,26627047,1446027,3020939,1190029,3289229,1192083,2110483,922773,401941,3027093,1446041,3019033,3019417,7737498,7737500,660769,4593185,4593953,4594209,400929,4596001,4596257,533665,7742753,7743009,1452193,7743777,7744033,9317409,799777,3029537,1457185,2233506,2496034,2497058,1448994,141474,1453090,1455138,1456162,4600867,1971492,1972516,1973284,4596516,1455140,4601892,1448997,4601894,1454377,2765353,4862506,401708,4596017,926258,405812,5648696,4597954,39223296,26640385,26640386,26640388,29786120,17203209,17203210,17203212,29786128,17203217,17203218,17203220,20348952,29786144,215138337,20348968,20348976,29786176,20349000,20349008,20349024,36094079])) (lf 1 [280451,545667,673669,287621,280454,18311,938895,5785492,543636,1332116,3564436,2118559,2122655,25505,804770,280483,18340,1205156,156588,943023,804801,804804,156613,149446,545743,2118615,149476,3203,142342,274950,14342,268555,264717,137742,10766,134419,4243,265492,266388,266516,529556,529684,5652,533652,533780,272532,272660,11284,536724,536852,799764,14356,273429,145430,15382,137753,8601,8857,135836,135964,8988,270881,272929,14370,11301,10790,8748,10412,137521,8369,140849,8372,794936,141633,271938,10434,145475,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,17743892,1605656,2392096,1605672,1605680,2392128,1605704,1605712,1605728,2932863])) (lf 2 [673667,938883,418691,2246534,152455,1725327,11683730,1198994,2773906,7234450,4346783,4350879,2384801,1197986,680869,680870,549802,156591,1984450,673732,1987524,680902,152522,4346839,3164135,928773,1193989,135435,403723,657933,665870,658578,658962,659858,659986,1184914,136466,1185298,1189010,1189394,665746,666130,142354,1192082,143634,1192466,1717266,400403,145427,137364,138260,664212,142356,405780,662549,142358,143638,146454,135449,139417,659994,137370,141466,137500,143644,267553,663970,140578,399524,663844,138289,663730,141874,925876,141876,664897,145489,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,35569682,3309592,4882464,3309608,3309616,4882496,3309640,3309648,3309664,5947519])) (br 18 (lf 2 [1197955,674691,412549,938885,152455,2770836,1984417,674721,2771874,1067940,673702,281513,1199020,1853367,673720,673729,1205185,2509762,1984452,150468,412617,1199050,674764,1198033,411604,4343776,4344800,2778080,143363,660613,667654,406534,931846,667659,667661,667662,667667,667669,667670,1191961,1191962,1191964,662563,660772,6308,137508,138276,142372,667685,12585,143402,143914,139825,143409,536881,399922,401586,405684,144436,142401,142402,405571,144451,142404,669765,668742,143433,406089,143436,143564,404050,143442,406098,143444,405720,143704,146530,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,3309592,4882464,3309608,3309616,4882496,3309640,3309648,20889696,5947519]) (lf 5 [545667,2515843,1725317,3164038,549767,29378450,3165074,7099282,18244498,11031455,11035551,2508705,414625,4474786,152486,2377665,4474818,18372,11031511,11028448,7103456,1838339,538883,1849349,1847307,1847309,526606,1191950,1839250,1839634,529682,3151378,3155090,3156498,2501650,14954514,1192082,143890,1192978,1848339,1843348,3155220,1846548,1847317,1182998,529686,3158041,2502684,538908,1849635,399524,1847333,1585190,3152169,1188266,536618,1317425,1194289,531508,404532,536628,1190712,274744,2111800,538689,538947,2242884,1849413,1849670,536652,2505036,1845585,1193041,1192530,1323608,1847649,143970,539746,2031623,2555919,16285696,11042817,11042818,11042820,12353544,7110665,7110666,7110668,12353552,7110673,86687762,8421400,12353568,8421416,8421424,12353600,8421448,8421456,48283744,14991487]))
-private def r8_k2_t2 : BnbTree := br 72 (br 80 (r8_k2_t1) (br 96 (br 18 (lf 2 [935811,674693,938885,1461126,149383,1463188,411541,935831,1197980,1199009,149410,152482,1336226,2508708,935857,411570,1198004,1460152,2770881,1205186,1332164,1201097,938954,545740,4343760,4346832,2778064,1198049,18408,1193987,407557,665606,665611,665613,665614,665619,3220,265492,661780,142357,658710,138265,532761,141337,10394,272414,532769,664097,10529,8610,141346,11298,274978,665635,141348,665637,665638,1189929,1189930,1189932,141361,144450,535619,274756,144452,665669,666694,141386,141388,272588,12625,12881,406609,668242,13394,146514,667988,406612,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,3309592,4882464,3309608,3309616,4882496,3309640,21282896,3309664,5947519]) (lf 2 [149379,1205123,935814,807814,152455,11683730,1198994,2773906,7234450,4346783,4350879,411553,21410,2384802,1984420,149414,1853377,2377666,673731,1198020,21444,411590,4084687,4346839,152545,149474,667907,665605,666629,669701,657675,665613,657678,659602,659986,1185298,138258,926866,1189394,4859922,403602,142354,668178,136467,141331,146451,659604,796692,665876,666645,662550,1190169,929946,145818,141340,928028,664097,140578,665635,665637,406054,1189929,927786,1190193,141362,403634,404018,141364,928052,665912,664897,13377,143684,669765,140614,141385,145489,1586260,327694,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,34390034,3309592,4882464,3309608,3309616,4882496,3309640,9617488,3309664,5947519])) (lf 1 [542597,21383,673682,543634,1329044,18326,807839,1329057,805794,674724,414628,149426,149428,149431,411576,411585,156609,287682,804804,2115536,2118608,1336272,2115552,1336288,1062915,274437,14341,404486,538630,274443,276493,272398,142355,15379,274453,144406,401689,10265,10778,405658,274460,143644,268834,7202,274467,6308,272421,274470,141353,10793,12329,12585,534570,532652,268593,7217,8504,272962,275523,271684,11332,272453,276550,538697,10314,14410,10572,407628,3027024,12496,12624,12880,272721,143953,12882,13410,13412,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1605656,2392096,1605672,1605680,2392128,1605704,10010704,7520352,2932863]))) (br 80 (br 96 (br 18 (lf 2 [411523,936835,936837,1987462,156550,156551,673675,938900,676759,935833,411546,545690,1197980,1984417,1985442,674724,1991588,673703,1199018,1199020,1729463,1066936,1985473,676801,1467332,674759,2770888,4344776,4346824,545745,676820,412644,543728,664579,928773,144389,668685,664590,664595,3348,659604,140308,533780,664597,664598,140313,660642,664611,664613,664614,401705,1188913,1188914,1188916,8504,402616,534722,667842,406082,145474,666691,665924,143684,145476,664645,668742,141640,143560,143688,143944,141641,404041,143562,276554,667980,145484,146508,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,3309592,4882464,3309608,3309616,4882496,20889672,3309648,3309664,5947519]) (lf 1 [1066883,542597,414598,156550,21383,1069967,5785490,543634,1332114,3564434,2118559,2122655,149410,1332162,287683,1329096,2118600,2118615,271365,15365,271366,273675,273421,264462,527890,266386,398482,529938,268818,270866,4727826,533650,402962,537106,269331,3220,136468,400404,144404,145428,271381,274710,265497,4377,4506,6426,528670,9249,797985,8994,9250,10658,9251,11299,9252,1191204,271397,271398,11561,270890,402481,11569,402482,140596,271420,271422,271681,403777,272961,11585,535876,273477,144454,10440,10824,14920,12620,275537,14417,14418,12628,536794,276570,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,20234258,1605656,2392096,1605672,1605680,2392128,11452488,1605712,1605728,2932863])) (lf 2 [935811,149383,1984402,1198996,673689,2771873,1329058,1201058,1984420,149417,1199018,804780,1723311,1198008,1199041,943041,1461186,156612,2770888,4344776,4346824,4344800,2778080,405507,668675,926725,928773,146437,2241542,667659,664589,404494,145422,664082,664595,1455124,667669,664598,405529,1191962,140316,927004,5666,664611,660644,664613,669734,138281,138284,1188913,139826,402994,407090,1188148,403009,664643,665796,668740,667717,664646,141512,4075592,143560,143688,1190473,142410,145484,1454157,143441,143442,405714,406610,143713,146017,668258,407652,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,3309592,4882464,3309608,3309616,4882496,21413960,3309648,14860384,5947519])) (lf 1 [280453,18311,18318,673682,543634,1069972,283545,545690,542620,1329057,150434,21410,414628,19370,18354,804792,549825,1329096,2116552,2118600,1330128,2118608,1332192,10243,273411,13315,407555,664581,272390,668678,272395,271373,141326,141331,15379,134292,272405,271382,929314,271395,270500,270628,9252,271397,271398,139561,272937,403626,9516,403500,402481,9521,271410,10290,270516,139572,271938,11330,273475,1190980,14404,273477,142406,14406,1845320,10440,141896,405704,536904,271689,143945,141644,665677,12496,275664,406864,14160,275026,143452,14428,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1605656,2392096,1605672,1605680,2392128,11452488,8306768,2932863]))
-private def r8_k2_t3 : BnbTree := br 72 (br 80 (br 96 (br 18 (lf 2 [673667,149381,1198981,1467270,149383,673683,1197972,673686,149409,1074081,1722274,1201060,287652,18342,1205161,542636,4343728,2773936,4350896,2771905,1725378,2508740,149447,935889,1198034,542676,1329112,1198049,1198050,411623,1448963,138245,407557,661510,661515,661517,661518,658580,658708,661525,4633,137241,14361,137242,145434,137244,268444,530716,267553,668193,144417,406050,144418,146466,661539,144420,669988,669733,537638,793130,399532,14380,926000,663984,139824,664240,664368,1189040,1189168,1189424,141488,273457,535090,275508,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,3309592,4882464,3309608,21676080,4882496,3309640,3309648,3309664,5947519]) (lf 2 [938883,1205123,542597,676741,1853318,152455,1205135,11683730,1198994,2773906,7234450,4346783,4350879,1984417,2384802,156579,1598372,673703,2246594,152515,676815,4346839,411618,1198052,1722343,661509,10757,661515,661517,661518,920082,658578,658962,1184914,136466,1185298,2627602,661650,662034,1581202,664338,1189010,402962,538770,665875,399380,534676,142356,669717,1717270,137241,137497,141594,929946,137244,137500,664097,401699,667940,669733,660774,139690,139824,664240,1189168,665136,534704,141616,1583536,145457,146481,1712690,1059378,404530,928820,1056952,539448,143555,327693,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,35569682,3309592,4882464,3309608,9617456,4882496,3309640,3309648,3309664,5947519])) (lf 1 [18309,280454,18311,280466,543634,1329044,287647,542625,545698,673700,2115504,1332144,2122672,805825,418753,1330114,1329092,25542,542674,804823,149464,2115552,1336288,275459,669699,268293,538629,274438,276486,268299,268301,276494,10386,10770,11282,269331,138261,11285,274454,266521,6169,12313,528922,6172,399516,267553,274721,140834,14370,268323,274469,268326,538665,6186,12330,538668,270768,271024,533808,2633776,12848,12337,140466,12338,12850,15410,140468,12468,143668,143928,144454,12361,274636,272977,11345,11348,12504,13412,14696,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1605656,2392096,1605672,10797104,2392128,1605704,1605712,6471776,2932863])) (lf 1 [411526,18311,673682,543634,542612,1066913,149410,545698,287650,811940,2115504,1332144,2122672,1329089,156610,287684,2115536,1336272,1460192,21472,280546,149476,272387,669699,268293,13317,538629,268294,142342,268299,268301,272398,268307,136468,271508,14356,272405,272406,141337,272921,6170,268826,10394,399516,14492,143649,12450,141347,13347,270628,10404,272421,269350,6185,403497,139818,10410,6188,403756,8624,271152,9392,533808,534064,534576,141488,10544,11440,15409,401970,9394,139572,139576,139704,11330,13378,11332,13380,273477,144468,275041,13409,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1605656,2392096,1605672,9617456,2392128,1605704,5554256,2932863])) (lf 5 [2508677,542599,804754,3165074,3557268,2508698,5392289,3167138,1591204,11028400,7099312,11035568,3171268,7096264,11029448,11031496,7097296,7099360,1841155,531459,3156995,1844229,403461,537605,14341,5776390,1841163,1185805,536589,1841166,2896914,1844243,136468,3155092,1844245,1054742,665622,2494745,533529,538138,3158300,529953,533537,273953,529954,533538,1844259,1184932,661796,3285284,1841189,1850406,1840425,530474,276522,530476,1188908,532784,1843632,1843888,1844016,6038576,3811120,1323824,531505,1057329,1321265,2368050,1843380,534708,536628,3155512,1844545,3161153,1845442,797250,146498,141636,534856,928328,1190474,538705,799826,1192152,1847905,1195108,16285696,11042817,11042818,11042820,12353544,7110665,7110666,7110668,12353552,7110673,8421400,12353568,8421416,50642992,12353600,45793352,14991487])
-private def r8_k2_t4 : BnbTree := br 12 (br 17 (br 48 (r8_k2_t2) (r8_k2_t3)) (br 72 (br 96 (lf 6 [1332099,3819397,942981,676743,35276689,3820433,8541073,21914513,13259679,13263775,7882657,5530530,2249635,6185892,542631,8538049,2642882,2249667,1725380,2778052,2249669,13259735,673761,12470247,1320067,1323139,2234374,400390,1980422,2242571,1443981,661517,2238478,2231569,658961,2232593,660625,3806481,3806737,268817,1318417,2236689,3810577,3810833,927761,666641,3027217,3813905,4600849,669713,408081,670737,2231826,2233490,402578,275474,145426,2239507,2104340,1844372,2238612,1841173,275477,2238486,661785,793113,139545,1059353,667929,661530,665626,665628,2236708,2236965,2238502,667817,1188400,2237232,3811633,139826,403506,2239538,2500788,2632248,798914,2031616,589828,19562496,13271041,13271042,13271044,14843912,8552457,8552458,8552460,14843920,107528209,10125336,14843936,10125352,14843968,10125384,10125408,18006143]) (lf 3960 [2551859075,2551866245,43148166,43140999,475681671,23356917649,2595113873,5709386641,14533157777,8823657375,8823661471,2530232226,1557025699,3179038628,562189222,1557022658,4152248260,8823657431,8823654368,5709390816,129636358,129640454,2292332550,1557016587,1557018765,1557016590,64752913,2595098129,518919313,2595099921,3208517137,518920465,1557012753,1557013009,2595104017,2595104273,518925329,12820295697,2595107345,518927377,194515730,1981686930,518928530,1492126867,64760851,943590548,713562260,518921236,1427251476,1462637717,94250133,1557016598,155595033,2530228378,1981687965,1232607778,518921250,518928418,2530225188,1557016613,821704742,613298473,1037965617,843323953,1037972530,518926388,613296312,1981692088,259404866,1557018819,1557017669,1557016646,518926409,518926546,2076063954,518925396,2076063956,1557016929,518929505,259404898,2119368704,5709430795,908263443,12976029696,8823668737,8823668738,8823668740,9861758984,5709398025,5709398026,5709398028,9861758992,82571345937,6747488280,9861759008,6747488296,9861759040,6747488328,36044718176,11937955967])) (lf 1 [18307,545667,25477,280454,18311,283533,5785489,543633,1332113,3564433,2118559,2122655,280481,542633,1070017,156609,156610,1329096,2118600,2118615,152544,271363,406533,276485,15365,271366,272390,273547,273422,527633,266513,529681,529937,1447953,138769,8721,3810321,533777,665617,272657,12305,275473,277777,265746,7186,795666,3219,7187,9235,135316,6292,269332,537748,265365,271382,6169,268443,137372,664609,140450,666786,271395,9252,10276,1058980,271397,271398,1057073,9777,10545,404530,11442,533556,140856,274499,141508,535748,274628,271429,271430,10824,12616,14792,277192,272969,143564,272462,12370,11476,405849,537177,407641,667738,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,21151761,1605656,2392096,1605672,2392128,12369992,2932863]))) (br 48 (lf 1 [281477,152454,19335,542604,1330060,3560332,5792652,545681,543636,418711,674724,283556,2116527,549812,938945,19394,281540,283588,549828,281542,2116559,2118607,807888,543712,400387,271363,10243,13315,272389,274437,272902,274438,15366,267531,264460,265356,266380,4620,267020,530572,530700,7180,270604,270988,10252,534668,534796,536716,536844,12812,800780,274957,10254,141838,4625,267793,144401,139666,9234,271506,12306,12818,271379,135316,266516,12308,5653,140309,275478,140825,135322,139418,9370,397596,9500,270625,11297,9250,273442,271395,9765,142373,8361,401705,140842,140588,140600,13379,11337,3178496,2129921,2129922,2129924,2392072,1343497,1343498,17874956,2392080,1605656,2392096,1605672,1605680,2392128,2932863]) (lf 2 [545667,152455,1197964,2771852,7230348,11690892,1198996,1467284,283556,2384804,4344751,2771888,4350896,1205188,4344783,4346831,936912,150484,283616,662531,664579,12291,132613,141829,405509,1192965,661510,1452038,661515,658572,658700,135436,398604,13506572,663692,663820,141324,1190028,141580,666380,1192204,929805,661518,2235921,140305,141841,140818,1715218,143890,145426,146450,662547,402965,141333,669718,396569,139932,927004,398625,661025,1186337,143905,138274,1449506,140322,402978,661539,669733,667686,136489,137257,141353,141865,144425,140588,144428,139440,663984,1189040,141872,1453360,139825,140337,668209,1188402,405557,1712316,1974588,402108,664380,1713212,928060,1192124,6455296,4358145,4358146,4358148,4882440,2785289,2785290,42123276,4882448,3309592,4882464,3309608,25083952,4882496,5947519]))
-private def r8_k2_t5 : BnbTree := br 9 (br 10 (r8_k2_t4) (br 48 (br 80 (lf 2 [414595,942979,1198982,938886,152455,1197962,2771850,7230346,11690890,418706,156563,156566,680865,2771874,418727,4344751,1463234,156611,1985476,674758,4344783,4346831,938962,938967,2247648,667651,1055749,797701,143365,657546,1051146,659850,659978,1185930,137482,1186314,663690,140298,665098,1190026,1190410,142346,1192074,1192458,144394,1718282,6411,537611,264332,265356,660620,138252,664716,143628,668685,269326,11278,146446,659985,401937,140305,13329,659602,398098,663698,143634,402451,136340,139924,140308,9364,667924,664597,401686,791833,136730,401562,402970,790684,271644,267550,271649,663844,402724,664613,140582,140329,663724,140332,401842,271538,141636,404549,6455296,4358145,4358146,4358148,4882440,2785289,36225034,4882448,3309592,4882464,3309608,3309616,4882496,3309648,5947519]) (lf 4 [1463171,414597,414599,2508682,5655434,14570378,23487370,2511761,2509714,3036050,8801199,2249665,1070018,2515906,2118596,8801231,8803279,5655504,8803280,2238467,667907,1451013,2501637,400390,533510,1456134,1443978,264714,1051402,1446026,135946,924682,795402,20326410,1190026,665994,2501130,1454602,1061898,1062410,408586,1452043,1445004,400396,1585164,1452045,1184014,143630,1448209,1456147,1446164,1452308,2108692,402453,930837,267542,400409,400665,1053210,927258,1447196,923932,4074785,927266,403490,1190050,1451043,403492,3943716,1452069,1189926,2500649,533674,2500652,2501937,2501940,925880,1451329,144705,407617,667715,668739,1454404,1452101,537670,405704,403529,928073,275785,929994,403532,930392,3027034,930010,1060958,1900556,13008896,8814593,8814594,8814596,9863176,5668873,79347722,9863184,6717464,9863200,6717480,6717488,9863232,45531216,11976831])) (lf 5 [2249606,545671,3164042,7097226,18240394,29385610,3165074,3302290,1074068,6579106,676772,418727,11029423,7097264,11035568,3171266,11029455,11031503,2509776,1185795,534531,3814403,3808261,1846277,928006,1847302,1837194,1444618,2494602,1839626,13375498,3152010,3152394,1843338,1843722,2762762,3156106,3156490,1192074,3158538,3815434,539658,1841163,1837196,1840268,530444,2496780,1841165,1841166,530705,1844241,536593,1847315,401684,535572,2109716,1324308,538644,1845269,272406,530457,663833,927001,668953,265754,1974810,664730,403740,1191964,930076,1843489,2499617,1847331,2106660,1583396,1841189,1841190,531753,533545,3154986,537643,2108716,536620,275756,532784,1843632,1843888,1844016,3155504,1191088,1847728,2503856,536760,5120186,3023418,2368698,1192122,1846334,458765,16285696,11042817,11042818,11042820,12353544,7110665,101761034,12353552,8421400,12353568,8421416,51953712,12353600,14991487]))) (br 48 (br 80 (br 96 (lf 2 [674691,152451,1201029,1461126,680838,152455,1197961,2771849,7230345,11690889,676753,1729425,21396,680853,938903,1991585,805796,152485,680871,4344751,2771905,1723330,418755,4344783,4346831,4346839,403587,667779,137349,665733,657673,657929,659721,659977,137353,661769,1186313,7433,664841,1190153,1190409,142345,535817,142857,1192201,1192457,144393,1718281,657930,269322,402954,797706,144394,661643,660748,399628,138252,139532,404492,144396,146444,140301,402573,662542,139665,659602,4626,8722,405650,406546,267411,271379,270612,140052,402580,664598,135449,923161,1188378,921884,140444,664098,664611,664228,140580,271397,11301,664614,533033,140585,402986,139564,8504,140856,406598,6455296,4358145,4358146,4358148,4882440,35307529,4882448,3309592,4882464,3309608,3309616,4882496,3309648,3309664,5947519]) (lf 8 [1854339,5137283,2116486,936839,5130121,11422601,29250441,47080329,11422625,1332131,3691428,17714095,1199041,9194434,805830,17714127,17716175,17714144,11428832,1321989,7091206,1707273,1577353,3019273,1579273,5118473,924681,3023241,2368009,140297,927881,48115721,5124617,659978,928778,929802,6304906,1181835,1710219,2230412,397580,533644,3026957,795662,2109454,4591889,3028113,136338,929810,13330,9974930,3026963,3679380,7615636,3026965,3026966,1970457,927001,1975833,3289114,926876,4075548,1316002,924706,1584162,3683492,3029029,3026982,3414313,1709610,3290282,2234540,929836,929841,1454131,3024440,1979576,931908,3027013,2106438,4073674,5125330,5125332,1978584,930136,3027297,932962,276587,2635885,2162691,7929862,26116096,17727489,17727490,17727492,19824648,167034889,19824656,13533208,19824672,13533224,13533232,19824704,13533264,98353248,24035455])) (lf 2 [1069957,21382,549766,156551,1197961,2771849,7230345,11690889,1198993,1463185,1201042,4344751,676801,287681,1987522,4344783,4346831,2771920,4346832,667651,932995,1452038,657929,1182985,659721,659977,1186057,1186313,401929,10102793,403721,1190409,1061129,799241,144393,670985,802313,395786,1715338,664715,140428,1325068,667661,666638,134674,5266,399506,138258,12306,146450,667795,661652,665748,9365,536597,9238,535574,922137,136345,400411,929820,2763937,1977506,665635,928932,665637,665638,796201,1189930,9388,1060012,927032,144450,141379,406595,797892,144452,275525,276549,664646,666440,143562,272460,143568,12624,143952,669392,403793,142418,12888,13404,458755,1114118,6455296,4358145,4358146,4358148,4882440,45006857,4882448,3309592,4882464,3309608,3309616,4882496,21413968,5947519])) (lf 12 [3171203,5524357,1461127,7751561,17189769,43930505,70673289,543633,16540561,4215713,12870561,676770,4219811,414628,2118565,26626991,17189808,26633136,4481985,26627023,26629071,543696,4593667,4597763,1325059,4593669,3682309,9968646,3942406,2230537,133513,3017353,4591881,4593161,52041737,7739657,4595977,10888201,1452041,1976841,1454089,7745801,7746057,9582601,6438409,3017226,1969290,4597898,5646858,1454090,4593675,1445004,1445132,4592908,4595852,3025036,1453068,4597773,3020814,1454094,4596882,3027090,6960146,4337683,9313428,4595860,1457173,3676182,793622,4072985,4596890,1452058,3808412,3814428,1449122,3810466,4599970,1456162,276515,1451044,5383332,1452068,8006692,794789,1456165,792614,3682342,2237737,3030313,2244137,1447978,1452074,1447980,662700,663724,1450160,4596144,4596400,4596528,5383472,3551280,7742001,7742516,12460345,9314873,3548729,7743801,1190969,39223296,26640385,26640386,26640388,29786120,250789897,29786128,20348952,29786144,20348968,125747248,29786176,36094079]))
-private def r8_k2_t6 : BnbTree := br 72 (br 96 (br 12 (br 18 (lf 2 [1197955,936835,156551,674701,1460116,150420,1197980,680863,2771873,1860514,418723,1201060,287652,2770856,4344744,4350888,418737,1205170,1205172,1198017,936897,673730,943042,2247620,1199049,673740,411607,1722328,150500,936944,267269,1055749,668165,658694,1446918,660491,664846,660499,659732,136212,660501,660502,4377,266777,136217,406553,267290,5914,139555,661668,267301,275493,668710,139432,663976,139816,664232,664360,1190056,1190184,1190440,143656,663849,402985,139818,667818,146474,139436,402732,407596,531502,13370,405857,143970,145506,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,3309592,4882464,21807144,3309616,4882496,3309640,3309648,3309664,5947519]) (lf 2 [942979,149381,935814,156551,156555,680845,680846,11683730,1198994,2773906,7234450,4346783,4350879,414625,2773922,680868,1991591,2770856,4350888,673730,149450,4346839,398339,665859,396805,1448965,798982,275462,395531,134290,658962,659858,659986,8393746,792082,1189010,140562,1190418,667154,1192082,406034,13074,145426,933010,660499,134292,659604,928788,668692,660501,660502,398617,142361,1189402,136481,663841,145441,146465,664868,144420,145444,660517,660518,137384,137768,139560,664232,664360,1190056,403752,404264,399657,669737,399530,274732,404529,663986,531764,275508,139832,2760890,926010,2499130,668218,145466,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,39895058,3309592,4882464,21545000,3309616,4882496,3309640,3309648,3309664,5947519])) (lf 2 [2249605,1198982,414598,418694,156551,1197964,2771852,7230348,11690892,545684,1860500,2116513,1729442,2773924,4350887,4344751,805828,418756,4344783,4346831,936932,3296231,402563,9475,143491,405763,799747,133387,398347,657676,658572,659724,6689804,1185932,663820,664716,1190028,665868,142348,146444,660493,666638,529554,923154,13330,660499,135956,660501,668694,136217,136729,1185306,136220,139420,664348,533025,145442,136227,407587,662053,399910,137512,139432,663976,140584,140840,403752,666152,533801,141866,931882,2236588,1974572,140588,666668,927282,664248,929976,667972,143956,6455296,4358145,4358146,4358148,4882440,2785289,2785290,35045388,4882448,2785297,3309592,4882464,10141736,3309616,4882496,3309640,3309648,3309664,5947519])) (lf 6 [150406,674695,3819404,4606860,1722260,2771860,1984410,3822497,5917602,2509732,8538024,13257640,13263784,6965185,8539074,4212676,3826628,3427273,1461194,2640847,5392344,13257696,8545248,6960131,6960133,1971206,2240518,2241542,2242571,2233357,2240526,4067858,667666,3552274,2233363,3813652,2233365,2233366,1446169,2241049,1716250,3813404,2234657,2234913,141858,668706,2233379,661796,141476,668708,2235429,136230,1973286,661672,661800,662056,2497320,2237224,1976488,666152,16920616,667689,3029033,3020970,665770,3811628,668724,929976,1451585,2240579,271556,2240581,2238026,667729,667732,1978580,670817,1457380,19562496,13271041,13271042,13271044,14843912,8552457,8552458,14843920,8552465,10125336,14843936,66502696,10125360,14843968,10125384,10125392,47104096,18006143])) (br 96 (lf 1 [19335,542604,674700,150418,150420,542620,150433,545697,1067938,1205156,1329064,2116520,2122664,156593,1330113,19394,549826,1329096,2116552,283604,21463,150497,21473,412644,543728,666627,275459,267269,269317,275461,267270,668678,267275,7181,9229,15373,271374,4626,529938,270866,267283,5140,5396,795668,267285,271382,5145,267545,9753,5146,406554,270625,12833,137762,271395,271397,269350,8488,271016,271144,1057832,9384,9768,403624,798248,5417,403753,9259,271409,139826,271410,271668,14402,271427,143556,274756,14404,10440,10568,140873,143689,141898,11340,3178496,2129921,2129922,2129924,2392072,1343497,1343498,2392080,1343505,1605656,2392096,10272808,1605680,2392128,7258184,1605712,1605728,2932863]) (lf 3 [411523,281479,1329036,2771852,1461140,18330,1197980,414625,4213666,1332132,4212648,6572968,6579112,811969,19394,943042,4082628,4212680,6573000,6573024,4219872,666627,2111491,1053701,1057797,1059845,922630,1057798,1192966,1057803,1060877,929806,14350,267282,8722,1844754,1717266,1053715,1840276,668692,1053717,1053718,267289,271385,1058073,1708186,271388,143644,1053985,271393,276513,1060899,5412,1057060,271396,1061028,1057829,1057830,268840,270632,1057192,1057448,1057832,1059368,532650,1845420,1057073,664881,795698,140466,274482,274994,270644,664628,274484,2629816,666694,277574,272712,1585481,1454674,667860,9732096,6586369,6586370,6586372,7372808,4227081,4227082,7372816,4227089,5013528,7372832,24559656,5013552,7372864,16564296,5013584,10010720,8962175]))
-private def r8_k2_t7 : BnbTree := br 17 (br 48 (r8_k2_t6) (br 72 (br 12 (lf 1 [18309,18311,280461,1067922,1336212,411543,280473,549786,542620,25503,545700,1329064,2116520,2122664,1330096,2122672,1329089,549826,19401,281546,804824,1332192,662531,276483,922629,1055750,268299,267278,134290,13331,145427,268309,137238,15382,531489,9505,274977,146721,270882,402978,404002,267299,662692,267301,6182,144422,3151912,6440,8488,271016,271144,402600,9768,403624,403752,530473,399402,10794,137260,269484,143405,406573,145453,270768,8752,10416,10544,275632,268593,143921,12466,532788,795192,536888,405690,9532,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1605656,2392096,12369960,8962096,2392128,1605704,1605712,2932863]) (lf 2 [680835,156551,1197964,2771852,7230348,11690892,1205138,1198996,1467284,680865,418722,1201060,1467300,4344751,2771888,4350896,156612,4344783,4346831,661507,662531,137221,924677,928773,1448966,667654,660491,265356,658700,8263692,137484,664204,664332,1190028,665868,142092,142348,143372,1192076,1192204,660493,660494,926226,9746,11282,143890,660499,668181,661526,3353,265753,273433,274458,398620,271644,1711137,144417,662562,1190434,145442,662563,399397,146469,661542,5117992,403752,142504,1187369,9770,536618,139436,795948,139440,663984,143920,275760,1188401,927282,1193012,667702,139832,1456185,405562,2236604,2761020,1189052,144444,6455296,4358145,4358146,4358148,4882440,2785289,2785290,37273612,4882448,2785297,3309592,4882464,5685288,22331440,4882496,3309640,3309648,5947519])) (br 12 (lf 1 [18307,18311,280462,543634,1197972,18329,414625,21410,1329064,2116520,2122664,1330096,2122672,674754,549828,1329096,2116552,543700,1332192,138243,144387,407555,267269,400389,140293,1053702,275467,137229,13325,266770,268434,271379,5140,271381,267286,397593,265754,5146,9754,140316,267553,268833,7201,11810,539682,269347,9252,271652,274596,15396,269349,269350,2889768,270760,271016,9512,9257,12585,274985,140842,9388,273452,12460,661550,8368,140848,139569,401970,14386,141492,794808,8504,533560,12856,271422,9537,143681,140482,9412,12612,11334,143430,11337,272721,11346,12498,12632,14436,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1605656,2392096,10272808,6340656,2392128,4505672,1605712,2932863]) (lf 6 [676743,3819404,8539020,21910412,35283852,2515858,3820436,4613012,3036068,13257647,8539056,13263792,3826628,13257679,13259727,1199060,5526496,2905060,4594691,2237443,1448965,5385221,924678,405766,668678,4601862,2233355,2230540,2231436,6033676,1446924,27793420,9053196,2237580,2237708,2240652,1585420,2233357,2234382,8722,1189394,2107922,2234387,2234389,1184790,926742,664601,669209,664602,3024410,664604,1451164,1451292,662561,2235937,664609,4597281,799266,1457186,2235427,799012,1842213,276517,2234406,9181224,2236840,3811624,1056297,2637353,661546,2235946,664618,663852,1451052,3025068,3679278,2237104,2237232,665776,272944,667952,3810353,3810866,3416244,276532,664632,1454264,4989116,7741756,8135740,4522006,19562496,13271041,13271042,13271044,14843912,8552457,8552458,124174348,14843920,8552465,10125336,14843936,17481768,65847344,14843968,29147208,10125392,18006143])))) (lf 4 [411525,2515845,414599,287627,1984396,1729420,1074061,23480209,2509713,5657489,14574481,8803231,8807327,5661601,21410,1856420,5654440,8807336,2246600,8803287,1449091,271363,2634755,1446917,3020806,1454086,1056907,919692,669708,275469,1447950,1446417,26612753,267793,1448209,8465,402577,2499857,2500113,1977617,405009,1445394,7314,1319058,2501650,3219,1323027,396436,922772,1450132,926740,1451156,1454101,1446934,1314073,399641,398362,536730,924828,2366626,2500770,408610,1454115,2104484,929957,407589,1446950,1448744,401704,795048,1450664,533288,402600,406056,1447209,925866,798892,1194028,401584,532912,795440,2499121,407602,400436,928820,406580,407604,3023160,1843513,3023417,2892857,2500921,2501177,536633,2502969,1978937,13008896,8814593,8814594,8814596,9863176,5668873,5668874,9863184,80658449,6717464,9863200,46055464,9863232,6717520,11976831])
-private def r8_k2_t8 : BnbTree := br 9 (br 10 (r8_k2_t7) (br 96 (lf 2 [150403,1201027,805766,1336198,150407,1197962,2771850,7230346,11690890,25495,2646945,2771874,1985444,4344751,2253744,1991607,2509762,19396,21447,4344783,4346831,661763,661509,664581,668677,657802,396042,134666,6165514,660618,399882,138250,663690,401930,1190026,142346,667146,1192458,144394,1456138,146442,2244106,403723,142347,395404,922892,923788,140556,660493,665870,2233617,659986,925842,140050,665106,136212,398484,1971476,660501,144406,136217,926745,1192090,926748,8737,139427,405795,668709,667942,139432,663976,139816,664232,402216,140328,141736,1190440,666792,401578,926890,402986,928812,145452,142382,139824,140593,139570,140466,664884,1450552,140350,6455296,4358145,4358146,4358148,4882440,2785289,39239690,4882448,3309592,4882464,10141736,4882496,3309648,3309664,5947519]) (lf 1 [543622,418694,25479,542602,1330058,3560330,5792650,283553,150434,1067940,152484,2116527,19393,150466,936900,2116559,2118607,2116576,1336288,267267,272643,275459,271365,274437,275461,133514,3210,1577994,138378,270474,139786,272522,272906,142858,4468746,276490,274443,264460,398604,273420,12300,274445,6158,141582,791825,402705,266386,405522,12818,12307,1324308,274453,267286,406809,5146,9242,140442,12314,529692,539937,274467,267301,274470,6696,270760,271016,141864,12328,269353,143401,141482,537900,15406,271152,931120,14128,12337,406833,536754,144436,144692,401592,276801,9540,11337,145481,536908,275032,14436,14441,1114130,3178496,2129921,2129922,2129924,2392072,1343497,20365322,2392080,1605656,2392096,3719208,2392128,1605712,11452512,2932863]))) (br 96 (br 48 (lf 4 [3036035,4612997,2509702,418695,2508681,5655433,14570377,23487369,5661601,1985442,1991586,1461155,943012,1461157,1205158,412583,8801199,1074097,5655489,2511815,8801231,8803279,543716,6966247,1454211,1711110,140294,1444105,2492937,14554121,923913,2497033,1450249,4334601,1451529,403593,1456137,1445386,1188362,404490,143882,1980426,1446923,4592780,923916,924685,408589,1446926,1446161,1446417,2502929,3544210,402578,1451027,402452,1451156,930836,1455125,1446934,398361,663961,8857,140825,799257,2499738,922780,930845,1450276,402084,929956,138278,399656,663976,401960,1450792,402600,402728,1976488,1452328,2501160,667048,3809833,1975593,665129,928041,1713322,668202,400428,1974572,3025965,401713,795313,13008896,8814593,8814594,8814596,9863176,73056265,9863184,6717464,9863200,24559656,6717488,9863232,6717520,6717536,11976831]) (lf 2 [281475,676739,680835,156549,156551,1197961,2771849,7230345,11690889,2778001,805778,1074081,1336226,414628,156580,4344751,2771888,4350896,4344783,4346831,662533,660486,1448966,657929,5116937,660745,8394761,665097,10505,1190409,142345,405769,408585,3594,2235530,664587,1447052,669709,661518,527890,1189010,661523,1447060,139412,142356,661653,661526,658713,8473,274713,142362,144410,406556,667810,144418,669731,663716,665765,668710,2365480,137512,137768,139816,664232,664360,1059112,1451049,1189161,402985,406698,139436,928812,664621,663984,139824,140336,139825,143537,668850,145458,139444,403636,143540,1188024,274744,143928,2629945,1974841,930361,327682,1245189,6455296,4358145,4358146,4358148,4882440,40943625,4882448,3309592,4882464,10272808,18530352,4882496,3309648,3309664,5947519])) (lf 2 [412547,674693,156551,1197961,2771849,7230345,11690889,1461154,1201058,1199012,4344751,1592258,674755,281540,943044,4344783,4346831,4344800,2778080,667651,931843,660485,661509,9222,667654,1324038,657801,1840137,662153,270985,271881,403721,1190409,142345,10104841,146441,1457673,530442,142346,1848458,660491,264332,265356,9484,927884,142348,145548,669709,529422,12302,659857,664081,798737,1578130,1061906,136212,2503700,660501,660502,136217,529689,1193114,660636,406684,144420,799908,661541,5158,535590,8488,664360,141480,3551272,665897,12330,406698,1193132,139568,139824,533808,1192241,1193138,405684,668852,271928,1193144,13752,271546,664770,276677,12873,403018,275032,668257,2818058,327702,6455296,4358145,4358146,4358148,4882440,41730057,4882448,3309592,4882464,11059240,4882496,3309648,23773280,5947519]))
-private def r8_k2_t9 : BnbTree := br 33 (br 10 (br 12 (br 18 (lf 2 [935811,149383,935828,1198996,411545,1197978,1201060,2770856,4344744,4350888,2771888,1205188,2770888,4343760,4346832,2778064,2773984,660483,408579,140293,1981445,140294,1981446,666635,665613,670734,660499,136212,139540,668693,136214,403478,659993,1184028,137762,663714,139810,141346,668707,529572,12452,5157,399397,10277,660518,140840,7743528,143528,143656,138281,272425,138282,927786,403756,667948,6705,1057073,399922,664114,273460,401592,664248,664897,141633,408641,403650,670786,15938,669763,141380,143556,142406,405574,403017,141385,403785,141386,141898,141388,143692,143568,666193,144468,145492,274648,1195108,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,3309592,4882464,2785313,19972136,4882496,20627536,5947519]) (lf 3 [935814,280455,411534,17581970,1854354,4215698,10904466,6575007,6579103,1856418,156578,4212648,6579112,152514,1860546,4212680,6575063,2905056,676834,1053699,1058819,1061891,3423237,1053702,530438,269318,140550,268555,662539,534541,407565,526606,1051794,1053074,397842,17175570,1840274,1057298,1844754,1058834,273426,1585298,1055763,269332,3022100,670996,1053717,396566,538902,267289,277785,1319450,10524,1718300,402724,14628,3030308,1053733,1058854,1057192,271144,4466728,143528,1450538,275498,927020,799788,2238768,534833,1059889,13361,1452594,1850676,4071610,402618,8923194,665659,13377,9540,1058885,664646,1326153,275024,407120,273489,276561,1063249,273492,275032,1061474,2031635,9732096,6586369,6586370,6586372,7372808,4227081,4227082,4227084,7372816,4227089,61915154,5013528,7372832,4227105,34652200,7372864,17612880,8962175])) (lf 1 [25479,542604,1330060,3560332,5792652,543636,21396,21410,287650,414628,2116527,1199024,418756,2116559,2118607,1330128,2118608,676832,152548,272387,11267,275459,146435,267269,271365,273925,141318,800774,272395,2233356,267532,6156,268428,8972,9228,3942412,534668,273548,277644,264717,3598,140814,134674,661010,273938,267283,141588,277525,267286,540185,5146,10266,275482,143516,268834,142370,142882,267299,272421,274982,6312,139688,665640,1453608,143016,12584,402985,13353,141354,401580,1319212,9260,9388,10544,10800,10289,536114,141620,794808,9283,272453,146502,403529,404042,11850,145232,11350,274648,405852,851990,3178496,2129921,2129922,2129924,2392072,1343497,1343498,20103180,2392080,1343505,1605656,2392096,1343521,6340648,2392128,9879632,2932863])) (lf 6 [3564422,676743,3819402,8539018,21910410,35283850,3820434,3036050,152482,2773924,3302308,13257647,5393328,156610,1725380,13257679,13259727,8539088,13259728,1725408,1463266,1840131,4996099,2238469,668677,1718277,1981445,666630,2504710,657802,3804682,10490890,661514,3020938,1972746,3416202,2237962,23472138,3813514,2241034,668682,1444107,267275,273419,2233612,661772,5385484,2233357,2234382,1446931,8535316,2239509,136214,927766,931862,3810585,2232730,1451162,1448990,2234660,2243621,2238502,663720,2236840,664104,402088,8661032,14036264,661545,3024937,4596266,2237610,3811498,1060010,661548,3026220,665649,665906,665652,928052,2236600,1454648,1846337,1190212,1713221,2240838,1058891,665676,665932,1455568,3814484,8323090,19562496,13271041,13271042,13271044,14843912,8552457,127582218,14843920,8552465,10125336,14843936,8552481,42647592,14843968,58114128,18006143])) (lf 12 [1461125,1461127,7751562,3820426,9325452,4606866,673685,3032985,70666145,17189793,7754657,43934625,26626991,26633135,8013761,7758785,9062344,26626000,17195984,26627047,4596739,6958083,2240515,2102277,5514373,4597765,4594694,4597766,4599814,1446922,1452042,2238602,4597771,4592908,1447948,1452044,4597773,4593678,9311378,3029138,2633747,1848339,4591764,10884244,1457300,3812373,4592662,4591129,7748634,3018908,27923489,4592929,4593953,1448993,46934049,7743777,5779745,4600353,14038305,3292705,6431778,3155490,7353378,4594723,17185956,2364453,2107557,4593702,1448232,1581352,4596520,12855336,1454632,42219688,6437416,15344169,7743532,3023536,4860464,1193648,795185,1450673,4859185,274737,795186,533682,1452084,6172852,1189441,3030082,12336322,4597827,1452105,2763338,3156172,2107469,1454416,1454672,1455201,3423331,39223296,26640385,26640386,26640388,29786120,17203209,29786128,17203217,20348952,29786144,252624929,89964584,29786176,126664784,36094079])
-private def r8_k2_t10 : BnbTree := br 48 (br 72 (br 80 (br 18 (lf 2 [1197955,412547,674693,676741,414598,152455,2773908,2770840,4346776,4350872,2508705,2515874,149412,156583,943018,1205164,412594,1205172,418743,935873,1205185,673730,150466,676809,935882,1201100,1199057,1070034,1199060,1330160,398467,658437,396294,1186822,666635,660621,134158,404494,658451,138261,404501,136470,401686,135320,135448,659864,135704,660120,660248,139544,663960,1712664,664216,664344,402584,1192088,1192216,1192472,659993,401945,667162,406554,399516,140572,144412,146460,661668,663844,667186,139448,144449,144450,144452,145476,14418,144473,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,22724632,4882464,3309608,3309616,4882496,3309640,3309648,3309664,5947519]) (lf 2 [938883,1205123,680837,1197958,287622,152455,676747,11683730,1198994,2773906,7234450,4346783,4350879,673698,1991586,680868,1197994,418732,2770882,1066951,676809,545738,1201100,1070031,4346839,1453061,533766,659597,135694,398862,395794,6425618,658578,658962,659602,1184914,662034,663954,139794,402194,144402,669714,146450,669715,661652,663700,145428,407828,658453,1192982,135320,659864,135704,660120,660248,137496,139416,139800,664216,141592,1192088,1192216,397849,922138,137370,399898,925850,2236954,1190042,1192474,137372,144412,928033,142380,139442,140082,402610,401592,1190456,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,34783250,11190296,4882464,3309608,3309616,4882496,3309640,3309648,3309664,5947519])) (lf 4 [411523,411527,1460109,5524370,2904983,5654424,8803224,8807320,2377634,2640802,2511780,1722281,1329068,18369,2515905,5523394,21442,5526468,2511817,2511818,5655504,8803280,3557352,1055747,1320963,1453059,400389,3025925,407557,408581,4598790,1452043,1448974,4626,1444883,1445012,530580,796948,404500,1978516,1453077,1444886,397464,397592,1446296,397848,1446552,1446680,1450392,926488,12986392,2369688,405656,406040,930329,1839642,403482,14362,2494620,1976865,405793,404516,665641,1054250,1321002,403505,1321265,402994,1977394,2501684,270520,272446,1451585,930113,10564,1452101,403526,406092,405840,406096,10577,405844,1849433,931934,13008896,8814593,8814594,8814596,9863176,5668873,5668874,5668876,9863184,5668881,45400088,9863200,6717480,6717488,9863232,6717512,30720080,6717536,11976831])) (lf 2 [935811,149383,1198994,1594260,2770840,4346776,4350872,1067937,1201058,418722,2770852,2249665,287681,811970,2771908,2770888,4346824,3298256,936944,658435,404483,662533,664581,666629,658438,666630,668678,664587,666637,666638,659602,136722,137746,140306,140307,406547,136468,8340,403732,145428,658453,662550,659864,660120,660248,136728,137368,137496,663960,664216,664344,1713176,140440,667800,1192216,930328,144920,399641,664857,922778,137754,402460,143516,408604,402721,10785,145441,664738,142882,141865,661034,140330,926769,402482,665908,140344,665154,534722,141890,145474,143560,143945,406604,535121,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,21676056,4882464,3309608,3309616,4882496,10666056,3309664,5947519])) (br 72 (lf 2 [280451,149383,542603,1198996,2770840,4346776,4350872,1460129,21409,2778018,1069988,156585,287658,1197996,2771888,4350896,2770881,1205186,938954,1070028,2771920,149474,1198056,1055747,669699,658437,661509,666629,1973254,145414,11275,661517,137230,142350,146446,658578,658962,266386,269330,142354,145426,268307,269331,663828,140564,408724,662549,661526,659864,660120,5511192,137368,137752,663960,139800,664216,664344,141464,536728,930072,403993,534682,403994,12826,403740,660769,660644,5412,663844,141350,407590,144425,1189040,141872,664113,141361,8754,1061426,273460,536756,1319480,272568,665912,9786,144452,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,21413912,4882464,3309608,14073904,4882496,3309640,3309664,5947519]) (lf 1 [18307,18311,280461,543634,1329048,2118552,2122648,280481,545697,680866,411556,411564,1330096,2122672,25538,414660,418756,1329096,2118600,1330128,21473,268291,271363,144387,1057797,9222,141318,535558,13318,268299,6158,140302,265362,7186,140434,269331,268436,268564,10388,405780,277525,265238,266648,266904,267032,5656,2365464,270744,271128,9752,6169,9241,8730,9242,277658,528668,274977,267428,403620,136489,271402,8368,8752,665264,12592,141617,143922,533812,1188024,794936,140344,272952,274626,13380,275525,12488,272713,407628,144724,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,9224216,2392096,1605672,6602800,2392128,4898888,1605728,2932863]))
-private def r8_k2_t11 : BnbTree := br 48 (br 80 (lf 2 [18307,804742,149383,1067922,1594258,19348,2770840,4346776,4350872,1201057,1467297,943010,1067940,2770856,4350888,418738,943028,1199041,1205185,2770888,1199057,150482,676818,938964,152548,936944,660483,1317891,660485,662533,406533,146437,402438,406534,277510,658443,668685,662542,666643,658580,1051924,659732,660501,267286,273430,135448,659864,135704,660120,660248,6558744,137368,139416,139544,402200,141848,929944,143896,398361,5274,1058076,12572,267294,661026,661668,139556,9508,145444,664232,140840,273448,143528,143656,799017,143913,1188394,408748,145457,402994,145458,141620,1712440,663992,1450552,1189048,403001,406082,142406,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,21544984,4882464,16171048,3309616,4882496,3309648,3309664,5947519]) (lf 1 [411526,18311,543634,807828,1329048,2118552,2122648,545700,418724,1329064,2122664,412594,549825,807876,1329096,1330128,2118608,789507,144387,267269,269317,140293,14341,535558,272395,269325,3086,136206,529554,6290,272403,134420,143636,265237,272406,4248,4632,266904,1184792,5400,8344,270744,271000,140056,9752,796696,274712,537113,10266,141850,398363,397596,15388,267553,9761,666657,268834,270498,9378,273443,5412,275494,8360,9768,534572,401969,14386,8500,10292,8376,1057080,9784,13378,13382,9801,272713,534730,12496,143570,277844,538715,146785,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,10272792,2392096,4636712,1605680,2392128,5029968,1605728,2932863])) (br 18 (br 20 (lf 2 [411523,411526,1198982,149383,2770840,4346776,4350872,1201057,943009,1074082,549796,2770856,4350888,2771888,4350896,1205186,2770888,2771920,660483,924675,661509,1455109,399366,661515,134157,399373,661518,658451,660501,658454,135320,135704,660120,660248,267288,137496,664344,141848,142104,396825,668185,136346,925850,659740,144417,661026,12834,661539,660644,137508,532772,140324,664232,928296,143656,137769,403498,669738,407596,139440,663984,796209,274737,140338,402610,927924,401592,532792,664897,141633,142402,664772,402756,928068,145476,146500,274764,142417,1192152,145506,277860,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,2785300,14204952,4882464,7913512,9093168,4882496,3309664,5947519]) (lf 6 [1074053,3032966,673671,35276692,3820436,8541076,21914516,13259679,13263775,3822500,4613028,8538024,13263784,5785540,2646980,1329096,1198028,13259735,3822564,2233347,2234371,2235395,5514245,141317,2237446,1456134,2231307,2230797,920078,1193998,2233363,17959956,4067604,2232980,4592660,1447060,14030868,2236692,664596,2762388,1976468,3027092,1455380,1981716,2231317,1182742,922646,2232728,660760,663704,2236824,664856,3816088,660505,3025433,666138,3027994,7999644,1970460,3807516,3811612,3813660,927773,1194013,407585,2241570,2233382,2237096,2237224,665128,272040,1714344,667816,2233897,1713706,407594,670762,1452076,663856,3024176,3550257,145457,7741620,5382452,3810484,665652,1715254,3811388,2500669,19562496,13271041,13271042,13271044,14843912,8552457,8552458,8552460,14843920,8552465,8552466,124698644,24821784,14843936,33865768,10141744,14843968,10125408,18006143])) (lf 1 [18307,152451,18310,25478,25479,280459,5785490,543634,1332114,3564434,2118559,2122655,1336226,21412,152486,1329064,2122664,287682,1329096,2118615,670723,265221,662533,265222,143622,144390,267277,140302,13326,1838098,265362,266770,1446930,398482,530450,399506,270482,402578,534034,927762,536722,273427,136212,1059092,267285,267286,660504,6680,271000,9368,538648,5145,6425,921754,659994,10266,10394,406042,401692,10268,267553,275491,8484,268325,5158,8360,270760,271144,9512,535080,12840,15657,136746,274732,402736,666416,10289,10290,403634,404530,13363,270644,10292,794808,1319482,403771,145468,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,19447826,3063832,2392096,7782440,573488,2392128,1605728,2932863]))
-private def r8_k2_t12 : BnbTree := br 10 (br 12 (br 17 (br 40 (r8_k2_t10) (r8_k2_t11)) (br 40 (lf 4 [411523,2515843,3557253,1591174,411527,1467275,1460109,1467278,5268367,23480209,2509713,5657489,14574481,8803231,8807327,3032993,2511777,2508713,5657537,6050760,2642895,8803287,1451139,926853,2235398,533510,15862801,1445137,1970705,1709329,1447441,661777,1450257,1450513,2499857,1453073,2503185,3552273,407569,146961,397842,2500114,2502802,661651,669715,2493588,921876,1450260,408596,1448981,1444886,397592,1446296,397848,1446552,1446680,399384,1710232,401688,401944,1450776,1452056,2502936,145816,408216,3543321,1710361,1450265,3547673,2500889,2501145,931866,660764,401692,1194012,928797,403490,2500772,928940,1450416,1977776,2502320,403508,1977396,404533,139960,1188537,4073531,13008896,8814593,8814594,8814596,9863176,5668873,5668874,5668876,9863184,79085585,26394648,9863200,6717480,9863232,6717536,11976831]) (lf 2 [18307,1205123,1066885,152455,287627,156557,11683729,1198993,2773905,7234449,4346783,4350879,938913,1729441,943012,2770856,4350888,18369,1984456,4346839,527363,143491,1061893,2235398,273419,407565,658446,2231313,3345,921105,921873,659985,8786961,140305,665873,666129,929041,1192465,145425,2235538,140306,145426,664595,136212,2235540,144404,273429,275477,661526,135448,3413016,145432,1712665,405785,1194521,9370,403482,404506,141340,142365,402594,405666,408610,660515,142372,405668,145444,660517,660518,139432,140840,143656,664105,405801,1188010,1189932,663984,664240,533680,140592,11952,139825,927281,1190066,145459,1189940,1056952,664376,927032,2761017,403769,404025,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,39108625,4374552,4882464,19709992,4882496,3309664,5947519]))) (br 80 (lf 3 [2642821,1463174,283527,1853324,4213644,10900364,17589132,1991569,1205138,1854356,2249620,1074069,1069974,674724,2646951,6572975,5006256,1205172,1463236,1860548,6573007,6575055,152535,1053699,1055747,1057795,666117,1059334,668678,1055755,10095628,1051788,1445132,1052812,1053452,1841420,1056908,1058060,1845388,1059084,273420,1847436,405772,274956,2635788,1061901,1051662,791057,137745,270865,534801,1053202,136210,530578,401554,277522,1051667,659608,4376,1053080,1053336,1056920,270616,1057176,1057560,1323288,669336,668697,273562,2232476,3019036,1446940,1840412,1057052,1451164,275612,1454622,140834,666658,139428,1057060,1057448,271528,271656,10536,271401,1453097,1450284,271660,1189425,270900,273592,271929,1056956,3417150,9732096,6586369,6586370,6586372,7372808,4227081,4227082,59424780,7372816,16826392,7372832,7372864,5013584,5013600,8962175]) (lf 1 [418693,545670,25479,542604,1330060,3560332,5792652,152465,543636,2116527,1067952,676802,545732,2116559,2118607,1330128,2118608,271363,272387,273411,530949,404486,272395,264332,1313804,527628,267404,267532,399628,400396,270476,270604,3680268,141452,405644,12556,407564,275469,275470,272913,278033,266770,929298,265235,276501,277014,4248,266648,4888,6424,8472,270744,276120,145688,269849,9753,10265,659612,136476,794780,12572,136734,402977,1322530,271012,9252,403492,9253,141349,141350,8488,534824,141864,142888,274216,142889,272428,402608,536113,141365,272568,13377,272454,15945,537162,12496,274768,15453,720917,3178496,2129921,2129922,2129924,2392072,1343497,1343498,21282828,2392080,2801688,2392096,2392128,10010704,1605728,2932863]))) (br 80 (br 48 (lf 1 [150403,414595,281478,549766,21383,542602,1330058,3560330,5792650,1332113,1074066,1336212,680866,2116527,418738,412610,545730,2116559,2118607,1594327,272643,136197,271365,10757,273413,10502,3673098,265738,266378,266762,137354,530954,270858,271498,141834,536714,12554,537098,800778,265227,4236,268428,11276,405772,146444,265229,275470,135698,266515,271381,4374,139542,4248,266648,4632,266904,271000,9368,1062680,266777,144409,135706,398362,398490,136730,925850,795162,664602,9370,144412,402721,142625,10530,273702,8744,534696,11304,9257,534058,9516,142380,10802,270776,271160,10808,270522,3178496,2129921,2129922,2129924,2392072,1343497,19447818,2392080,5554200,2392096,1605680,2392128,1605712,1605728,2932863]) (lf 2 [21379,549763,287622,156551,1197962,2771850,7230346,11690890,674705,412562,1991572,680854,1069985,418722,1467300,680870,4344751,2771888,4350896,4344783,4346831,661507,664579,661509,1448965,792582,928006,1705482,657546,3148810,659978,8525834,1055242,664074,928266,268299,273419,7436,797964,661517,658446,1717262,1056017,8465,662547,401684,146452,658453,399384,137368,663960,140440,141848,929944,8473,143641,802073,1057818,926874,1189402,930330,137244,924956,660769,8481,667937,669731,404516,660517,139560,1188137,8362,139818,12714,139564,931884,664240,664368,1189168,666416,798512,143536,143664,143920,141617,666673,1190066,8500,11318,2629818,1712698,1319994,2293776,6455296,4358145,4358146,4358148,4882440,2785289,41074698,4882448,6864920,4882464,24690736,4882496,3309648,3309664,5947519])) (lf 8 [3040131,5133190,942983,5130122,11422602,29250442,47080330,3429265,5264274,5131156,2511764,549794,17714095,943041,5264322,2511812,17714127,17716175,11422672,17716176,2773986,3017731,3020803,3017733,3024901,3025925,4069382,15207434,3018890,4854794,1711626,3023370,3024010,35530762,2503178,930826,5519370,5126282,932874,3027979,3020044,141324,8006924,3023885,3017742,3025169,535569,4074769,1192211,1718547,2233620,1191188,3023893,1711126,1194006,1970584,3019416,923800,3023512,1583128,1454616,5123353,7213210,922138,6165530,5124250,537626,2234652,2759708,929057,1975074,4728994,3811874,927779,10366244,3024934,1188264,926248,5122089,1974442,1450538,926890,5121324,6168752,4074801,2762802,5123124,927798,1974456,404024,5121594,1324099,276547,1976644,930116,927814,272584,666184,930889,930384,6094865,26116096,17727489,17727490,17727492,19824648,11436041,170704906,19824656,29933592,19824672,19824704,78037072,13533280,24035455]))
-private def r8_k2_t13 : BnbTree := br 80 (br 48 (br 40 (lf 4 [4606851,1330053,1987461,1074053,2253702,414599,2508681,5655433,14570377,23487369,2118545,3433361,2515858,4088724,1467286,3429271,1074081,8801199,3560385,807879,8801231,8803279,2380753,152532,6050775,1444870,662534,15076361,1446153,1446537,399497,2496777,2497033,1450249,402057,927241,405641,2503177,3553289,408585,396426,1446410,1450506,1978506,920587,406539,1445004,1447052,661644,1190156,404492,404493,930829,1186830,142350,1450130,1452562,1446035,921748,401556,399509,926357,397848,1446680,398616,1447576,401816,1450776,3023896,403736,405784,1455768,4067609,398873,4071705,4071961,402457,1978649,922138,1451546,1979420,408732,927009,10401,665889,1453091,402468,402596,1453092,926121,402474,1453098,1975468,666161,1451320,1975355,666685,13008896,8814593,8814594,8814596,9863176,75415561,9863184,22986776,9863200,6717480,6717488,9863232,6717520,6717536,11976831]) (lf 1 [543619,25475,25478,25479,542601,1330057,3560329,5792649,1201041,1205140,25493,1074081,943010,287651,545700,2116527,287665,19378,25522,418740,156609,2116559,2118607,1068007,6275,142339,269317,141445,404485,662534,142342,3935241,1971209,5385,6665,269833,139529,8713,795657,537097,800777,265354,924810,136203,8331,265356,267404,400396,13324,7181,140301,269326,4625,135314,266770,668690,10387,143507,8340,135701,265238,2757656,271128,9240,9496,10776,1578009,5401,5657,9241,402713,534041,536857,136218,271514,406684,15388,270498,270501,267302,533672,1057065,534825,404009,9258,141482,402604,8369,274610,270776,664120,271032,401977,9274,3178496,2129921,2129922,2129924,2392072,19841033,2392080,6340632,2392096,6471720,1605680,2392128,1605712,1605728,2932863])) (lf 252 [165041027,165045125,32918407,165037961,363219849,924734345,1486250889,132008850,16409490,98984851,247620500,40264610,322855844,561400751,363219888,561406896,561400783,561402831,28186627,103689219,132003845,16389126,98965510,98966534,82457606,421923849,98962697,98962953,28184969,40243721,70653193,1153177609,9312777,98968073,40251913,32912393,61225481,32902154,14030858,73275530,98968714,94251146,68687883,30158987,82448652,58594444,188619916,32910348,98965517,98965518,155589778,9314450,115487764,98965525,98962454,18747672,98964248,65935384,98967960,264118809,32908313,32908825,132002073,124662297,98968602,32905244,32906396,32908322,65938594,70658210,2633890,70653987,94252069,4601893,106307881,94249130,32908332,132001964,32907440,98968240,98968368,115484208,65940784,32911664,58597681,32914737,165028018,61218996,94255156,198058296,231089209,165029177,16393785,165030201,165030457,32914493,363266056,49479696,825655296,561414145,561414146,561414148,627474440,5095997449,627474448,820953112,627474464,3184967728,627474496,429293648,429293664,759611519])) (br 10 (lf 2 [1201029,19335,25479,1197961,2771849,7230345,11690889,1067921,807825,1725332,19361,4344751,1987521,1074114,676804,4344783,4346831,2771920,4346832,658435,1447939,137221,668677,2239494,133641,659977,923913,662025,1448969,140297,140553,11675657,1192201,144393,931337,669705,659595,396428,2239628,399373,144397,664590,2763922,669715,136340,399508,665621,658454,659864,660248,137496,140568,927768,668184,145048,397593,1191066,659612,138268,146460,8481,664865,141345,140450,1977506,141348,1715364,665637,403752,928936,1715624,402985,404009,1189930,1188908,664240,141616,403761,141873,665651,404532,1188409,402626,665794,144450,405699,145475,667844,665670,141896,665161,406097,144468,720905,6455296,4358145,4358146,4358148,4882440,41336841,2785290,4882448,3063832,4882464,4882496,22462544,3309664,5947519]) (lf 3 [2380675,2249605,1467270,287623,1853321,4213641,10900361,17589129,1854353,152466,1069972,2771879,6572975,1725377,807874,1070019,283589,6573007,6575055,4213712,6575056,272387,661509,272389,1054726,665606,3015945,1051145,3017737,1052937,1053321,268425,662153,271625,11675657,1454345,275465,1838090,1054218,1841674,664074,664714,1451530,4204554,6171786,1847434,1847818,2231307,1849355,2238476,1846540,1057933,1051662,268307,661779,1840276,1052821,1059862,267544,267800,1447193,3416601,1839258,1446426,271898,1061915,1052828,668700,663714,271650,1846818,1058851,271652,272420,1846436,1058854,664360,1452584,2633128,273580,2632880,272433,1059121,272434,665778,665400,1846584,272445,665669,272454,669770,275534,665937,274769,277588,589825,1638409,3342353,9732096,6586369,6586370,6586372,7372808,58114057,25608202,7372816,10010648,7372832,7372864,36094032,5013600,8962175]))
-private def r8_k2_t14 : BnbTree := br 48 (br 10 (br 20 (lf 1 [412547,542597,19335,1329048,2118552,2122648,1067937,152481,283554,1329064,2122664,150452,549828,1329096,1330128,2116576,1336288,535555,400389,1055750,134155,10251,267277,265230,267283,265237,271382,266648,1184280,135832,1971224,5272,6424,8344,8472,270744,271000,10776,538649,274458,143898,529692,533666,271906,14372,10277,267302,8488,141608,10792,12456,401705,268588,9260,10412,405809,14385,12338,270516,139448,139576,664120,533820,10428,274620,926782,140865,275009,272962,271430,272721,12641,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,1343508,10666008,2392096,5816360,1605680,2392128,1622088,2408544,2932863]) (lf 1 [411525,18311,5785492,543636,1332116,3564436,2118559,2122655,545700,1329064,2122664,549828,1329096,2118615,1332192,143363,800771,265221,141829,660486,272390,265227,267275,266765,273422,267283,1575956,265492,266388,2233364,1975316,271636,667668,536724,271381,266774,266648,266904,922648,5400,10392,536856,5145,7705,273945,9242,11802,921884,268444,530716,139548,929313,8738,143906,267302,12840,533033,9258,273962,137388,271020,664622,401588,8500,794808,532792,271160,795708,271548,140604,403644,402494,271938,141379,12355,141897,146764,539218,15700,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,18923540,3457048,2392096,7520296,1605680,2392128,4636744,835680,2932863])) (lf 1 [21383,542602,1330058,3560330,5792650,543636,545698,19364,19367,2116527,543666,412596,549826,2116559,2118607,1199056,19410,2116576,1336288,136195,272387,406531,1055749,1055750,264714,3804170,265354,267274,5258,268426,270474,139786,534026,403594,10762,929802,536714,277515,277517,267278,274451,9236,143636,265237,274454,4248,2626584,270744,403224,10392,536600,800024,136473,397466,398362,2499610,140442,537114,5148,402716,535841,14369,274467,1191204,267301,271398,8360,271016,404777,664106,9260,404524,143665,12340,794808,270904,271546,274502,272978,12370,12628,720914,3178496,2129921,2129922,2129924,2392072,1343497,20234250,1343500,2392080,1343505,1343506,8044568,2392096,4374568,1605680,2392128,2277448,6209632,2932863])) (br 10 (br 20 (lf 1 [18310,543622,18311,280459,1329048,2118552,2122648,545698,1329064,2122664,1330096,2122672,281537,418753,25538,936900,1329096,1332192,265219,269315,271363,662533,271365,269318,273421,268302,274451,265237,265238,659608,4376,4632,267032,791576,5528,8472,8728,406040,137497,9241,143385,137754,270490,266396,137500,136481,136354,268834,268323,267428,267556,404516,268325,8488,270760,8744,271016,9384,532780,8368,8496,8752,271152,533808,534833,15922,139576,533561,402494,405833,534732,536788,12898,1638424,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,1343508,10272792,2392096,5685288,6209584,2392128,3457096,2015328,2932863]) (lf 1 [411525,18311,5785492,543636,1332116,3564436,2118559,2122655,545700,1329064,2122664,549828,1329096,2118615,1332192,1063939,136197,5637,137221,1055750,265227,270861,271374,268307,1707028,265364,265492,3413012,6420,270612,533524,10388,404756,12308,12564,6165,140309,137238,12310,136216,9240,533784,930840,5145,9241,5146,11802,1052828,399644,141468,403740,141857,797730,273954,14370,276515,267556,271396,274469,271398,8488,9256,11305,143913,144937,143914,405804,270768,271024,270897,140337,402612,1319100,794940,795708,10556,402494,274502,10825,536780,141905,1638424,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,18399252,4243480,2392096,8175656,1753136,2392128,5554248,2408544,2932863])) (lf 1 [281475,19335,542602,1330058,3560330,5792650,19348,287636,545698,2116527,1330096,2122672,549826,2116559,2118607,543698,281556,1332192,527363,12291,265221,267269,271365,136198,531462,145414,1707018,266378,4618,1579018,270858,2630666,533642,534666,798730,405642,12299,145419,268301,265230,268307,6420,668948,267285,274454,4248,266648,5656,1447960,271000,140696,398617,9241,135322,398874,664602,534042,143898,140315,9244,402716,9249,402721,9252,1058084,274469,137254,11302,535849,271152,10800,12464,402737,12593,270770,12338,533812,794808,795192,401594,8762,798778,12628,275042,720914,1638424,3178496,2129921,2129922,2129924,2392072,1343497,20889610,1343500,2392080,1343505,1343506,6078488,2392096,1753128,8568880,2392128,5423176,5161056,2932863]))
-private def r8_k2_t15 : BnbTree := br 72 (br 10 (br 20 (lf 2 [1197957,936837,150407,2770840,4346776,4350872,1201057,2770856,2771888,1984450,1205188,673737,2771920,4343776,4344800,2778080,1444867,667651,1313798,268294,405510,667659,134157,408589,668686,667667,396309,145429,403478,143382,135448,659864,660120,660248,136344,136728,663960,140568,2895896,922905,141593,1194010,6171,536603,1184028,535582,136481,927265,141857,398498,661026,535588,799780,145444,932900,139944,143656,136745,143401,6449,662065,272689,268850,401970,143410,13364,1712312,141633,666177,141890,408642,140484,664900,12357,277573,670790,140617,142412,142417,143441,667985,275026,537185,538209,143970,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,2785300,19316760,4882464,4882496,3309640,16040032,5947519]) (lf 2 [411525,156551,673677,11683732,1198996,2773908,7234452,4346783,4350879,149412,1201060,2508712,156610,680899,1460164,1198028,4346839,4343776,2778080,2231299,660485,137221,665605,400390,404486,1193990,661515,141326,144398,145934,667667,1182996,1184916,922900,399508,139540,1189012,926996,142356,666772,10366996,658453,669718,135320,660248,137752,139544,534552,1192088,930072,7223832,668185,408089,1454107,921756,139420,403998,144417,1195553,268322,15394,2244130,667683,668709,137258,1188140,141488,12336,141873,409137,662066,141362,535602,139572,401592,664248,1980993,404034,667718,143946,12368,928849,1195602,144482,144484,1245207,6455296,4358145,4358146,4358148,4882440,2785289,2785290,2785292,4882448,2785297,2785298,40026132,11583512,4882464,4882496,3309640,19841120,5947519])) (lf 2 [150407,1197962,2771850,7230346,11690890,936852,1461154,1201058,4344751,1199024,543682,1205186,4344783,4346831,2116560,4344800,2778080,267523,792579,929795,665605,1457157,2243590,264586,1575434,2624522,923786,1186314,141322,667146,9973770,930314,265227,267275,658445,6158,533774,274451,13588,662549,10262,536598,135704,4861976,4470040,1717656,139545,929817,1183898,136218,270874,1189018,665114,1191964,791582,1455393,670755,661796,799012,800036,660517,10534,536614,137384,403624,143528,1195305,661034,9770,408876,139568,664368,405682,12595,139448,664248,2241857,145473,9794,141506,666691,928836,408644,802116,272970,143562,144716,403793,535122,145492,143713,407651,144484,669798,6455296,4358145,4358146,4358148,4882440,2785289,39763978,2785292,4882448,2785297,2785298,12107800,4882464,4882496,3309640,24035424,5947519])) (br 40 (br 10 (br 20 (lf 1 [543621,411526,18311,1329048,2118552,2122648,21409,414626,1329060,1330096,549825,1329096,2118600,1330128,2116576,1336288,265219,531459,12291,10245,143365,13317,271366,142342,273419,274445,265230,271379,265237,265238,4248,4376,266648,266904,135960,8344,270744,8728,271000,926744,143512,274712,533017,528538,538652,271390,10529,142369,14369,267426,268834,14374,140329,137386,139818,9258,6188,137516,139436,13488,268593,139572,139448,664635,9793,271554,670786,272708,277574,140873,10314,406090,10444,12364,141905,146769,12370,12372,144468,929880,143713,12897,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,1343508,9748504,2392096,1605672,2392128,5292104,4112480,2932863]) (lf 1 [149381,21383,280461,5785492,543636,1332116,3564436,2118559,2122655,542625,18340,414628,542636,549828,1329096,2118600,2118615,1332192,1061891,268805,402437,1061894,277515,264718,265235,2231316,5396,269588,2237460,9876,141332,2633748,405652,265237,268310,6680,8344,406552,275864,539161,9242,403994,528540,4380,399516,794780,270620,274716,11809,11810,1063458,274467,143397,14885,273446,7209,9257,273961,400426,271024,14385,533554,8372,143672,146497,271938,275010,13378,14402,275523,272454,2371656,12872,538697,539210,141644,272977,147025,278098,1454172,12897,720919,3178496,2129921,2129922,2129924,2392072,1343497,1343498,1343500,2392080,1343505,1343506,20234260,2539544,2392096,1605672,2392128,8306760,7913568,2932863])) (lf 1 [19335,542602,1330058,3560330,5792650,19348,281494,19362,545698,2116527,1199024,150466,549826,2116559,2118607,1067984,2116576,1336288,268291,271363,276483,274437,668677,134150,271366,11270,274438,2493450,265354,4618,7178,1188874,403594,2764810,536714,269323,271373,3086,135438,140307,12307,266516,9236,664852,265237,4248,266648,266904,6680,8344,270744,143896,1586456,145176,137497,1053210,1451034,140826,143898,536604,267553,797985,9252,271398,6441,404777,143530,533804,9265,402737,12466,14386,401716,270520,405569,274753,534852,671044,275525,272454,143432,12488,143689,276553,275788,12880,12369,537940,536662,3178496,2129921,2129922,2129924,2392072,1343497,18792458,1343500,2392080,1343505,1343506,5423128,2392096,1605672,2392128,3719240,7913568,2932863])) (r8_k2_t14))
-private def r8_k2_t16 : BnbTree := br 9 (br 17 (br 12 (br 18 (r8_k2_t15) (lf 8 [942983,5130122,2118538,1598346,47073170,5131154,11424658,29254546,17716127,17720223,2511778,2511782,7620520,1460138,2515906,1467332,7620552,1984458,17716183,17713120,11428832,1448963,4600835,3028995,3017733,3026949,1980421,932869,3017734,922886,1455110,3554310,3026955,3026957,3026958,27659282,3543186,1450514,4596882,5121554,3025042,1452562,29241362,3554834,3017747,924692,9320724,932884,3030037,3030038,3019416,923928,926232,3023512,928024,19279896,1454616,7223576,924697,1977369,1980441,7737498,9310746,11411610,4071962,5126428,3026979,1971492,406566,4073769,929833,405546,929836,4075820,5126449,3021362,928946,408627,929844,932916,3551800,3030083,3024196,3027014,405833,929873,932177,3554388,5124312,6697051,406626,1114128,1114129,7667731,4653080,26116096,17727489,17727490,17727492,19824648,11436041,11436044,19824656,11436049,172539922,68337688,19824672,19824704,107266144,24035455])) (lf 3960 [518933383,2595112844,5709384588,14533153676,23356924812,1651395474,424561556,2595115940,8823655343,1102859184,2306755506,2306755508,3827846082,2595120068,8823655375,8823657423,1102859216,778456020,8823655392,5709390816,1557016579,3114155011,1401297925,1557016581,1712732165,1557016582,3114152966,518926346,5190333962,1557016587,8823639052,1557007500,2076052748,1557008652,1557009548,518920332,1037966348,1557013132,1557013772,518925324,19360264204,1037973772,155589645,1401306125,1557015566,518921234,2595104274,943599634,1557007379,1268650772,1557016597,1557016598,518918296,1557008792,1557009048,1557012888,518924568,7629844504,2595106968,8460318232,3633198872,518921753,518925337,518919706,518918300,4152234268,4671283356,2076061980,518925342,4671288865,288241702,1037975081,2595109930,2076059820,518926385,882258481,674642993,288234034,518922552,363215937,674643521,1362373186,194521670,1362376774,518927433,2076065353,1037975114,518927953,613298258,1462645330,259403860,518926680,259405924,2011234324,2011234325,1102905366,3633250328,12976029696,8823668737,8823668738,8823668740,9861758984,5709398025,86774824972,9861758992,5709398033,39317585944,9861759008,9861759040,51709788256,11937955967])) (lf 2 [149383,411530,411532,11683729,1198993,2773905,7234449,4346783,4350879,149409,1201057,2508712,1205185,2770888,4346839,4343776,2778080,928771,1192963,1320965,275461,408581,2231302,664714,141450,12426,1063946,667659,271500,143372,1061004,407692,667661,667662,2886673,658705,134673,659729,267537,662033,1186833,12202001,664082,1587346,277650,666643,924820,1192212,408724,658453,658454,660248,399384,137496,139544,664344,140824,141464,2633752,6699160,1708313,6425,139545,1188377,666137,407578,923804,141341,2240542,5409,143906,667683,398500,2242724,136229,408613,529705,12329,15402,137260,137388,669740,139568,532912,801970,140596,143412,930360,271937,1981634,13379,664900,667717,12361,143434,538828,665937,408786,408788,539733,1114123,458776,6455296,4358145,4358146,4358148,4882440,2785289,4882448,41205777,16695320,4882464,4882496,27967584,5947519])) (lf 1 [287619,25479,542601,1330057,3560329,5792649,150417,283537,287633,281492,19361,545697,2116527,150448,543665,936897,25537,2116559,2118607,2116576,1336288,141315,405507,272517,668805,662534,277510,1707017,266505,266761,530697,270601,272649,141833,11273,5124105,536841,406025,539913,1326090,265227,266508,270604,271500,141580,265229,265230,266513,266770,398482,7186,12306,143506,274451,12308,274580,406676,274453,274454,4632,267032,5272,8472,270744,10776,1847320,1979544,397849,529945,270617,795161,537754,536604,268833,11298,12834,274467,274469,406698,15530,140468,10434,406724,276549,274502,12362,408778,12364,408780,12369,146516,538328,407651,13414,196618,1376280,3178496,2129921,2129922,2129924,2392072,21938185,2392080,8044568,2392096,2392128,14991456,2932863])
-private def r8_k2_tr : BnbTree := br 24 (br 40 (r8_k2_t5) (br 80 (r8_k2_t8) (br 9 (br 17 (r8_k2_t9) (lf 9 [2246531,1066887,2246541,52971409,5786513,12866449,32924561,19944351,19948447,5788577,12863400,19948456,1856449,5792705,12863432,19944407,8541152,2249697,3412995,9219,1714179,2634755,3412997,1454085,5387269,661510,9714694,1706506,2888202,6826122,1059850,2106379,1189899,3410060,531596,2761868,1058828,4597900,1062925,3423246,3411217,3412625,56235025,35923985,1059857,1062929,4068882,8658066,1709075,1583123,1578260,4593684,3418260,1062932,3423253,3413014,2238618,5777564,1843745,5773474,3420322,3420706,3418147,9837732,1055782,2238502,3416488,3416744,1057960,1058088,1058344,17967144,4202793,1451561,398890,401962,3025066,1054764,3417392,1055794,4597938,2238515,10496180,5777976,8528185,10363449,2369081,8136761,5777721,3418182,1058121,534089,1061200,4600152,2243684,5046283,29392896,19955713,19955714,19955716,22315016,12877833,22315024,202424337,15237144,22315040,115130408,22315072,71090256,27050111])) (lf 1980 [259416967,1297500041,2854636425,7266521993,11678409609,1297501073,1297503121,1297503137,4411771823,1557023664,1037984705,4411771855,4411773903,2854636496,4411773904,2162578400,691950561,230556803,1600268291,497298435,778445957,778450949,778451973,778441734,1557019654,778438921,778439177,778441225,8621790217,1297488393,800070921,8200792073,345909769,778440202,778441866,1297488906,1009132555,1009129740,1297491212,259402764,288240780,778451981,778449934,259405841,1535382674,540552338,778446867,259396628,518919316,1297493140,86382613,691940501,778441750,259396633,1037971993,1297493146,518919324,317071777,28713505,605427874,518924450,1268657314,461254818,172890147,259401763,345912483,691935396,605429924,778445092,778446885,778446886,778445608,518924072,3604359208,237775144,1816538280,1528176937,1903043113,893789225,1297491497,144058921,800075049,1297492010,1297492012,1557014960,259401778,28718130,518922808,237777978,518923458,28715586,461255747,144060612,259404868,778451013,259404104,749616203,259404368,1153316560,778447441,1059597394,43136083,1037971801,1211039754,6487965696,4411785217,4411785218,4411785220,4930830344,43282513929,4930830352,3373695000,4930830368,15500492840,4930830400,24164352080,5968937087])))) (br 96 (br 9 (r8_k2_t12) (r8_k2_t13)) (r8_k2_t16))
-set_option maxRecDepth 8192 in
-private lemma r8_k2_ok : checkLayer (r := 7) (cd := 5) 2 (VTree.ofFun 7 (fun a => (maskWeightFast r8_ws a : ℤ) + (2 : ℤ) * (2 : ℤ) - (29 : ℤ))) (0 : ℤ) (patGens 8) r8_fi r8_prev r8_k2_fc r8_k2_tr = true := by decide +kernel
-private def r8_k3_fc : List FCutCert := []
-private def r8_k3_t0 : BnbTree := br 24 (br 40 (br 48 (br 72 (br 80 (lf 1 [542595,150403,811909,149382,1074057,25483,418700,25485,25486,411537,804754,150418,18323,281492,283540,18325,21398,283546,283548,18337,543649,283553,152482,811938,19363,1066916,21413,21414,280490,281516,281521,149426,25522,280500,542648,1070017,150466,807874,18371,1067972,19397,19398,281545,281546,281548,412623,280529,280532,1329120,280545,281570,280548,1199079,149480,543728,535558,264330,267402,272650,133260,275468,265364,2916352,1867777,1867778,1867780,2129928,2129936,1343512,2129952,1343528,1343536,2129984,1343560,1343568,3195007]) (lf 1 [411523,281478,280457,150409,21385,1069962,21388,18321,412561,1066898,1069972,18326,283545,283548,152481,549793,412578,545698,149412,280497,280498,280500,411576,1066945,411586,549826,807876,156612,152521,283594,21452,2377680,2380752,1598416,1329120,21476,149480,272387,272389,407557,403462,272393,10251,395404,10252,272524,10253,10254,10259,10261,272410,142369,10275,272420,10532,273444,10277,10278,272425,272426,272428,10296,10307,10309,10310,14409,141388,274640,274768,143954,275540,2916352,1867777,1867778,1867780,2129928,2129936,1343512,2129952,1343528,1343536,2129984,1343560,11583568,3195007])) (lf 2 [150403,414595,676741,1330057,1722250,412554,152459,938892,152462,936849,935826,412562,935828,545690,673692,1332127,1460129,414625,149410,1985442,1199012,943012,674729,674732,1198008,2247617,412610,1729474,2249668,3295176,4869064,4871112,412624,2249680,2509792,926723,926725,926726,143366,406534,3337,666121,1181836,142349,664594,140307,664596,402708,140309,140310,664601,142369,140323,140325,140326,664618,664625,664626,664628,140355,140357,140358,667848,668232,145480,665929,145482,669772,668753,667992,5931008,3833857,3833858,3833860,4358152,4358160,2785304,4358176,2785320,2785328,4358208,23248968,6471807])) (lf 1 [280451,412549,412553,411530,412556,549777,804754,281492,680852,280476,549791,1066913,280482,545698,18339,152484,156580,287657,287658,2377648,1594288,2384816,149441,811969,1066946,149444,150468,1332168,1329104,280532,1332192,149480,399363,268293,268294,407558,133385,268297,265354,6282,14346,6155,395404,6412,6157,6158,6163,6165,6166,268314,11298,141476,275492,6181,6182,268332,8624,8752,8880,9008,271536,271664,271920,10416,272688,11312,143536,143920,143665,11314,12850,142388,12596,401976,12472,2916352,1867777,1867778,1867780,2129928,2129936,1343512,2129952,1343528,11583536,2129984,3195007])) (lf 2 [676742,936841,1205129,2247562,1722252,156556,150418,1201042,1461140,418714,680860,1199009,943009,674722,152482,676772,3295144,4869032,4875176,2778032,418740,149441,1729473,2249666,1460164,674756,2771912,674761,2509776,805856,543716,1184771,405507,922629,668677,922630,138251,142348,144397,144398,134417,1184017,529681,5649,667666,136211,660500,136213,136214,660505,143395,928804,407588,136229,136230,661800,139688,139944,140072,664872,665128,141352,665768,665896,666152,667816,669737,12842,530604,12337,143412,139448,667960,5931008,3833857,3833858,3833860,4358152,4358160,2785304,4358176,23248936,4358208,6471807])) (lf 1 [156547,18309,152453,418694,673673,152457,25481,150417,549777,1069970,543636,414612,1591192,2380696,2384792,21409,414628,1329064,287657,287660,1336240,935873,25537,543682,411588,152516,1332168,21449,21450,281552,938960,1332192,396291,7171,396293,265222,528522,4618,268426,3083,135436,401676,276492,11277,3086,135697,5395,3093,3094,266392,266520,4504,4760,4888,268824,8600,8856,8984,140568,272536,10520,272920,274584,274712,274968,14360,266521,270874,144412,14364,11298,136484,273458,140472,141624,275532,2916352,1867777,1867778,1867780,2129928,2129936,11583512,2129952,2129984,3195007])
-private def r8_k3_t1 : BnbTree := br 4 (br 8 (br 16 (br 32 (br 64 (r8_k3_t0) (lf 4 [804739,412550,805769,21385,1856394,2639756,3164049,2508690,3034004,5657496,4212641,280482,4213666,3560356,3951528,18352,2378672,26625984,6704064,16667584,3564480,9849807,9851855,9849831,1451011,1060867,1452037,1454085,406533,664582,1320966,797702,401673,401929,2504713,1188362,1323146,401419,1312908,405516,401421,401422,8722,1451154,275474,401427,1446932,401429,401430,1450009,1450010,1450012,270625,401443,271396,535588,401445,401446,8488,1450025,1318954,10282,1452076,1450288,1451312,1450033,1451058,8244,1319988,1974456,401720,1451585,928065,927938,406082,405571,403652,1454404,537668,405573,403526,406608,406610,1323092,12500,930392,11960320,7766017,7766018,7766020,8814600,8814608,8814624,59162688,13025407])) (lf 4 [149379,1067910,3164041,936841,18314,2378644,5654424,26625952,6704032,3560352,16671648,9849775,9855919,1329088,6704064,549824,2909121,542658,4605892,4737992,4999120,9849831,529411,1580035,929795,1972229,1454085,1971206,274438,266505,2099722,1447946,663690,397323,919692,264460,2494604,534540,399373,397326,921873,2503697,1446034,2363922,140306,267283,12307,397333,405526,1445913,528922,798746,790556,536604,401824,402080,402208,1451168,1451296,9760,1452192,1452320,1452576,404512,398625,1977378,929954,12834,398371,1450276,405541,6182,269350,530984,1323560,1456169,931882,1450284,1320496,794929,536881,794802,533554,799028,405688,11960320,7766017,7766018,7766020,8814600,8814608,59162656,13025407])) (lf 2 [673667,935818,13256592,1723280,3298192,8283024,4871071,4875167,935840,3302304,1725348,2246568,4343744,1729473,2770888,3822543,4871127,935904,927747,134149,923653,138245,141317,1182726,400390,662025,532745,667657,14345,399370,667658,141323,395404,268428,403468,800780,133133,137230,135568,135824,135952,660624,661008,139664,139920,140048,664720,664848,140816,667920,668176,144400,396561,143377,930833,658578,921746,397842,138259,397588,401684,665748,403732,134165,142358,137496,667800,145434,663836,401953,666145,1188386,404514,401960,665642,401584,402992,270641,404530,141624,5931008,3833857,3833858,3833860,4358152,29540368,6471807])) (br 16 (lf 2 [1722248,3296136,8278920,13263752,674706,936852,412576,3826592,1725348,4869039,2771888,3296192,943040,680897,4869071,4871119,1856464,2378720,412647,398339,400387,664579,658437,926725,134150,138246,1190918,133512,133768,133896,135560,135816,135944,530568,661768,268808,139656,139912,140040,665736,274440,667784,667912,143880,145416,657673,135433,397833,398857,139529,134282,926218,931850,136203,658700,660748,665868,134157,136206,532753,1586193,136722,402450,4372,267284,660628,664088,140568,406040,5145,270617,663708,925985,402721,665633,139426,664738,665122,10274,401960,666152,9265,271412,401592,5931008,3833857,3833858,3833860,29933576,4358160,6471807]) (lf 4 [3557256,6704008,16667528,26633096,3558288,6706064,16671632,3560352,4613024,9849775,1987520,3564480,9849807,9851855,9851863,929795,2503683,2496517,926725,920582,2504710,395272,396040,398088,402056,1452552,1454600,920841,1970697,1447177,395402,921738,793098,1452042,536714,395275,395276,919692,1970444,923916,397325,395278,397712,1447056,1447440,401808,402192,1451152,798864,1454352,3552528,1451281,1451537,2494994,1446930,139794,145554,401427,1445012,396564,1057044,1326100,401429,397976,4599832,1970332,270625,139809,797729,2499618,1450152,2498856,794800,1450544,1451057,402482,535604,2499128,2112577,408642,1452369,11960320,7766017,7766018,7766020,50249736,32817168,13025407]))) (lf 1 [13387652,805764,2511748,6710148,1592207,4084623,6579087,1592231,2378671,1592263,4084679,2378703,2380751,2378727,515,396291,136195,529540,5380,399492,138372,139268,8324,271492,10372,403716,273412,797956,274692,144644,15620,269317,406533,134150,5126,402438,2440,8968,1058824,141448,406152,135177,530441,10249,14345,4618,268810,536586,6155,133260,136460,139404,274444,12813,10766,4496,4752,4880,267792,8592,139920,140560,274576,13328,528401,139793,267282,271378,276498,265364,265492,274452,14357,4118,532760,270492,795169,143905,1059874,268580,270628,142372,270504,141864,9520,271920,13104,402481,139832,10306,2916352,1867777,1867778,27049988,3195007])
-private def r8_k3_tr : BnbTree := br 1 (br 2 (r8_k3_t1) (lf 1 [13387650,805762,2511746,6710146,1592207,4084623,6579087,1592231,2378671,1592263,4084679,2378703,2380751,2378727,642,263298,1538,133250,265346,267778,925186,270850,1319938,271490,535042,11266,929794,406530,276482,407682,267267,404483,531460,663556,272388,11524,1029,529413,265478,405510,268808,402184,272520,272648,274568,669705,135306,135690,137354,139402,12810,395275,268300,8460,274444,13580,139277,133134,4496,4752,4880,267408,8592,271888,13328,397585,267537,266770,267282,270482,270355,795924,143636,8213,4118,8856,1061144,12824,135195,266524,401440,401952,403488,141728,532769,141345,8738,10786,140580,141348,401584,401968,8241,270898,277058,537162,2916352,1867777,30064642,3195007])) (br 2 (lf 5 [67389313,4475777,12997505,33973121,8407951,20861839,33317775,8407975,12340143,8408007,20861895,12340175,12342223,12340199,525057,1838337,1840385,1840641,530433,1841409,7741441,1844481,2762753,3156481,1846529,5257217,7092737,1184771,3156995,1182724,1056900,3683460,3422212,1580037,2761733,527366,3158022,1841672,533256,1845384,4206728,1849480,145928,3148297,1847817,538633,1313930,659466,2234506,1187978,526347,1183884,271500,2107532,1847308,537613,526350,1183760,528784,529040,529168,1840272,1844752,1847312,537616,1184273,529681,3809553,1840146,3810322,528403,1183892,1187860,529429,528406,1712792,1847576,1325208,397849,659483,3149980,2236576,1451168,2238496,534944,3154082,1845282,534690,3940516,532904,1845544,537256,13482,1843248,5775920,140337,1450168,1848386,13000,14974976,149078017,9732098,16302207]) (lf 8 [107890561,7228289,20861825,54420353,13519759,33444751,53371791,13519783,19811247,13519815,33444807,19811279,19813327,19811303,34341121,1966593,3017985,3021825,928001,4336129,929793,3027457,3027969,1979649,2897409,918146,790018,1184898,3020290,923650,2630786,4072962,8005634,16385027,6428675,8788995,5123075,4075523,275459,3017860,4069636,927876,5122308,5116933,3020805,3148806,537606,3291142,137736,926216,1968393,3279369,3805449,1708554,2496650,2759178,926474,927882,8396811,1843339,5122059,1718283,135436,1316876,399500,5120140,1845260,927885,919566,1576976,922000,922256,922384,4464656,3024144,3027216,930832,3023121,3023889,3026961,3020050,4075666,925715,1187860,1057812,271508,3026964,921621,926742,6688792,1315352,2105500,1183901,7873952,141984,925985,1974817,4860193,5120546,6038564,5120296,926120,926249,665641,926384,2236467,24018944,235847681,41205762,26132607]))
-private lemma r8_k3_ok : checkLayer (r := 7) (cd := 1) 3 (VTree.ofFun 7 (fun a => (maskWeightFast r8_ws a : ℤ) + (2 : ℤ) * (3 : ℤ) - (29 : ℤ))) (0 : ℤ) (patGens 8) r8_fi r8_prev r8_k3_fc r8_k3_tr = true := by decide +kernel
-private def r8_k4_fc : List FCutCert := []
-private def r8_k4_tr : BnbTree := br 0 (br 1 (br 2 (lf 2 [1205123,2246532,3429256,414601,1723274,1729420,1984400,1461136,545681,674706,1467284,2249624,152473,152474,152476,543648,2249632,811936,1729441,1729442,1467300,1854376,156585,156586,156588,19375,2247600,150449,149426,3558336,674753,943041,1722306,543684,149448,1985480,150473,152524,1984464,152528,149458,2642903,673752,2246624,149473,149474,152548,673767,1592295,673768,674800,132228,662532,393989,133637,135685,139269,133126,267270,6662,6664,141832,657673,141449,1057297,140562,5406720,3309569,3309570,6996095]) (lf 4 [61228930,4606850,12473218,31351682,7752591,18764687,29778831,7752615,10898351,7752647,18764743,10898383,10900431,10898407,1442434,3015682,394370,1538,395394,265346,396802,397442,398466,398850,3020802,6274,401922,4334594,402562,2500098,5384194,403586,1453058,1585282,406018,401411,1976323,395524,3545348,1580036,799748,401413,405509,263430,397318,1184774,274694,2492424,6152,268424,1456136,2313,1446153,1323017,3016842,2361866,659978,1974284,1323020,2760720,2241808,1839250,925842,398612,537620,1970456,2367640,925976,1581592,8217,397338,3548448,2500896,404000,1056801,2498852,140324,3287336,1319472,401460,12609,1192010,10911744,6717441,132825090,14073983])) (lf 10 [153241473,11684737,31347585,78537601,19549071,47076239,74605455,19549095,27413423,19549127,47076295,27413455,27415503,27413479,3801857,1180929,1182209,2886657,9047297,1183233,8786177,1184257,4854785,1185025,1185281,3414273,9050625,3808257,1188097,7742465,6038785,8005121,6432769,1190145,9054721,3812353,4206849,1192449,3814401,6436865,1181826,133634,2624514,1184258,2495618,1185922,4727810,2500738,5122179,1192067,1180804,3544196,4069380,7743492,2493445,2236421,1454085,132102,919558,1187846,4983048,7348232,6693384,3409929,135689,2496521,270601,926345,5116042,2498698,5113996,3805324,7999504,4198800,2498576,2499601,2101266,1709074,3543060,1446932,2240532,925976,2236952,7745561,2892064,2499744,139426,3153955,6168740,3285288,2498608,3810352,6431920,27426816,373211137,35307647])) (lf 2 [30558080,2247552,6181760,15623040,3820431,9327503,14836623,3820455,5393327,3820487,9327559,5393359,5395407,5393383,132353,133377,135681,267777,137473,139777,1587201,132610,135170,135298,135682,137346,139266,139394,139778,141826,666626,143490,658435,402435,132228,659460,136452,662532,926724,141444,133125,927749,133126,929798,137736,1581064,141576,143624,276616,145672,670216,1316873,12297,1444362,133260,133388,4108,790668,528400,1450000,140560,798736,1188881,144401,922642,144402,144404,1188376,143896,143385,135194,135196,140448,1189408,401697,9249,925858,926754,1976356,401576,665640,139305,1450288,8249,49463296,6996095])
-private lemma r8_k4_ok : checkLayer (r := 7) (cd := 1) 4 (VTree.ofFun 7 (fun a => (maskWeightFast r8_ws a : ℤ) + (2 : ℤ) * (4 : ℤ) - (29 : ℤ))) (0 : ℤ) (patGens 8) r8_fi r8_prev r8_k4_fc r8_k4_tr = true := by decide +kernel
-private def r8_k5_fc : List FCutCert := []
-private def r8_k5_tr : BnbTree := lf 1 [1329024,936832,1336193,1332098,287619,1330052,287621,281478,1594248,549769,545674,549772,1591184,545681,549778,542612,1336215,807832,21407,411552,1067936,281505,156577,549794,549796,811944,543663,804784,18360,1592256,543681,545730,543684,674759,804808,804816,1853399,1594327,18392,804832,18408,19440,3719295]
-private lemma r8_k5_ok : checkLayer (r := 7) (cd := 1) 5 (VTree.ofFun 7 (fun a => (maskWeightFast r8_ws a : ℤ) + (2 : ℤ) * (5 : ℤ) - (29 : ℤ))) (0 : ℤ) (patGens 8) r8_fi r8_prev r8_k5_fc r8_k5_tr = true := by decide +kernel
-private lemma solve_row8 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_8 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 8) (hprev : ∀ pr ∈ r8_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r8_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 8, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 8, g < 2 ^ r8_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 8).all (· < 2 ^ r8_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r8_fi, b < 2 ^ r8_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r8_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r8_ws.length - 1 ∈ r8_fi := by decide
-  apply weight_from_fibers (r := r8_ws.length) (by decide) F e full (fun i => r8_ws[i.val]'i.isLt) 2 29 (by decide) (by decide) (0 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 5 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 5 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (0 : ℤ) else 0) - (if K = ∅ then (0 : ℤ) else 0) =
-      (if K.card = 5 then (0 : ℤ) else 0) - (if K.card = 0 then (0 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r8_ws) hKsub hk hne hGens hFi hTop hprev r8_k0_fc r8_k0_tr r8_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 1) 1 closed minSize (ws := r8_ws) hKsub hk hne hGens hFi hTop hprev r8_k1_fc r8_k1_tr r8_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 5) 2 closed minSize (ws := r8_ws) hKsub hk hne hGens hFi hTop hprev r8_k2_fc r8_k2_tr r8_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 1) 3 closed minSize (ws := r8_ws) hKsub hk hne hGens hFi hTop hprev r8_k3_fc r8_k3_tr r8_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r8_ws) hKsub hk hne hGens hFi hTop hprev r8_k4_fc r8_k4_tr r8_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r8_ws) hKsub hk hne hGens hFi hTop hprev r8_k5_fc r8_k5_tr r8_k5_ok
-    simpa [hk] using h
-  | _ + 6 => omega
+    (hno_7 : ¬ HasCopy 6 mi_7 F)
+    (hcopy : HasCopy 7 mi_8 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 7 F closed empty full minSize mi_8 miExp_8 [(15,23),(15,39),(15,71),(23,39),(23,71),(39,71),(15,55),(15,87),(15,103),(23,103),(31,103)] 0x80808080808080808080808080808001 wVec_8 fastW_8 2 29 0 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 7) ≤ 255 := by decide
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 7 kv bj F e K sub hk D hD v hv 0x80808080808080808080808080808001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 7 0 hn255 (cFn_8 0) 0 0 0x80808080808080808080808080808001 [] (rowZ_8 0) (rowO_8 0) bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 63 0x71696563626159555352514d4b4a494746454443424139353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_list (stable 0 hk_eq) (rowO_8 0) (by decide +kernel)) cert_8_0
+  · have hfb_7 := fBat hk_eq mi_7 hno_7 (rowFl_8 0) (unpackPerms 22 0x543268005431680054306800541068005310680043106800421068006532480065423800654138006530480065403800654208006532180064213800542138006431280054312800653108006520180065210800542108) (by decide +kernel)
+    exact cert_step 7 5 hn255 (cFn_8 1) 0 0 0x80808080808080808080808080808001 (rowFbs_8 1) (rowZ_8 1) [127] bit join hgens hfb_7 (exclude_list (exclude 1 hk_eq) (unpackBytes 29 0x6151494543424131292523222119151312110d0b0a0907060504030201) (by decide +kernel)) (stable_top (stable 1 hk_eq 127 (Or.inl rfl))) cert_8_1
+  · have hfb_7 := fBat hk_eq mi_7 hno_7 (rowFl_8 1) (unpackPerms 30 0x6543880065428800654188006540880065328800643288005432880065318800643188005431880065308800643088005430880064218800542188006321880053218800652088006420880054208800632088004320880065108800641088005410880053108800431088006210880052108800321088) (by decide +kernel)
+    exact cert_step 7 5 hn255 (cFn_8 2) 0 0 0x80808080808080808080808080808001 (rowFbs_8 2) (rowZ_8 2) [127] bit join hgens hfb_7 (exclude_list (exclude 2 hk_eq) (unpackBytes 8 0x4121110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 127 (Or.inl rfl))) cert_8_2
+  · exact cert_step 7 0 hn255 (cFn_8 3) 0 0 0x80808080808080808080808080808001 [] (rowZ_8 3) [127] bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 127 (Or.inl rfl))) cert_8_3
+  · exact cert_step 7 0 hn255 (cFn_8 4) 0 0 0x80808080808080808080808080808001 [] [] [127] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 127 (Or.inl rfl))) cert_8_4
+  · exact cert_step 7 0 hn255 (cFn_8 5) 0 0 0x80808080808080808080808080808001 [] [] [127] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 127 (Or.inl rfl))) cert_8_5
 
--- ==================== Row 12 (r=6) ====================
-private def r12_ws : List ℕ := [10,10,10,8,8,8]
-private def r12_fi : List ℕ := [0,15,23,31,39,47,55,63]
-private def r12_prev : List ℕ := [7,8]
-private def r12_k0_fc : List FCutCert := []
-private def r12_k0_tr : BnbTree := lf 1 [2916353,2916354,1605635,2916356,1605637,1605638,294919,3178504,1867785,1867786,557067,1867788,557069,557070,573455,3178512,1867793,1867794,557075,1867796,557077,557078,573463,2129944,819225,819226,819228,1622047,3178528,1867809,1867810,557091,1867812,557093,557094,573479,2129960,819241,819242,819244,1622063,2129968,819249,819250,819252,1622071,1081400,2670655]
-private lemma r12_k0_ok : checkLayer (r := 6) (cd := 1) 0 (VTree.ofFun 6 (fun a => (maskWeightFast r12_ws a : ℤ) + (2 : ℤ) * (0 : ℤ) - (33 : ℤ))) (0 : ℤ) (patGens 12) r12_fi r12_prev r12_k0_fc r12_k0_tr = true := by decide +kernel
-private def r12_k1_fc : List FCutCert := [d [7] 8 [0,1,2,5,6,3,4]]
-private def r12_k1_tr : BnbTree := lf 1 [280459,18317,152461,280462,281491,281494,542617,542618,542620,283555,19365,152485,18342,152486,542633,542634,149420,543665,412594,543668,269333,269356,7218,3964928,2654209,2654210,1343491,2654212,1343493,1343494,65536,2916360,1605641,1605642,1605644,2916368,1605649,1605650,1605652,1867800,2916384,1605665,1605666,1605668,1867816,1867824,2932799]
-private lemma r12_k1_ok : checkLayer (r := 6) (cd := 1) 1 (VTree.ofFun 6 (fun a => (maskWeightFast r12_ws a : ℤ) + (2 : ℤ) * (1 : ℤ) - (33 : ℤ))) (0 : ℤ) (patGens 12) r12_fi r12_prev r12_k1_fc r12_k1_tr = true := by decide +kernel
-private def r12_k2_fc : List FCutCert := [t [3,6,10,18,34] 194 [] 8,t [3,5,9,17,33] 193 [] 8,t [5,6,12,20,36] 196 [] 8,t [9,10,12,24,40] 200 [] 8,t [17,18,20,24,48] 208 [] 8,t [33,34,36,40,48] 224 [] 8,d [9,17,24,33,40,48] 7 [6,7,0,3,4,5]]
-private def r12_k2_tr : BnbTree := br 9 (br 10 (br 12 (br 17 (br 24 (br 33 (br 40 (lf 2 [1066883,1069955,412549,1069957,1591174,152461,152462,412559,1723282,149395,2770836,152469,673690,935842,149411,1984420,149413,149417,3296176,674740,529925,527878,133387,658578,135958,5660,398498,1186850,660772,661809,7503872,4882433,4882434,4882436,5406728,2785289,2785290,2785292,5406736,2785297,3309592,5406752,2785313,3309608,6471743]) (lf 1 [411523,412549,542598,19334,281490,935828,19348,280473,280474,280476,1069986,412580,2115496,1592240,529411,529413,267270,5131,5133,5134,528914,267282,5139,136212,5141,5142,136738,5155,137508,5157,5158,137384,268840,269353,6314,138282,6444,3702784,2392065,2392066,2392068,2654216,1343497,1343498,1343500,2654224,1343505,1605656,2654240,1343521,4636712,3194943])) (lf 2 [1853315,935813,150405,1985414,543631,2377618,804756,149397,18326,4343713,4344737,2249633,268419,131845,660613,135307,135309,137230,266386,135315,1708180,4372,6166,659609,659610,659612,4641,660769,661025,661793,7201,136227,269349,137254,268456,662580,2686981,7503872,4882433,4882434,4882436,5406728,2785289,2785290,2785292,5406736,2785297,3309592,5406752,19054625,6471743])) (lf 2 [149379,935813,673670,149390,2247570,938900,4343704,1463201,935844,676772,3295144,3296176,658435,1186819,1182725,1444870,134155,134157,396434,134163,921876,661652,134165,134166,1183896,921880,135576,397848,135832,135960,136472,661016,4633,5401,266778,267418,661788,662050,267561,7503872,4882433,4882434,4882436,5406728,2785289,2785290,2785292,5406736,2785297,10666008,5406752,6471743])) (lf 2 [1725315,2115461,18310,414598,4343697,2247569,4346769,2770849,149410,1197992,396291,773,137222,1186822,133259,133261,137230,658705,658961,1708305,2757137,398481,660753,661009,136210,134291,135444,134165,135446,135577,135833,136354,137254,661672,924328,662066,2555908,7503872,4882433,4882434,4882436,5406728,2785289,2785290,2785292,5406736,19841041,5406752,6471743])) (lf 4 [150403,1592197,1594246,4605836,8801164,8803212,1463186,2640788,152481,2642852,5655472,1461172,1707011,2495491,398347,5638284,3541260,1970316,1970444,1447052,1447180,1448076,1448204,2497548,1973516,399373,399374,398354,396307,398357,398358,1183896,2494744,398104,1447449,1446938,921884,397980,1970333,398371,2949122,15106048,9863169,9863170,9863172,10911752,5668873,5668874,44351500,10911760,10911776,13025343])) (lf 2 [1592195,543622,1201030,2246538,4344714,4346762,2380690,1854370,414626,414628,138243,1707013,136197,138245,919690,133514,1968650,396426,658954,659594,135562,1446410,922634,660618,136714,2234378,661642,662026,137227,921740,662540,924940,136205,137230,1709329,661780,136213,137238,921752,398872,136217,659994,922654,136229,137254,327680,7503872,4882433,4882434,4882436,5406728,2785289,22069258,5406736,5406752,6471743])) (br 48 (lf 1 [281475,152453,19334,807814,1066889,2116489,2118537,412561,807826,19350,281505,805794,773,395529,2441,789001,134409,397577,922121,4745,267529,6281,268553,268809,400393,6283,6285,7182,4625,135316,136724,5141,135704,4505,136857,5274,136348,5660,5158,720897,1376259,3702784,2392065,2392066,2392068,2654216,11714569,2654224,2654240,1605680,3194943]) (lf 1 [1066889,2116489,2118537,1067921,1069985,2116528,3203,792579,7299,661509,269445,530438,400390,133385,2441,657929,134409,1052937,4489,791049,3282953,268553,3211,3213,6158,7186,793746,400532,7317,6166,6170,137244,7324,7330,269476,6181,6182,268841,268330,268459,268332,1376259,65540,65541,65542,3702784,2392065,2392066,2392068,2654216,13156361,2654224,2654240,8306736,3194943]))
-private lemma r12_k2_ok : checkLayer (r := 6) (cd := 3) 2 (VTree.ofFun 6 (fun a => (maskWeightFast r12_ws a : ℤ) + (2 : ℤ) * (2 : ℤ) - (33 : ℤ))) (0 : ℤ) (patGens 12) r12_fi r12_prev r12_k2_fc r12_k2_tr = true := by decide +kernel
-private def r12_k3_fc : List FCutCert := [t [1,2,4,8,16,32] 448 [] 8]
-private def r12_k3_t0 : BnbTree := br 4 (br 8 (br 16 (br 32 (br 24 (lf 1 [804739,674693,807814,411529,281481,936842,150412,543633,414609,283538,673684,414625,804772,1329064,18348,1330096,19380,1157,1289,790796,2578,3602,397458,4244,6292,3353,4642,5282,7204,7210,7218,3440640,2129921,2129922,2129924,2392072,2392080,1343512,2392096,3457087]) (lf 6 [3426185,152457,4999050,5919628,2247569,1725329,6179730,3560340,14829464,2642849,2249634,3429284,8538024,8539056,674738,5377027,5377029,5377030,525577,656905,921097,661001,1181834,134156,657681,657937,396436,396564,1448980,4198552,4591896,3412504,660760,268440,268824,134425,662569,268849,21135360,13271041,13271042,13271044,14843912,14843920,37142552,14843936,21151807])) (lf 2 [542595,674693,2115465,1985418,1330060,1985428,1329048,4868000,4869024,2773920,135171,791555,135173,661509,135174,1447942,6153,135690,397580,268300,791057,1315857,133650,1970322,1184024,4632,135193,135194,135196,136481,136738,137378,136356,662564,137512,137768,6979584,4358145,4358146,4358148,4882440,4882448,9355296,6996031])) (br 9 (lf 1 [280451,411526,411530,152458,152460,2377616,1330064,2380688,935840,1332128,804776,2051,268291,2053,661509,2054,136198,1546,137226,657548,5264,5392,5648,3601,136209,528530,266770,6674,3220,3348,528660,6292,7188,266392,266520,528920,7201,4642,7218,3440640,2129921,2129922,2129924,2392072,1081353,4636688,3457087]) (lf 1 [1329033,2378633,2380681,1330064,2380688,1332128,791555,398341,268293,2054,658438,1289,1545,2361353,788745,920073,920714,265356,530444,5264,5648,2321,2577,790801,3090,266392,4376,922137,5401,135194,266267,268315,4124,135197,4385,4641,6433,269345,6705,3440640,2129921,2129922,2129924,2392072,9879561,4243472,3457087]))) (br 24 (lf 1 [674691,283526,1329032,2378632,2380680,543636,2247584,19361,283553,545700,1027,1029,660485,1030,268294,2361352,6280,6408,6664,659721,266761,264330,661514,919820,5388,2321,2577,135441,136209,267284,3353,4124,4385,4641,269345,6185,6188,3440640,2129921,2129922,2129924,7127048,3833880,3457087]) (br 9 (br 10 (br 12 (lf 1 [1329032,2378632,2380680,1330064,938896,805792,1332128,412592,1027,658435,1029,527365,4101,1030,265222,269318,6408,2321,2577,3345,3601,135441,266769,2578,3218,4242,528914,4244,660500,659608,659736,5656,4385,5284,6312,6698,3440640,2129921,2129922,2129924,4374536,1081353,1081354,1081356,2015256,3457087]) (lf 1 [1329032,2378632,2380680,543632,1594256,674708,674720,1332128,1027,2051,527363,1029,3077,4613,5125,269317,791558,919692,1050892,396300,2577,6292,6420,790680,790808,791064,5657,6682,135324,4380,5276,5404,4642,3440640,2129921,2129922,2129924,4112392,1081353,1081354,1490956,2539544,3457087])) (lf 1 [1329032,2378632,2380680,936848,1069968,281490,1332128,1199024,1027,2051,527363,1029,2053,134149,269317,790534,6408,6664,1546,133258,2570,1313802,3210,1053194,5258,6282,526604,265484,791569,5394,397588,398356,528664,660248,1052826,4124,6188,3440640,2129921,2129922,2129924,4374536,1081353,2277386,2277400,3457087])) (lf 1 [1329032,2378632,2380680,281488,1987472,936849,281504,1332128,6147,662531,1029,4101,530437,1030,658438,6408,1289,788745,133641,1444873,921865,1053193,6665,134282,4234,530442,789644,135180,2321,4242,791572,4120,659608,136216,5401,267801,4122,5276,4385,6312,3440640,2129921,2129922,2129924,4243464,3981321,2015256,3457087])))) (lf 3 [19154820,4213636,11686788,7359375,7361423,7359399,1049091,263171,264195,5123,530435,263300,787716,264324,264452,265348,265476,1314820,921732,266500,660484,267396,922884,268420,661764,1055748,2626565,2627590,528648,268808,3017225,2570,2363914,2361612,266380,530444,396302,266512,529040,2363921,529425,529938,136724,1970328,1577240,266524,137260,5963776,10518528,557057,557058,46186500,10534975])
-private def r12_k3_tr : BnbTree := br 1 (br 2 (r12_k3_t0) (br 24 (lf 2 [12732290,2771842,7754626,4869007,4871055,4869031,656002,132226,132610,133250,133634,134274,134658,135298,135682,791554,136322,136706,137346,137730,793602,1315843,268291,132101,2053,135173,267269,1053958,530438,133128,526601,2569,528649,528905,1181834,2570,528906,137482,135436,1710092,5136,659985,1577106,266388,1315092,135194,4390912,6979584,29278210,3047448,6996031]) (lf 2 [12732290,2771842,7754626,4869007,4871055,4869031,1836162,394754,5901314,1054722,135427,1446915,1707013,133382,922630,400390,1545,135433,137354,1579019,136460,1317132,138254,133393,1969425,134290,136338,2231572,1708184,1708312,1184280,137752,397466,922138,136730,136220,4915200,6979584,33734658,10141720,6996031]))) (br 24 (lf 2 [12732289,2771841,7754625,4869007,4871055,4869031,656129,132353,132609,395521,133633,134401,134657,135425,135681,136449,136705,137473,399873,793601,1577987,6275,136325,1447941,132358,661510,264200,6280,266505,1315337,399369,1312906,266762,788620,266380,659724,5136,2578,1577106,135187,135188,528660,922644,135321,135714,4390912,6979584,28884993,3178520,6996031]) (lf 2 [12732289,2771841,7754625,4869007,4871055,4869031,656129,394753,133633,4197377,135681,269313,138753,132227,1444867,396293,1184773,920582,659977,1054729,6665,2232458,2316,1579020,136205,133393,659729,1184273,1838226,1707156,137364,1446168,136344,6680,136473,136729,137497,138266,1053723,5148,7196,4915200,6979584,30851073,6471704,6996031]))
-private lemma r12_k3_ok : checkLayer (r := 6) (cd := 1) 3 (VTree.ofFun 6 (fun a => (maskWeightFast r12_ws a : ℤ) + (2 : ℤ) * (3 : ℤ) - (33 : ℤ))) (0 : ℤ) (patGens 12) r12_fi r12_prev r12_k3_fc r12_k3_tr = true := by decide +kernel
-private def r12_k4_fc : List FCutCert := []
-private def r12_k4_tr : BnbTree := br 0 (br 1 (br 2 (br 8 (lf 2 [283523,3295108,414596,1201029,150406,152454,1723273,1723276,1722256,2247568,1201041,674706,676756,3950496,283552,936865,414625,1329064,2247600,791555,656646,395402,133386,138250,135312,657938,134164,921880,922136,660002,6455296,3833857,3833858,4358152,7520319]) (lf 2 [3296132,414596,21381,3295112,5393288,5395336,3822480,1461152,2642848,656387,395267,656389,267269,656390,398342,1050760,133384,133640,135304,135432,135688,920073,399369,138249,659594,923658,919820,661516,395793,4113,398354,659736,1446424,791577,659745,6455296,3833857,3833858,14729224,7520319])) (lf 2 [14305154,3296130,8803202,5393295,5395343,5393319,1180162,1180290,394242,787586,1443330,266370,136194,922754,662018,138242,657411,399363,1706244,660484,395270,1182726,661510,133256,1444616,1576968,266376,790537,134154,1972234,3083,134156,659470,921616,135312,135440,922128,398864,266513,1053713,1709076,266392,266529,660002,6455296,3833857,31113218,7520319])) (lf 3 [21514113,5000065,13259649,8145807,8147855,8145831,4588033,1835777,3146753,2098433,1050881,1444353,1444865,3329,1183745,1052929,267265,2233857,269313,919042,4327426,267266,1840131,1049732,1838085,1052677,3414021,133256,264840,2626056,788489,2623753,1052937,395274,921611,264204,1181836,266512,266257,660497,3149970,266260,659604,2232345,9732096,56410113,11321407])) (br 4 (br 12 (lf 1 [7096192,1592192,4346752,2640783,2642831,2640807,264449,1446913,263298,659458,4226,529538,530435,264197,135173,132102,264198,2312,2568,921608,4360,397832,2057,268297,788618,4240,4368,529552,267792,135314,4626,4116,529428,1052952,135457,4641,7204,6185,10010624,1867780,819212,3719231]) (lf 2 [14305152,3296128,8803200,5393295,5395343,5393319,769,657409,1839105,397825,136705,138241,3409410,266754,656387,134147,135171,657413,134149,135173,657414,266758,135432,656905,133129,135177,399369,134154,135690,1185802,2492556,1706252,134156,2494604,1052940,398348,399372,919566,1576974,135440,135696,136976,1709076,1052824,4376,20103168,3833860,11976716,7520319])) (lf 3 [21514112,5000064,13259648,8145807,8147855,8145831,4719105,918785,4459010,267266,792066,1835523,1836164,1049860,5769220,2230404,265220,4100,2232580,1184772,269316,3017733,1708037,1709061,1841158,264456,3279624,529032,529160,1448456,264201,266249,397834,528524,398092,1447948,659469,266512,266257,2232850,1839124,1970324,1052693,30195712,16826372,11321407]))
-private lemma r12_k4_ok : checkLayer (r := 6) (cd := 1) 4 (VTree.ofFun 6 (fun a => (maskWeightFast r12_ws a : ℤ) + (2 : ℤ) * (4 : ℤ) - (33 : ℤ))) (0 : ℤ) (patGens 12) r12_fi r12_prev r12_k4_fc r12_k4_tr = true := by decide +kernel
-private def r12_k5_fc : List FCutCert := []
-private def r12_k5_tr : BnbTree := br 0 (lf 2 [1984385,1722242,1461122,674691,1461124,1725316,676741,676742,2247560,936841,283530,935824,2773904,1201041,1201044,1460120,3164064,19360,414624,411553,281508,1722280,1181953,659592,659720,132617,791050,923660,137240,399394,5931008,8044607]) (lf 1 [7882624,1854336,4871040,2902927,2904975,2902951,264449,396289,267265,268289,528514,398338,399362,263171,525444,132356,526468,4356,266245,133126,4102,135176,397576,266760,268552,264202,526348,529680,135186,266260,136212,4120,135704,4121,135196,11845632,3981375])
-private lemma r12_k5_ok : checkLayer (r := 6) (cd := 1) 5 (VTree.ofFun 6 (fun a => (maskWeightFast r12_ws a : ℤ) + (2 : ℤ) * (5 : ℤ) - (33 : ℤ))) (0 : ℤ) (patGens 12) r12_fi r12_prev r12_k5_fc r12_k5_tr = true := by decide +kernel
-private def r12_k6_fc : List FCutCert := []
-private def r12_k6_tr : BnbTree := lf 1 [280448,1985408,152448,1332097,1329026,21379,1332100,19333,1592200,280457,283530,150412,1197968,152464,283537,283538,283540,1591200,150433,281506,280484,411559,412583,149416,543664,3078,3084,4240,267288,4243519]
-private lemma r12_k6_ok : checkLayer (r := 6) (cd := 1) 6 (VTree.ofFun 6 (fun a => (maskWeightFast r12_ws a : ℤ) + (2 : ℤ) * (6 : ℤ) - (33 : ℤ))) (0 : ℤ) (patGens 12) r12_fi r12_prev r12_k6_fc r12_k6_tr = true := by decide +kernel
-private lemma solve_row12 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_12 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 12) (hprev : ∀ pr ∈ r12_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r12_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 12, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 12, g < 2 ^ r12_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 12).all (· < 2 ^ r12_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r12_fi, b < 2 ^ r12_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r12_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r12_ws.length - 1 ∈ r12_fi := by decide
-  apply weight_from_fibers (r := r12_ws.length) (by decide) F e full (fun i => r12_ws[i.val]'i.isLt) 2 33 (by decide) (by decide) (0 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 6 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 6 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (0 : ℤ) else 0) - (if K = ∅ then (0 : ℤ) else 0) =
-      (if K.card = 6 then (0 : ℤ) else 0) - (if K.card = 0 then (0 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r12_ws) hKsub hk hne hGens hFi hTop hprev r12_k0_fc r12_k0_tr r12_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 1) 1 closed minSize (ws := r12_ws) hKsub hk hne hGens hFi hTop hprev r12_k1_fc r12_k1_tr r12_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 3) 2 closed minSize (ws := r12_ws) hKsub hk hne hGens hFi hTop hprev r12_k2_fc r12_k2_tr r12_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 1) 3 closed minSize (ws := r12_ws) hKsub hk hne hGens hFi hTop hprev r12_k3_fc r12_k3_tr r12_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r12_ws) hKsub hk hne hGens hFi hTop hprev r12_k4_fc r12_k4_tr r12_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r12_ws) hKsub hk hne hGens hFi hTop hprev r12_k5_fc r12_k5_tr r12_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r12_ws) hKsub hk hne hGens hFi hTop hprev r12_k6_fc r12_k6_tr r12_k6_ok
-    simpa [hk] using h
-  | _ + 7 => omega
+    (hno_7 : ¬ HasCopy 6 mi_7 F)
+    (hno_8 : ¬ HasCopy 7 mi_8 F)
+    (hcopy : HasCopy 6 mi_12 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 6 F closed empty full minSize mi_12 miExp_12 [(15,23),(15,39),(23,39),(15,55)] 0x8080808080808001 wVec_12 fastW_12 2 33 0 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 6) ≤ 255 := by decide
+  have uBat {kv bj : ℕ} (hk : K.card = kv) := @unary_batch_list 6 kv bj F e K sub hk D hD v hv 0x8080808080808001 hGenF
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 6 kv bj F e K sub hk D hD v hv 0x8080808080808001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 6 0 hn255 (cFn_12 0) 0 0 0x8080808080808001 [] (rowZ_12 0) (rowO_12 0) bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_list (stable 0 hk_eq) (rowO_12 0) (by decide +kernel)) cert_12_0
+  · have hz_u_8 := uBat hk_eq mi_8 hno_8 [7] [0x5436210] (by decide +kernel)
+    exact cert_step 6 0 hn255 (cFn_12 1) 0 0 0x8080808080808001 [] (rowZ_12 1) [63] bit join hgens (fun _ h => nomatch h) (zeros_append (exclude_list (exclude 1 hk_eq) (unpackBytes 22 0x31292523222119151312110d0b0a0907060504030201) (by decide +kernel)) hz_u_8) (stable_top (stable 1 hk_eq 63 (Or.inl rfl))) cert_12_1
+  · have hfb_7 := fBat hk_eq mi_7 hno_7 (rowFl_12 0) [0x543276] (by decide +kernel)
+    have hfb_8 := fBat hk_eq mi_8 hno_8 (rowFl_12 1) (unpackPerms 11 0x431057704210577032105770532147703210477054213770542037705410377052103770421037705410277) (by decide +kernel)
+    exact cert_step 6 4 hn255 (cFn_12 2) 0 0 0x8080808080808001 (rowFbs_12 2) (rowZ_12 2) [63] bit join hgens (forbs_append hfb_7 hfb_8) (exclude_list (exclude 2 hk_eq) (unpackBytes 7 0x21110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 63 (Or.inl rfl))) cert_12_2
+  · have hfb_8 := fBat hk_eq mi_8 hno_8 (rowFl_12 2) (unpackPerms 15 0x54328770543187705421877053218770432187705430877054208770532087704320877054108770531087704310877052108770421087703210877) (by decide +kernel)
+    exact cert_step 6 4 hn255 (cFn_12 3) 0 0 0x8080808080808001 (rowFbs_12 3) (rowZ_12 3) [63] bit join hgens hfb_8 (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 63 (Or.inl rfl))) cert_12_3
+  · exact cert_step 6 0 hn255 (cFn_12 4) 0 0 0x8080808080808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 63 (Or.inl rfl))) cert_12_4
+  · exact cert_step 6 0 hn255 (cFn_12 5) 0 0 0x8080808080808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 63 (Or.inl rfl))) cert_12_5
+  · exact cert_step 6 0 hn255 (cFn_12 6) 0 0 0x8080808080808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 63 (Or.inl rfl))) cert_12_6
 
--- ==================== Row 16 (r=5) ====================
-private def r16_ws : List ℕ := [9,9,8,8,8]
-private def r16_fi : List ℕ := [0,15,23,27,31]
-private def r16_prev : List ℕ := [7,8,12]
-private def r16_k0_fc : List FCutCert := []
-private def r16_k0_tr : BnbTree := lf 1 [2392065,2392066,1212419,2523140,1343493,1343494,163847,2523144,1343497,1343498,163851,1474572,294925,294926,704527,2523152,1343505,1343506,163859,1474580,294933,294934,704535,1474584,294937,294938,704539,426012,1753119]
-private lemma r16_k0_ok : checkLayer (r := 5) (cd := 1) 0 (VTree.ofFun 5 (fun a => (maskWeightFast r16_ws a : ℤ) + (2 : ℤ) * (0 : ℤ) - (28 : ℤ))) (0 : ℤ) (patGens 16) r16_fi r16_prev r16_k0_fc r16_k0_tr = true := by decide +kernel
-private def r16_k1_fc : List FCutCert := []
-private def r16_k1_tr : BnbTree := lf 1 [18317,18318,19349,19350,3609,3610,3309568,2129921,2129922,950275,2260996,1081349,1081350,2261000,1081353,1081354,1212428,2261008,1081361,1081362,1212436,1212440,2015263]
-private lemma r16_k1_ok : checkLayer (r := 5) (cd := 1) 1 (VTree.ofFun 5 (fun a => (maskWeightFast r16_ws a : ℤ) + (2 : ℤ) * (1 : ℤ) - (28 : ℤ))) (0 : ℤ) (patGens 16) r16_fi r16_prev r16_k1_fc r16_k1_tr = true := by decide +kernel
-private def r16_k2_fc : List FCutCert := [t [3,6,10,18] 98 [] 12,t [5,6,12,20] 100 [] 12,t [9,10,12,24] 104 [] 12,t [17,18,20,24] 112 [] 12]
-private def r16_k2_tr : BnbTree := br 12 (lf 2 [673667,1067909,412550,1722249,806282,675217,805780,806296,393989,2565,3082,720896,983043,6193152,3833857,3833858,4096004,4096008,1998860,4096016,4636703]) (lf 3 [2247555,19333,412550,1199497,806282,3819404,805780,1592728,263685,263690,2623628,2623756,2162689,1376258,9338880,5799937,5799938,6193156,6193160,10665996,6193168,6995999])
-private lemma r16_k2_ok : checkLayer (r := 5) (cd := 2) 2 (VTree.ofFun 5 (fun a => (maskWeightFast r16_ws a : ℤ) + (2 : ℤ) * (2 : ℤ) - (28 : ℤ))) (0 : ℤ) (patGens 16) r16_fi r16_prev r16_k2_fc r16_k2_tr = true := by decide +kernel
-private def r16_k3_fc : List FCutCert := [t [1,2,4,8,16] 224 [] 12]
-private def r16_k3_tr : BnbTree := br 12 (br 20 (br 24 (br 5 (br 4 (br 1 (lf 1 [1460098,1461640,1461136,2178,131843,133251,264454,133128,394505,2185,2314,2321,2785280,1605633,1736708,557061,688140,688148,950296,2539551]) (lf 2 [3032961,3033985,3034497,918273,394497,395521,394371,395395,1286,2310,657545,526602,3604480,5668864,11714561,1212421,1474572,1474580,1474584,5160991])) (lf 2 [3034498,3032964,3033988,3277313,1154,2178,918019,3539972,656516,656644,3540996,657540,657668,263433,2314,264465,5668864,17481732,4620293,5144588,5144596,1474584,5160991])) (lf 1 [19843,1460101,1461125,281993,281994,282001,150930,262787,1284,773,1029,132229,2053,133253,1286,264454,1638400,2785280,3719173,688140,688148,688152,2539551])) (lf 1 [18305,18306,18307,281475,149384,542601,149386,150416,150417,543634,1461656,134148,527365,527366,265226,265233,1507328,2785280,688140,688148,3063832,2539551])) (lf 2 [935811,149380,280453,1066886,149384,150928,1199505,413074,3034004,937368,773,657925,1182217,1182218,657938,396308,3342336,5668864,1474572,6209556,5160991])) (br 20 (lf 2 [936835,150404,1067909,281478,150920,413065,1199498,3032972,150416,937368,773,656902,656905,1181836,1181964,396300,3342336,5668864,6209548,1474580,5160991]) (lf 2 [19843,544136,3032972,675216,3034004,1461656,395777,394754,655875,1027,1183237,657926,396806,656905,395785,132618,920074,919692,1181964,2230796,133649,2818048,5668864,7782412,6995988,5160991]))
-private lemma r16_k3_ok : checkLayer (r := 5) (cd := 1) 3 (VTree.ofFun 5 (fun a => (maskWeightFast r16_ws a : ℤ) + (2 : ℤ) * (3 : ℤ) - (28 : ℤ))) (0 : ℤ) (patGens 16) r16_fi r16_prev r16_k3_fc r16_k3_tr = true := by decide +kernel
-private def r16_k4_fc : List FCutCert := []
-private def r16_k4_tr : BnbTree := br 0 (br 2 (lf 2 [2770817,413059,673668,1461124,674694,2248072,1198992,19858,544152,656516,657925,657544,657418,919564,133650,265234,5144576,2785282,5685279]) (lf 3 [5392258,5393282,5393794,1310977,1049345,1049857,395777,1049218,1154,1836546,1050754,1837570,1838082,1183234,918531,1050883,263172,394372,3672068,264200,2755080,395273,7766016,23248898,8568863])) (br 2 (lf 1 [1722240,1723264,1723776,131585,394753,527361,131587,263300,133380,265348,526341,263174,2056,264328,2312,395784,264202,133133,2801664,1343490,2801695]) (br 1 (lf 3 [5392256,5393280,5393792,1049218,1049730,656898,1050754,1444354,4328450,131587,132099,133379,656388,1049860,2362628,133126,788742,2754568,658184,1443852,8568832,4227073,5947394,8568863]) (lf 1 [1722240,1723264,1723776,786689,262913,525825,526849,134145,131586,262786,263298,526850,134146,263171,657411,1028,263428,657412,132102,264328,264456,2801664,1359873,1359874,2801695])))
-private lemma r16_k4_ok : checkLayer (r := 5) (cd := 1) 4 (VTree.ofFun 5 (fun a => (maskWeightFast r16_ws a : ℤ) + (2 : ℤ) * (4 : ℤ) - (28 : ℤ))) (0 : ℤ) (patGens 16) r16_fi r16_prev r16_k4_fc r16_k4_tr = true := by decide +kernel
-private def r16_k5_fc : List FCutCert := []
-private def r16_k5_tr : BnbTree := lf 1 [280448,936832,806272,1066881,281986,411524,675208,936848,131586,642,1154,133634,1284,2308,134148,263174,2184,133132,3063839]
-private lemma r16_k5_ok : checkLayer (r := 5) (cd := 1) 5 (VTree.ofFun 5 (fun a => (maskWeightFast r16_ws a : ℤ) + (2 : ℤ) * (5 : ℤ) - (28 : ℤ))) (0 : ℤ) (patGens 16) r16_fi r16_prev r16_k5_fc r16_k5_tr = true := by decide +kernel
-private def r16_k6_fc : List FCutCert := []
-private def r16_k6_tr : BnbTree := lf 1 [149376,412544,1199488,805761,805762,935812,935816,937360,3325983]
-private lemma r16_k6_ok : checkLayer (r := 5) (cd := 1) 6 (VTree.ofFun 5 (fun a => (maskWeightFast r16_ws a : ℤ) + (2 : ℤ) * (6 : ℤ) - (28 : ℤ))) (0 : ℤ) (patGens 16) r16_fi r16_prev r16_k6_fc r16_k6_tr = true := by decide +kernel
-private def r16_k7_fc : List FCutCert := []
-private def r16_k7_tr : BnbTree := lf 1 [1723776,542593,280450,150402,673668,673672,675216,3588127]
-private lemma r16_k7_ok : checkLayer (r := 5) (cd := 1) 7 (VTree.ofFun 5 (fun a => (maskWeightFast r16_ws a : ℤ) + (2 : ℤ) * (7 : ℤ) - (28 : ℤ))) (0 : ℤ) (patGens 16) r16_fi r16_prev r16_k7_fc r16_k7_tr = true := by decide +kernel
-private lemma solve_row16 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_16 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 16) (hprev : ∀ pr ∈ r16_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r16_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 16, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 16, g < 2 ^ r16_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 16).all (· < 2 ^ r16_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r16_fi, b < 2 ^ r16_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r16_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r16_ws.length - 1 ∈ r16_fi := by decide
-  apply weight_from_fibers (r := r16_ws.length) (by decide) F e full (fun i => r16_ws[i.val]'i.isLt) 2 28 (by decide) (by decide) (0 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 7 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 7 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (0 : ℤ) else 0) - (if K = ∅ then (0 : ℤ) else 0) =
-      (if K.card = 7 then (0 : ℤ) else 0) - (if K.card = 0 then (0 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r16_ws) hKsub hk hne hGens hFi hTop hprev r16_k0_fc r16_k0_tr r16_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 1) 1 closed minSize (ws := r16_ws) hKsub hk hne hGens hFi hTop hprev r16_k1_fc r16_k1_tr r16_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 2) 2 closed minSize (ws := r16_ws) hKsub hk hne hGens hFi hTop hprev r16_k2_fc r16_k2_tr r16_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 1) 3 closed minSize (ws := r16_ws) hKsub hk hne hGens hFi hTop hprev r16_k3_fc r16_k3_tr r16_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r16_ws) hKsub hk hne hGens hFi hTop hprev r16_k4_fc r16_k4_tr r16_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r16_ws) hKsub hk hne hGens hFi hTop hprev r16_k5_fc r16_k5_tr r16_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r16_ws) hKsub hk hne hGens hFi hTop hprev r16_k6_fc r16_k6_tr r16_k6_ok
-    simpa [hk] using h
-  | 7 =>
-    have h := checkLayer_sound (cd := 1) 7 closed minSize (ws := r16_ws) hKsub hk hne hGens hFi hTop hprev r16_k7_fc r16_k7_tr r16_k7_ok
-    simpa [hk] using h
-  | _ + 8 => omega
+    (hno_12 : ¬ HasCopy 6 mi_12 F)
+    (hcopy : HasCopy 5 mi_16 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 5 F closed empty full minSize mi_16 miExp_16 [(15,23)] 0x88808001 wVec_16 fastW_16 2 28 2 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 5) ≤ 255 := by decide
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 5 kv bj F e K sub hk D hD v hv 0x88808001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 5 0 hn255 (cFn_16 0) 0 2 0x88808001 [] (rowZ_16 0) (rowO_16 0) bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 25 0x1d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_list (stable 0 hk_eq) (rowO_16 0) (by decide +kernel)) cert_16_0
+  · exact cert_step 5 0 hn255 (cFn_16 1) 0 0 0x88808001 [] (rowZ_16 1) [31] bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 1 hk_eq) (unpackBytes 16 0x19151312110d0b0a0907060504030201) (by decide +kernel)) (stable_top (stable 1 hk_eq 31 (Or.inl rfl))) cert_16_1
+  · have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_16 0) (unpackPerms 7 0x210466004213660042036600210366004312660043026600310266) (by decide +kernel)
+    exact cert_step 5 3 hn255 (cFn_16 2) 0 0 0x88808001 (rowFbs_16 2) (rowZ_16 2) [31] bit join hgens hfb_12 (exclude_list (exclude 2 hk_eq) (unpackBytes 6 0x110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 31 (Or.inl rfl))) cert_16_2
+  · have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_16 1) (unpackPerms 10 0x432766004317660042176600321766004307660042076600320766004107660031076600210766) (by decide +kernel)
+    exact cert_step 5 4 hn255 (cFn_16 3) 0 0 0x88808001 (rowFbs_16 3) (rowZ_16 3) [31] bit join hgens hfb_12 (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 31 (Or.inl rfl))) cert_16_3
+  · exact cert_step 5 0 hn255 (cFn_16 4) 0 0 0x88808001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 31 (Or.inl rfl))) cert_16_4
+  · exact cert_step 5 0 hn255 (cFn_16 5) 0 0 0x88808001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 31 (Or.inl rfl))) cert_16_5
+  · exact cert_step 5 0 hn255 (cFn_16 6) 0 0 0x88808001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 31 (Or.inl rfl))) cert_16_6
+  · exact cert_step 5 0 hn255 (cFn_16 7) 2 0 0x88808001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 7 hk_eq 31 (Or.inl rfl))) cert_16_7
 
--- ==================== Row 26 (r=6) ====================
-private def r26_ws : List ℕ := [6,6,6,6,6,4]
-private def r26_fi : List ℕ := [0,15,23,31,47,63]
-private def r26_prev : List ℕ := [7,8,12,16]
-private def r26_k0_fc : List FCutCert := [d [39] 12 [0,1,2,5,3,4],q [43,45,46] [(43,45,16,[0,3,1,2,5]),(43,46,16,[1,3,0,2,5]),(45,46,16,[2,3,0,1,5])]]
-private def r26_k0_tr : BnbTree := lf 2 [150451,150453,150454,7481,7737,7738,196609,4358145,4358146,2785283,4358148,2785285,2785286,1212423,4358152,2785289,2785290,1212427,2785292,1212429,1212430,180239,4358160,2785297,2785298,1212435,2785300,1212437,1212438,180247,2785304,1212441,1212442,1212444,1753119,4882464,3309601,3309602,1736739,3309604,1736741,1736742,196608,3309608,1736745,1736746,1736748,1228847,3309616,1736753,1736754,1736756,1736760,2801727]
-private lemma r26_k0_ok : checkLayer (r := 6) (cd := 1) 0 (VTree.ofFun 6 (fun a => (maskWeightFast r26_ws a : ℤ) + (2 : ℤ) * (0 : ℤ) - (23 : ℤ))) (0 : ℤ) (patGens 26) r26_fi r26_prev r26_k0_fc r26_k0_tr = true := by decide +kernel
-private def r26_k1_fc : List FCutCert := [d [7] 12 [0,1,2,6,3,4],q [11,13,14] [(11,13,16,[0,3,1,2,6]),(11,14,16,[1,3,0,2,6]),(13,14,16,[2,3,0,1,6])],q [19,21,22] [(19,21,16,[0,4,1,2,6]),(19,22,16,[1,4,0,2,6]),(21,22,16,[2,4,0,1,6])],t [19,21,25,49] 81 [] 12,t [35,38,42,50] 98 [] 12,t [35,37,41,49] 97 [] 12,t [37,38,44,52] 100 [] 12,t [41,42,44,56] 104 [] 12,t [49,50,52,56] 112 [] 12,v [19,35,49,50] 115 [],v [21,37,49,52] 117 []]
-private def r26_k1_tr : BnbTree := br 41 (br 38 (br 49 (br 35 (lf 2 [149387,149389,149390,150419,150421,150422,673689,673690,673692,804778,804780,805810,805812,1186853,5674,137514,137772,6706,458753,458754,5406720,3833857,3833858,2260995,3833860,2260997,2260998,720896,3833864,2261001,2261002,2261004,3833872,2261009,2261010,2261012,2261016,4358176,2785313,2785314,1212451,2785316,1212454,2785320,1212457,2785328,1212465,3326015]) (lf 3 [280459,280461,280462,805779,804757,542614,150422,673690,1066908,2639779,2640803,1053081,266650,266915,267555,268579,1055779,267813,268837,662565,267818,1055274,1055020,268850,720897,196610,8159232,5799937,5799938,3440643,5799940,3440645,3440646,1114112,5799944,3440649,3440650,3440652,5799952,3440657,3440658,3440660,3440664,6586400,4227105,4227106,7389219,4227108,1867814,4227112,1867817,4227120,1867825,5029951])) (lf 6 [673675,673677,673678,804755,412563,1723285,2246550,2115481,673690,673692,2246563,3032997,5393329,1448090,1448092,661667,268453,3807402,3807404,268849,662577,1507329,65539,3080200,720905,327690,16416768,11698177,11698178,6979587,11698180,6979589,6979590,2293760,11698184,6979593,6979594,6979596,11698192,6979601,6979602,6979604,6979608,13271072,8552481,8552482,8552484,3833894,8552488,3833897,8552496,19316785,10141759])) (lf 3 [411531,411533,411534,281487,1066899,1067925,1066902,673689,2639782,2640806,268441,1054874,660252,268444,267045,267814,268838,1842214,589825,1900548,1507334,8159232,5799937,5799938,3440643,5799940,3440645,3440646,1114112,5799944,3440649,3440650,3440652,5799952,3440657,3440658,3440660,3440664,6586400,4227105,4227106,4227108,10928166,4227112,1867817,4227120,5029951])) (lf 1 [18315,18317,18318,150419,19349,280470,149401,18330,280476,543654,804777,19377,19378,5267,136341,5273,136346,5283,5285,399657,530985,196609,458757,589831,2654208,1867777,1867778,1081347,1867780,1081349,1081350,327680,1867784,1081353,1081354,1081356,1867792,1081361,1081362,1081364,1081368,2129952,1343521,1343522,1343524,1343528,3588137,1343536,1622079])
-private lemma r26_k1_ok : checkLayer (r := 6) (cd := 4) 1 (VTree.ofFun 6 (fun a => (maskWeightFast r26_ws a : ℤ) + (2 : ℤ) * (1 : ℤ) - (23 : ℤ))) (0 : ℤ) (patGens 26) r26_fi r26_prev r26_k1_fc r26_k1_tr = true := by decide +kernel
-private def r26_k2_fc : List FCutCert := [t [3,6,10,18,34] 194 [] 12,t [3,5,9,17,33] 193 [] 12,t [5,6,12,20,36] 196 [] 12,t [9,10,12,24,40] 200 [] 12,t [17,18,20,24,48] 208 [] 12,t [33,34,36,40,48] 224 [] 12,v [6,18,20] 214 [],v [6,34,36] 230 [],v [12,20,24] 220 [],v [18,34,48] 242 [],v [24,40,48] 248 []]
-private def r26_k2_t0 : BnbTree := br 10 (br 40 (br 48 (br 5 (br 6 (br 12 (lf 4 [411527,411531,411533,411534,1197969,805777,2115474,1592212,1591192,411548,150435,149413,1199013,1461158,1460137,1460138,1197996,1461172,396435,396564,396309,136726,137494,1186083,1449009,1376260,9863168,6717441,6717442,3571715,6717444,3571717,3571718,6717448,3571721,3571722,3571724,6717456,7766048,4620321,4620322,4620324,4620328,3178544,7782463]) (lf 2 [150407,1197964,2771852,2250636,281490,150419,150420,19349,674723,674725,412582,150452,134155,1050764,919820,2700,134412,135948,660620,398604,661644,661772,662540,137741,137742,136721,136726,136729,136476,327684,1114120,4882432,3309569,3309570,1736707,3309572,1736709,1736710,3309576,1736713,1736714,12369932,3309584,3833888,2261025,2261026,2261028,2261032,1867824,3850303])) (lf 1 [1984390,543622,1070982,1330063,19363,281509,150438,150449,19380,265222,3334,3590,135558,267782,137478,6662,269318,4871,2315,264332,2700,5260,2573,6670,3218,6290,6419,5398,136489,196610,458756,2392064,1605633,1605634,819203,1605636,557061,5292038,1605640,819209,819210,1605648,1867808,1081377,1081378,819236,1081384,557104,1884223])) (lf 7 [14567301,4475781,8148869,9980815,1723301,2640806,1592242,1854388,3935237,1708421,2627077,2234501,268805,2628613,134150,791175,788619,133388,395917,268813,788750,789777,790929,2233489,923921,789650,790034,2626834,268434,789523,267413,789526,6094850,196612,17334272,11829249,11829250,6324227,11829252,41336837,11829256,6324233,6324234,11829264,13664288,8159265,8159266,1998884,8159272,7897136,13680703])) (lf 3 [1853317,674693,2639750,281479,2639756,2640783,2643855,281491,281493,280470,280473,280474,280476,542630,18345,3427248,268299,268301,268302,1054755,1054757,399398,399657,399913,1054762,1054764,1055793,530994,2686980,7372800,5013505,5013506,2654211,5013508,5013512,2654217,2654218,5013520,5799968,3440673,3440674,3440676,3440680,9093168,5816383])) (br 48 (br 5 (lf 4 [411526,411527,1460108,1985420,543633,1854354,280468,2901912,149401,412581,1461158,4605864,936882,1461172,397702,1446918,924678,398347,398349,400398,1447185,661009,922642,398355,1446932,922772,398357,398358,136729,398362,398492,922659,922661,1448104,399660,589828,9863168,6717441,6717442,3571715,6717444,3571717,6717448,3571721,3571722,6717456,7766048,4620321,4620322,4620324,10928168,3964976,7782463]) (lf 5 [10372997,3165061,5789573,7097231,1854373,674726,1067953,1199026,1838085,527493,1184133,529157,5772293,661637,1055237,1842181,398342,530695,529419,136460,526989,529422,1840145,922897,1447569,3150866,1185298,529427,398356,529430,2234008,529946,529436,529443,398374,662056,529705,1187113,3997698,196611,12353536,8421377,8421378,4489219,8421380,33472517,8421384,4227081,4227082,8421392,9732128,5799969,5799970,1736740,11714600,5799984,9748543])) (lf 6 [673671,3032972,2247564,2509713,2508690,2509716,1197975,673689,673690,673692,6965160,6966192,1054725,4201477,2234374,3021830,661515,661517,661518,661523,660501,660502,1053731,1054755,1053733,1054757,2233382,4986920,2234536,2234664,1055272,1053993,1054249,1055274,1054764,2818052,2555914,14843904,10125313,10125314,5406723,10125316,10125320,5406729,5406730,10125328,11698208,6979617,6979618,6979620,19841064,20758576,11714623]))) (lf 10 [5131141,6440842,14306186,11687818,1198997,2902950,8670128,2494853,398341,793606,1184391,6424714,5114378,1183242,1184138,2495626,3806730,3807370,3414282,3807754,269322,1185803,1182861,792590,268558,1709073,791314,1185043,922644,1185044,1185046,1184922,2497573,7405568,720898,8323075,720900,24805376,16941057,16941058,1605635,16941060,16941064,688137,72138762,16941072,19562528,11698209,4227106,10911780,19578943])
-private def r26_k2_t1 : BnbTree := br 34 (br 3 (br 36 (br 9 (r26_k2_t0) (lf 2 [150405,150406,150407,1197961,2771849,2250633,150419,150421,19365,674726,543664,674737,660742,662534,1181961,1182217,659849,661001,661513,661769,662025,137227,137229,137230,4753,267410,267412,136214,135833,136218,135836,1507329,1769475,65540,4882432,3309569,3309570,163843,3309572,3309576,14598153,3309584,3833888,688161,2261026,2261028,3850303])) (br 48 (br 40 (lf 1 [18311,280457,412553,19338,18315,18321,412561,149394,18323,19349,149400,1066916,1067940,397834,137354,6669,4622,135697,135698,267538,4630,266776,135832,4633,4634,4764,266787,267428,6308,269350,268588,137774,851970,2392064,1605633,1605634,819203,1605636,1605640,1605648,1867808,1081377,1081378,4898852,1081384,1081392,1884223]) (lf 6 [4475781,1853318,2509702,280455,673677,673678,4474772,3164055,673692,6965156,6966180,266759,660491,2232849,3020305,2233362,3020306,660499,660501,660502,659993,659994,660003,1446947,3806244,2233508,2233636,2234660,1053477,1055781,1055782,2234536,2234920,851970,5439491,14843904,10125313,10125314,5406723,10125316,10125320,10125328,11698208,6979617,6979618,24035364,14073896,6979632,11714623])) (lf 3 [2378629,1853318,412550,2378636,280469,280470,935831,3426212,3427236,266759,1054729,1448457,1053194,1054730,268810,268299,268301,268302,268307,266777,266778,266780,266787,661539,1053860,1841188,661668,1055012,662564,267045,268325,269349,661542,1055274,268460,662316,196610,2686980,3473413,7372800,5013505,5013506,2654211,5013508,5013512,5013520,5799968,16302116,10534960,5816383]))) (br 48 (br 40 (lf 2 [4081539,1198979,2250627,2771855,1723300,150437,19378,19380,1182723,397827,136323,398595,661635,662531,135559,137483,133772,133900,134412,4748,135948,530956,133645,133646,136467,134292,135828,398100,137492,397720,5660,6428,5669,398889,1769472,1769473,4882432,3309569,3309570,13811715,3309572,3309576,3309584,3833888,426017,426018,2261032,2261040,3850303]) (lf 2 [4081539,1198979,2250627,2771855,674723,543652,543653,150438,658435,134275,659971,1971203,661763,662531,2315,3083,5133,6669,136718,791953,267282,267666,136211,791572,136213,136214,136218,136220,5157,398374,661672,398889,137769,268842,269866,851968,851969,851970,851971,4882432,3309569,3309570,13287427,3309572,3309576,3309584,3833888,1343521,1343522,4767784,2261040,3850303])) (lf 2 [4081539,1198979,2250627,2771855,2247600,789507,134403,397827,136195,1972227,662531,135559,397833,268809,792970,137227,6284,661772,137229,137230,3219,137237,136214,4633,137372,398371,529445,6181,661542,268712,661545,661546,661548,268333,268849,851968,851969,851970,851972,196613,4882432,3309569,3309570,12632067,3309572,3309576,3309584,3833888,1081377,1081378,7913520,3850303]))) (br 5 (br 9 (br 12 (br 17 (lf 2 [18307,18310,149383,18314,149387,149389,149390,19343,19346,149395,1066900,543636,150421,150422,1197976,2246562,2247586,397720,135449,135450,135452,660130,660642,661026,661666,400418,138275,661798,662058,1638400,2293765,4882432,3309569,3309570,3309572,1736709,3309576,1736713,1736716,3309584,1736721,3833888,10797090,3850303]) (lf 1 [411523,18311,1329041,1723281,1066914,395402,2187,2189,4366,659729,267281,267537,268817,5139,135444,3221,4374,1052951,135448,4378,4380,267426,267045,268460,269363,327680,589828,589829,458759,2392064,1605633,1605634,1605636,819205,1605640,819209,819212,1605648,5685265,1867808,426017,4898850,1884223])) (lf 3 [412547,150406,281479,1853324,4213644,3430284,19345,543636,3427234,134666,265227,1706124,395532,264972,265484,2232588,1053324,1054860,268556,137996,1055756,662796,3085,137229,264718,659729,266515,1315092,267797,1839384,266521,4380,1053475,1053993,661804,1055278,2162688,196610,196611,3211269,7372800,5013505,5013506,5013508,2392069,5013512,2392073,18006028,5013520,5799968,163873,12894242,5816383])) (lf 3 [1198979,150406,281479,1853321,4213641,3430281,3427234,788745,264585,1837577,134409,3019017,1053321,661641,1054985,1055241,265355,268429,268302,1052945,1447313,267410,659732,267413,266518,5530,266524,1055778,1053475,268329,1054250,137259,1376256,2686979,2424837,983047,7372800,5013505,5013506,5013508,2654213,5013512,20758537,5013520,5799968,950305,11976738,5816383])) (br 40 (lf 2 [4081541,1198981,2250629,2771855,2247586,1182725,659717,398853,399365,400389,133513,133258,133898,267018,137483,135821,135438,135829,135448,135576,135833,135578,135452,660642,661666,530978,138275,136486,6182,399658,137260,6702,851968,1507329,1769474,458757,851977,4882432,3309569,3309570,3309572,13025285,3309576,3309584,3833888,163873,6078498,1736744,3850303]) (lf 1 [1984389,543621,1070981,1330063,1067938,3589,266501,267269,268421,2443,2573,2574,135441,267281,136465,267284,136468,5141,5142,4377,4378,5154,267426,267810,268834,6435,269350,137512,851968,851971,1114117,2392064,1605633,1605634,1605636,4243461,1605640,1605648,1867808,4243490,2670632,1884223])))
-private def r26_k2_tr : BnbTree := br 33 (r26_k2_t1) (br 10 (br 6 (br 12 (br 18 (lf 2 [19331,18309,149383,18313,149387,149389,149390,19345,150419,1460116,150420,150421,150422,1197976,2246561,2247585,397464,135833,135322,135324,660257,660769,136737,399649,662049,138273,137379,400419,398501,137513,399532,1638401,2293765,4882432,3309569,3309570,3309572,1736710,3309576,1736714,1736716,3309584,1736722,3833888,10797089,3850303]) (lf 1 [149379,149381,18311,1329042,1723282,1066913,133385,2315,4749,2318,921746,267410,3347,135316,4245,1052823,137624,4761,4764,267553,267043,268460,268850,269363,589825,589828,1114117,2392064,1605633,1605634,1605636,819206,1605640,819210,819212,1605648,4898834,1867808,4767777,1884223])) (lf 1 [19335,542604,1330060,1070988,19346,281492,1067937,4235,395532,2700,3212,3340,528524,5388,268428,6412,268812,3085,5646,135314,4243,266388,5780,5654,266392,266904,4252,267041,5409,5283,138275,137513,5674,7213,851969,1114117,2392064,1605633,1605634,1605636,819206,1605640,819210,4898828,1605648,1867808,4636705,1884223])) (lf 2 [4081542,1198982,2250630,2771855,2247585,1182726,659590,136710,6406,268806,138246,2315,4491,659596,6796,133773,135950,659602,136467,135958,397464,135321,135322,135324,398625,268833,5283,400419,399525,136742,530729,137388,1769473,851970,2293765,851974,4882432,3309569,3309570,3309572,10928134,3309576,1736714,3309584,3833888,8699937,3850303])) (lf 1 [19331,19333,19334,19335,542602,1330058,1070986,19346,1067937,395402,2442,133642,2826,528522,136714,268298,137354,268810,2315,4237,5390,136594,136468,4245,266392,4761,4250,4251,4252,267041,268577,269345,269475,136357,6316,327680,327681,327682,458755,720901,2392064,1605633,1605634,1605636,1605640,6209546,1605648,1867808,3981345,1884223]))
-set_option maxRecDepth 8192 in
-private lemma r26_k2_ok : checkLayer (r := 6) (cd := 4) 2 (VTree.ofFun 6 (fun a => (maskWeightFast r26_ws a : ℤ) + (2 : ℤ) * (2 : ℤ) - (23 : ℤ))) (0 : ℤ) (patGens 26) r26_fi r26_prev r26_k2_fc r26_k2_tr = true := by decide +kernel
-private def r26_k3_fc : List FCutCert := [t [1,2,4,8,16,32] 448 [] 12]
-private def r26_k3_t0 : BnbTree := br 36 (br 40 (br 48 (br 3 (br 2 (br 1 (br 32 (br 4 (lf 2 [1197957,546694,1592200,808840,415625,153482,411532,415628,149392,1723280,673682,542616,150435,150437,150438,150449,150450,150452,132102,265222,133129,395785,395402,134154,138250,133132,136336,133393,133649,136721,133650,136468,4358144,2785281,2785282,1212419,2785284,3309600,1736737,1736738,1736740,1736744,1736752,4374591]) (lf 1 [2508676,805764,1333124,1592207,19363,19365,19366,19378,19380,1156,1284,3076,5252,5380,7172,773,2053,134149,5637,2566,134150,6278,2184,395785,395402,526604,1245184,2129920,32769,32770,557059,5554180,294944,819233,819234,819236,819240,819248,2146367])) (lf 1 [542597,18310,412550,412553,412554,18316,19345,150418,280468,149400,1329056,1330080,1314820,1314824,2185,2314,264332,7180,1314832,2578,4882,3092,5272,6424,4771,6314,6700,2129920,1343489,1343490,557059,5423136,819233,819234,2261028,2261032,2261040,2146367])) (lf 1 [2508673,805761,1333121,1592207,19363,19365,19366,19377,19380,1281,2305,2561,3073,3585,135169,5377,5633,6401,7169,773,1541,134149,5253,1542,2310,134150,264457,133641,395402,2188,133644,1376256,2129920,6340609,557059,1081377,819234,819236,819240,819248,2146367])) (lf 1 [2508674,805762,1333122,1592207,19363,19365,19366,19377,19378,19380,642,1154,2178,2562,3074,135170,5250,5634,7170,1541,2181,134149,1542,134150,3590,5382,395529,264330,133642,2316,133644,1376256,2129920,6209538,557059,819233,1081378,819236,819240,819248,2146367])) (lf 1 [2508675,805763,1333123,1592207,150432,19363,19365,19366,19377,19380,1155,2179,527363,5251,5379,7171,773,1157,2181,5637,6405,1286,2566,2185,133641,133258,133642,526604,1376256,2129920,5554179,819233,819234,819236,819240,819248,2146367])) (lf 5 [939905,939906,677763,935812,542597,1066886,935816,1070985,542602,677772,935824,804753,1723281,3164050,2640788,3164056,2246560,7097264,2365443,2496517,1972230,1972233,2496522,2365452,395793,530467,530469,530470,530473,530474,530476,6449,400433,399922,7220,6094848,11042816,4489249,4489250,4489252,4489256,20889648,11059263])) (br 1 (br 2 (br 32 (lf 3 [542596,2640772,1984392,1985416,2508688,280472,281509,281510,4212648,2640816,281522,281524,265219,1446915,263300,269572,1840133,1840134,263433,264201,265737,267529,263690,657418,269322,658444,265484,267404,267920,1840145,1840146,1840148,266648,268460,65536,6586368,4096001,4096002,4882464,2654241,2654242,2654244,12894248,6602815]) (lf 2 [149384,543624,149385,936842,1197964,280464,412560,936849,150418,1197976,2770848,2771872,922627,137219,1052676,1184773,922630,137222,133256,923657,133130,922642,1184788,136227,137253,138278,137384,137512,137769,136746,1638400,4358144,1081345,1081346,5160992,1736737,1736738,2916388,4636712,4374591])) (lf 1 [2508674,805762,1333122,1592207,19363,19365,19366,805808,642,1154,1538,2178,2562,3074,135170,136194,529411,398341,3078,398342,132617,3081,5385,3084,5388,5133,398353,529426,267284,5396,5656,6312,6696,6441,7211,1376256,2129920,6209538,819233,1081378,819236,2932776,2146367])) (lf 1 [2508673,805761,1333121,1592207,19363,19365,19366,674736,19377,1281,1537,135169,660481,5377,643,2179,3075,136195,398341,529414,2185,2313,5641,6409,7177,1546,3082,136330,264332,398354,398356,5268,267416,6696,6185,1376256,2129920,6340609,1081377,819234,819236,2408488,2146367]))) (br 4 (br 5 (br 1 (lf 4 [150406,3557256,543624,2509708,804752,3296144,2508692,5654436,5655460,4198402,1970691,136195,137219,2233350,1970697,137225,137737,135690,1972234,137738,1970705,398353,2494994,2495000,397859,399524,398373,400422,399401,399402,399660,1376256,8814592,4227073,4227076,2523141,3571745,7897122,20627492,8831039]) (lf 1 [2508673,805761,1333121,1592207,1330084,769,1281,1537,2305,2561,135169,922113,4865,5377,6401,397827,6147,1542,2566,5126,6662,264713,137225,397834,266892,528913,397842,528920,5155,5284,6308,5157,531493,399400,6828,1376256,2129920,7258113,557061,1081377,819234,4636708,2146367])) (lf 1 [2508677,805765,1333125,1592207,1330084,4097,4098,643,1155,2179,5379,6147,1157,2181,527365,528901,4869,5637,530437,7173,1542,397958,2184,266761,528906,2060,2188,135820,6417,528914,529428,5155,6312,6185,6701,1245184,2129920,32772,6995973,950305,950306,2801700,2146367])) (lf 1 [2508676,805764,1333124,1592207,1330084,515,397827,1156,2180,3076,4484,6276,6404,398341,7685,1542,2566,268294,4617,137225,6665,528906,2188,264460,266769,3090,5650,4884,267284,266776,6181,7209,6186,1376256,2129920,5816324,819233,819234,2539556,2146367]))
-private def r26_k3_t1 : BnbTree := br 34 (br 40 (br 1 (br 3 (br 4 (lf 4 [935810,281474,2508677,2509705,1460112,805776,2508689,2247572,5654433,5655457,921602,1446022,923654,2363400,1970314,135690,137226,2494604,1970322,397842,135316,2494616,1184289,398113,398625,399649,399905,397859,399524,400548,1185829,400421,399401,399404,3211264,8814592,2392065,2523139,2392068,22462497,4620322,6062120,8831039]) (lf 1 [2508676,805764,1333124,1592207,1330081,1284,2180,2308,397444,530437,266374,6150,6662,529033,397450,264332,137740,2321,266386,3092,135188,5268,6420,397464,4897,5409,4643,6188,7217,1376256,2129920,557059,5816324,3063841,819234,819240,2146367])) (lf 1 [2508675,805763,1333123,1592207,1330081,643,1155,2179,396291,528899,530435,1157,2181,6149,1286,264454,6150,133385,4489,397450,264332,4236,4748,266388,4884,6420,135190,6296,5665,6689,7201,5284,5412,1376256,2129920,6471683,1884193,819234,819240,2146367])) (lf 1 [2508673,805761,1333121,1592207,1330081,1281,1537,2305,5377,6401,6657,643,397827,396293,2566,399366,2185,137225,137353,397450,397452,2577,135185,5649,397458,266388,4248,4643,5284,6308,7205,6182,1376256,2129920,5685249,2539553,819234,819240,2146367])) (br 3 (br 36 (br 2 (br 1 (lf 2 [673672,281480,1198985,935820,805776,280465,805777,1197976,2770849,2771873,1052676,922629,137349,921734,136198,133130,659594,138250,137228,1183890,659604,398356,135969,922657,136481,137761,136227,136229,137512,1185833,137260,1638400,4358144,1081345,1081346,1212419,9617441,1736738,2916388,1753128,4374591]) (lf 1 [2508673,805761,1333121,1592207,1330081,1537,2561,3073,398337,396293,5125,528518,1289,264457,5385,266378,7178,264332,4236,2321,6417,4242,397460,5155,5157,5158,6696,530473,6188,1376256,2129920,5816321,557059,2277409,819234,819236,180264,2146367])) (lf 1 [2508674,805762,1333122,1592207,1330081,642,1154,1538,2178,135170,1970306,4738,1157,266629,529414,264457,264330,133386,397452,5393,528532,135320,266648,4250,4897,5153,5665,529443,530467,7203,6312,6440,6696,137257,1376256,2129920,7913474,557059,4505633,1081378,819236,835624,2146367])) (lf 4 [804737,674689,1592196,2508677,18312,1461128,2509705,2509708,1067920,5654433,5655457,1576962,1446022,922630,1970314,397834,398992,2496017,1970322,397842,1446036,922772,1446424,922264,4067873,398113,3019809,398625,399649,399905,397859,3019812,399524,3019813,400421,2496553,923692,3997696,8814592,2523139,24559649,5275682,7258148,6733864,8831039])) (lf 1 [2508675,805763,1333123,1592207,1330081,643,2179,528515,1446915,6275,397701,2310,136198,1289,1545,2313,7177,1546,266762,264332,4497,266386,397460,5140,397464,4504,267297,5665,6689,398500,4901,6440,792619,1376256,2129920,6864899,3194913,819234,1490984,2146367]))) (br 40 (br 3 (br 5 (br 1 (br 4 (br 2 (lf 1 [280454,19334,411529,1329040,149393,150417,412562,1329057,1330081,1286,1314824,2185,397450,397452,4364,4626,135316,266516,397464,4376,921889,4897,5409,5665,6689,7202,397859,530467,6308,6436,6181,6185,2129920,1343489,1343490,557059,1343492,557061,5292065,835618,2261032,2146367]) (lf 1 [2508674,805762,1333122,1592207,1330081,1154,1538,4226,2310,397446,397577,135306,266762,397452,2321,2577,266513,4242,4626,5650,397588,528536,135713,4897,5409,6689,6179,7203,6308,268325,6441,137259,1376256,2129920,5292034,557059,557061,3325985,442402,819240,2146367])) (lf 1 [2508676,805764,1333124,1592207,1330081,1156,1284,2180,2308,3076,659588,397577,264714,4618,266380,135436,2321,3089,135697,3090,135698,135444,135320,266529,5409,5665,6433,7201,529058,399395,5284,137253,6182,6705,1376256,2129920,557059,6340612,557061,2801697,1097762,819240,2146367])) (lf 1 [2508673,805761,1333121,1592207,1330081,769,1281,1537,2305,2561,528641,6401,2310,268294,2185,397577,135690,137226,264332,4236,5393,266386,397460,528536,5282,5666,6306,6690,528931,7203,6181,6182,1376256,2129920,6340609,557059,557061,2146337,704546,819240,2146367])) (lf 1 [2508677,805765,1333125,1592207,1330081,773,1157,528645,530437,1286,2310,137222,133641,135433,135306,135690,528524,2321,2577,3089,135441,135314,4626,3092,4884,266392,5409,6433,5666,6690,7202,6313,1376256,2129920,557059,5816325,2277409,573474,819240,2146367])) (lf 1 [2508675,805763,1333123,1592207,1330081,643,1155,2307,4611,5251,5379,137219,397573,1286,2566,268294,2185,264457,2314,266378,528524,2577,266513,266388,528536,5666,7202,6308,6181,6182,6706,1376256,2129920,5292035,2539553,180258,819240,2146367])) (br 36 (br 16 (br 3 (lf 3 [673665,936833,1723266,281477,674694,1723272,1854345,1853322,1197975,4212641,4213665,1708036,1446149,1053702,1446028,266508,1446161,267537,1840274,1840148,1446040,266648,1839393,1840161,267809,268833,269345,662817,266914,2626594,268450,1840163,267302,268585,2627626,2424832,6586368,1867779,1736720,14860321,6209570,4489252,7389224,6602815]) (lf 1 [2508675,805763,1333123,1592207,1330081,643,1155,2307,922627,6275,7171,1157,266501,1286,135302,136198,2185,133641,2186,264714,266380,135436,267537,397458,528536,5665,6689,660514,5157,5158,6440,399402,268331,1376256,2129920,5947395,2539553,442402,819236,1490984,2146367])) (lf 1 [149379,149385,280458,1591184,2247568,1329057,1155,134147,2053,397573,2054,398342,133385,2058,2186,528524,2494608,397584,4752,5776,2321,265233,134290,397460,4372,1314967,397601,4897,5665,1972386,6690,529443,530600,530728,1317288,1376256,2129920,7782416,6471713,2932770,819236,2932776,2146367])) (lf 2 [149379,674691,936837,1066886,1198985,1198986,280460,674700,2770849,2771873,131715,1542,921873,136465,135698,922642,921748,135444,1183896,2232609,922145,137761,1446434,137378,138274,1184291,1184803,922660,137508,1184805,1184806,399398,1185836,2818048,4358144,9879585,3850274,3588132,4112424,4374591])))
-private def r26_k3_tr : BnbTree := br 33 (br 34 (r26_k3_t0) (br 36 (br 2 (br 3 (br 1 (lf 4 [150406,3557256,543624,2509706,804752,3296144,2508690,5654434,5655458,4198404,1970437,136197,137221,2233350,2494729,2496524,2494737,1970452,398356,2494744,397986,399906,400930,400419,398374,399401,399530,399660,137262,1376256,8814592,4227073,4227074,2523139,3571745,21413922,7897124,8831039]) (lf 1 [2508673,805761,1333121,1592207,1330082,769,1281,2305,135169,1577217,4865,5633,6657,1157,2181,135429,6149,1286,2310,135558,2185,264457,2186,137610,528652,5137,5393,528660,528664,6306,529443,661539,7203,5157,6441,1376256,2129920,7651329,557059,1081377,4505634,819236,2146367])) (lf 1 [2508675,805763,1333123,1592207,1330082,643,1155,2179,1315075,4867,398339,5379,6275,7171,1157,2181,5125,6149,2310,397702,2185,135433,2186,397706,2188,397580,397714,397588,5140,528664,5666,6690,5157,6185,530475,6443,1376256,2129920,7127043,819233,4112418,819236,2146367])) (lf 1 [2508674,805762,1333122,1592207,1330082,1154,1538,2178,3074,398339,6147,528645,2310,399366,395529,395786,4490,397580,397585,4372,397592,6181,5158,6440,6696,7209,6314,6188,1376256,2129920,5423106,819233,2801698,819236,2146367])) (br 3 (br 48 (br 1 (br 2 (lf 2 [805764,280454,805766,18312,674696,1198986,1197964,1197970,2770850,2771874,921861,136197,921865,135689,790544,921873,135697,921876,136212,921880,135704,660002,136354,137378,137762,138274,135715,136484,136229,922662,137516,1900544,4358144,819201,819202,1212419,1736737,10928162,180260,2654256,4374591]) (lf 1 [2508674,805762,1333122,1592207,1330082,1154,528898,773,1541,266501,1286,2310,4742,6406,397577,2186,2314,4618,6666,395404,268050,397588,5140,528664,4643,5284,5412,6308,660518,7212,1376256,2129920,5685250,557059,819233,2539554,311332,819248,2146367])) (lf 1 [2508673,805761,1333121,1592207,1330082,2305,135169,1577217,397825,773,1157,2181,136197,1542,2310,1289,135689,6409,397834,395404,266642,529044,528664,5666,6306,6690,528931,529443,7203,5284,1376256,2129920,7520257,557059,1081377,3194914,1097764,819248,2146367])) (lf 4 [1591170,673668,805764,2509702,1066892,1592208,2508690,2508692,1460119,5654434,5655458,1576961,1446149,923653,1579784,1970441,397833,2497034,399372,792844,1970449,397841,1446168,922136,6296098,397986,398498,1316898,399522,397859,2496548,400420,2495526,4200486,923944,399914,399404,3997696,8814592,2523139,5275681,24559650,8437796,6733872,8831039])) (lf 1 [2508675,805763,1333123,1592207,1330082,771,1155,2307,527363,397571,528899,267267,5379,1541,2181,268293,1542,2566,2185,266761,4490,399370,2188,2572,4364,4369,4625,397714,266516,135714,5666,6690,7202,5284,6308,6436,5157,267302,1376256,2129920,6995971,819233,2277410,835620,2146367])))) (r26_k3_t1)
-set_option maxRecDepth 8192 in
-private lemma r26_k3_ok : checkLayer (r := 6) (cd := 1) 3 (VTree.ofFun 6 (fun a => (maskWeightFast r26_ws a : ℤ) + (2 : ℤ) * (3 : ℤ) - (23 : ℤ))) (0 : ℤ) (patGens 26) r26_fi r26_prev r26_k3_fc r26_k3_tr = true := by decide +kernel
-private def r26_k4_fc : List FCutCert := []
-private def r26_k4_tr : BnbTree := br 0 (br 2 (br 1 (lf 1 [19331,673668,280456,674696,281481,284556,542608,281489,281490,18324,150420,542624,674720,542626,543652,150448,137219,263428,267269,264198,5136,266392,5153,6177,1867776,1081345,1081346,2408511]) (lf 3 [9324417,3427201,5003137,5786511,4213664,674721,1049345,1049857,919553,1050881,3073,659713,1315329,267265,1054209,792577,920579,5123,1050756,266500,1315844,399492,1049605,919688,266504,266632,4616,268296,395785,530441,526348,397452,266512,266768,922256,528532,5799936,23904257,3440642,7389247])) (lf 3 [9324418,3427202,5003138,5786511,3820448,1067938,2228481,394753,4609,267265,6401,1049218,132098,1050114,1051138,266370,266754,267266,268290,792706,1049603,1050627,1053699,787460,525444,395396,1051652,135300,1054726,1050888,395273,922122,268298,266252,1183888,4368,266768,528657,5799936,23117826,7389247])) (br 2 (lf 1 [3032960,1067904,1595264,1854351,1330080,19361,19376,263425,264705,4609,5121,6145,515,133123,132228,2308,4356,136196,138244,1029,4357,5125,132102,2054,264328,268296,4617,264204,4368,4624,5648,135698,266392,4385,5154,3981312,1081346,2408511]) (lf 3 [9324416,3427200,5003136,5786511,3820448,1067938,2228481,394753,4609,267265,6401,1049218,132098,1050114,1051138,266370,266754,267266,268290,792706,1049603,1050627,1053699,787460,525444,395396,1051652,135300,1054726,1050888,395273,922122,268298,266252,1183888,4368,266768,528657,12107776,5029890,7389247]))
-private lemma r26_k4_ok : checkLayer (r := 6) (cd := 1) 4 (VTree.ofFun 6 (fun a => (maskWeightFast r26_ws a : ℤ) + (2 : ℤ) * (4 : ℤ) - (23 : ℤ))) (0 : ℤ) (patGens 26) r26_fi r26_prev r26_k4_fc r26_k4_tr = true := by decide +kernel
-private def r26_k5_fc : List FCutCert := []
-private def r26_k5_tr : BnbTree := lf 2 [2770816,412544,1723265,936834,1726340,153477,153478,1723272,153481,19340,1066896,149393,149394,149396,411543,1197984,805792,674721,543650,674724,674736,660482,133123,133130,3084,4368,4120,5423167]
-private lemma r26_k5_ok : checkLayer (r := 6) (cd := 1) 5 (VTree.ofFun 6 (fun a => (maskWeightFast r26_ws a : ℤ) + (2 : ℤ) * (5 : ℤ) - (23 : ℤ))) (0 : ℤ) (patGens 26) r26_fi r26_prev r26_k5_fc r26_k5_tr = true := by decide +kernel
-private def r26_k6_fc : List FCutCert := []
-private def r26_k6_tr : BnbTree := lf 1 [1329024,149377,281473,543618,543620,543624,542608,804768,19361,18338,18340,18344,19376,2932799]
-private lemma r26_k6_ok : checkLayer (r := 6) (cd := 1) 6 (VTree.ofFun 6 (fun a => (maskWeightFast r26_ws a : ℤ) + (2 : ℤ) * (6 : ℤ) - (23 : ℤ))) (0 : ℤ) (patGens 26) r26_fi r26_prev r26_k6_fc r26_k6_tr = true := by decide +kernel
-private lemma solve_row26 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_26 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 26) (hprev : ∀ pr ∈ r26_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r26_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 26, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 26, g < 2 ^ r26_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 26).all (· < 2 ^ r26_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r26_fi, b < 2 ^ r26_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r26_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r26_ws.length - 1 ∈ r26_fi := by decide
-  apply weight_from_fibers (r := r26_ws.length) (by decide) F e full (fun i => r26_ws[i.val]'i.isLt) 2 23 (by decide) (by decide) (0 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 6 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 6 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (0 : ℤ) else 0) - (if K = ∅ then (0 : ℤ) else 0) =
-      (if K.card = 6 then (0 : ℤ) else 0) - (if K.card = 0 then (0 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r26_ws) hKsub hk hne hGens hFi hTop hprev r26_k0_fc r26_k0_tr r26_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 4) 1 closed minSize (ws := r26_ws) hKsub hk hne hGens hFi hTop hprev r26_k1_fc r26_k1_tr r26_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 4) 2 closed minSize (ws := r26_ws) hKsub hk hne hGens hFi hTop hprev r26_k2_fc r26_k2_tr r26_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 1) 3 closed minSize (ws := r26_ws) hKsub hk hne hGens hFi hTop hprev r26_k3_fc r26_k3_tr r26_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r26_ws) hKsub hk hne hGens hFi hTop hprev r26_k4_fc r26_k4_tr r26_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r26_ws) hKsub hk hne hGens hFi hTop hprev r26_k5_fc r26_k5_tr r26_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r26_ws) hKsub hk hne hGens hFi hTop hprev r26_k6_fc r26_k6_tr r26_k6_ok
-    simpa [hk] using h
-  | _ + 7 => omega
+    (hno_12 : ¬ HasCopy 6 mi_12 F)
+    (hno_16 : ¬ HasCopy 5 mi_16 F)
+    (hcopy : HasCopy 6 mi_26 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 6 F closed empty full minSize mi_26 miExp_26 [(15,23),(23,47)] 0x8000800080808001 wVec_26 fastW_26 2 23 0 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 6) ≤ 255 := by decide
+  have uBat {kv bj : ℕ} (hk : K.card = kv) := @unary_batch_list 6 kv bj F e K sub hk D hD v hv 0x8000800080808001 hGenF
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 6 kv bj F e K sub hk D hD v hv 0x8000800080808001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · have hz_u_12 := uBat hk_eq mi_12 hno_12 [39] [0x543210] (by decide +kernel)
+    have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_26 0) [0x210543] (by decide +kernel)
+    have hfb_16 := fBat hk_eq mi_16 hno_16 (rowFl_26 1) (unpackPerms 2 0x5203200052131) (by decide +kernel)
+    exact cert_step 6 2 hn255 (cFn_26 0) 0 0 0x8000800080808001 (rowFbs_26 0) (rowZ_26 0) (rowO_26 0) bit join hgens (forbs_append hfb_12 hfb_16) (zeros_append (exclude_list (exclude 0 hk_eq) (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) hz_u_12) (stable_list (stable 0 hk_eq) (rowO_26 0) (by decide +kernel)) cert_26_0
+  · have hz_u_12 := uBat hk_eq mi_12 hno_12 [7] [0x436210] (by decide +kernel)
+    have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_26 2) (unpackPerms 9 0x2105470043251700410527003105270043051700420517003205170032150700510437) (by decide +kernel)
+    have hfb_16 := fBat hk_eq mi_16 hno_16 (rowFl_26 3) (unpackPerms 27 0x432570003215700042057000320570002105700054327000530470005403700054307000541270005421700010643000206420002164100052037000530270005320700043207000106330005103700053017000531070004103700043017000431070002063200021631) (by decide +kernel)
+    exact cert_step 6 6 hn255 (cFn_26 1) 0 0 0x8000800080808001 (rowFbs_26 1) (rowZ_26 1) [63] bit join hgens (forbs_append hfb_12 hfb_16) (zeros_append (exclude_list (exclude 1 hk_eq) (unpackBytes 22 0x31292523222119151312110d0b0a0907060504030201) (by decide +kernel)) hz_u_12) (stable_top (stable 1 hk_eq 63 (Or.inl rfl))) cert_26_1
+  · have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_26 4) (unpackPerms 60 0x4325770043157700421577003215770043057700420577003205770041057700310577002105770053247700531477005214770032147700530477005204770032047700510477003104770021047700542377005432770054137700543177005213770042137700540377005430770052037700420377005103770041037700210377005412770054217700531277004312770053217700432177005402770054207700530277004302770053207700432077005102770041027700310277005401770054107700530177004301770053107700431077005201770042017700320177005210770042107700321077) (by decide +kernel)
+    have hfb_16 := fBat hk_eq mi_16 hno_16 (rowFl_26 5) (unpackPerms 18 0x543770005427700054177000540770005327700053177000530770004307700052177000421770003217700052077000420770003207700051077000410770003107700021077) (by decide +kernel)
+    exact cert_step 6 7 hn255 (cFn_26 2) 0 0 0x8000800080808001 (rowFbs_26 2) (rowZ_26 2) [63] bit join hgens (forbs_append hfb_12 hfb_16) (exclude_list (exclude 2 hk_eq) (unpackBytes 7 0x21110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 63 (Or.inl rfl))) cert_26_2
+  · have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_26 6) (unpackPerms 20 0x54387700542877005328770043287700541877005318770043187700521877004218770032187700540877005308770043087700520877004208770032087700510877004108770031087700210877) (by decide +kernel)
+    exact cert_step 6 5 hn255 (cFn_26 3) 0 0 0x8000800080808001 (rowFbs_26 3) (rowZ_26 3) [63] bit join hgens hfb_12 (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 63 (Or.inl rfl))) cert_26_3
+  · exact cert_step 6 0 hn255 (cFn_26 4) 0 0 0x8000800080808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 63 (Or.inl rfl))) cert_26_4
+  · exact cert_step 6 0 hn255 (cFn_26 5) 0 0 0x8000800080808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 63 (Or.inl rfl))) cert_26_5
+  · exact cert_step 6 0 hn255 (cFn_26 6) 0 0 0x8000800080808001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 63 (Or.inl rfl))) cert_26_6
 
--- ==================== Row 27 (r=6) ====================
-private def r27_ws : List ℕ := [2,2,2,2,2,2]
-private def r27_fi : List ℕ := [0,15,31,47,63]
-private def r27_prev : List ℕ := [7,8,12,16,26]
-private def r27_k0_fc : List FCutCert := [d [23] 26 [0,1,2,3,4,5],d [27] 26 [0,1,3,2,4,5],d [29] 26 [0,2,3,1,4,5],d [30] 26 [1,2,3,0,4,5],d [39] 26 [0,1,2,3,5,4],d [43] 26 [0,1,3,2,5,4],d [45] 26 [0,2,3,1,5,4],d [46] 26 [1,2,3,0,5,4],t [51,53,57] 49 [] 12]
-private def r27_k0_tr : BnbTree := br 51 (lf 2 [138037,7481,7737,7738,1736705,1736706,1212419,1736708,1212421,1212422,688135,1736712,1212425,1212426,688139,1212428,688141,688142,1736720,1212433,1212434,688147,1212436,688149,688150,196608,1212440,688153,688154,196609,688156,196610,196611,180255,1736736,1212449,1212450,688163,1212452,688165,688166,196612,1212456,688169,688170,196613,688172,196614,196615,180271,1212464,688177,688178,163891,688180,688184,704575]) (lf 2 [138035,138547,7733,7737,65544,1736705,1736706,1212419,1736708,1212421,1212422,688135,1736712,1212425,1212426,688139,1212428,688141,688142,1736720,1212433,1212434,688147,1212436,688149,688150,196608,1212440,688153,688154,196609,688156,196610,196611,180255,1736736,1212449,1212450,688163,1212452,688165,688166,196612,1212456,688169,688170,196613,688172,196614,196615,180271,1212464,688177,688178,311347,688180,688184,704575])
-private lemma r27_k0_ok : checkLayer (r := 6) (cd := 4) 0 (VTree.ofFun 6 (fun a => (maskWeightFast r27_ws a : ℤ) + (1 : ℤ) * (0 : ℤ) - (9 : ℤ))) (-7 : ℤ) (patGens 27) r27_fi r27_prev r27_k0_fc r27_k0_tr = true := by decide +kernel
-private def r27_k1_fc0 : List FCutCert := [d [7] 26 [0,1,2,3,6,5],d [11] 26 [0,1,3,2,6,5],d [13] 26 [0,2,3,1,6,5],d [14] 26 [1,2,3,0,6,5],d [19,23,25] 26 [0,4,6,1,3,2],d [19,25,51] 26 [0,4,6,1,3,5],d [19,23,26] 26 [1,4,6,0,3,2],d [19,23,35] 26 [0,1,6,4,5,2],d [19,27,35] 26 [0,1,6,4,5,3],d [19,23,49] 26 [0,4,6,1,5,2],d [19,23,50] 26 [1,4,6,0,5,2],d [19,27,50] 26 [1,4,6,0,5,3],d [19,21,29] 26 [0,4,6,2,1,3],d [19,21,53] 26 [0,4,6,2,1,5],d [21,23,25] 26 [0,4,6,2,3,1],d [21,28,53] 26 [2,4,6,0,3,5],d [21,23,37] 26 [0,2,6,4,5,1],d [21,29,37] 26 [0,2,6,4,5,3],d [21,23,49] 26 [0,4,6,2,5,1],d [21,29,49] 26 [0,4,6,2,5,3],d [21,29,52] 26 [2,4,6,0,5,3],d [19,22,30] 26 [1,4,6,2,0,3],d [19,22,54] 26 [1,4,6,2,0,5],d [21,22,30] 26 [2,4,6,1,0,3],d [22,23,26] 26 [1,4,6,2,3,0],d [22,28,54] 26 [2,4,6,1,3,5],d [22,23,38] 26 [1,2,6,4,5,0],d [22,30,38] 26 [1,2,6,4,5,3],d [22,23,50] 26 [1,4,6,2,5,0],d [22,30,50] 26 [1,4,6,2,5,3],d [22,23,52] 26 [2,4,6,1,5,0],d [22,30,52] 26 [2,4,6,1,5,3],d [19,25,29] 26 [0,4,6,3,1,2],d [21,25,27] 26 [0,4,6,3,2,1],d [25,27,41] 26 [0,3,6,4,5,1],d [25,29,41] 26 [0,3,6,4,5,2],d [25,27,49] 26 [0,4,6,3,5,1],d [25,29,49] 26 [0,4,6,3,5,2],d [25,27,56] 26 [3,4,6,0,5,1],d [25,29,56] 26 [3,4,6,0,5,2],d [19,26,30] 26 [1,4,6,3,0,2],d [19,26,58] 26 [1,4,6,3,0,5],d [25,26,30] 26 [3,4,6,1,0,2],d [26,27,42] 26 [1,3,6,4,5,0],d [26,30,42] 26 [1,3,6,4,5,2],d [26,27,50] 26 [1,4,6,3,5,0],d [26,30,50] 26 [1,4,6,3,5,2],d [26,27,56] 26 [3,4,6,1,5,0],d [26,30,56] 26 [3,4,6,1,5,2],d [21,28,60] 26 [2,4,6,3,0,5],d [22,28,29] 26 [2,4,6,3,1,0],d [22,28,60] 26 [2,4,6,3,1,5],d [25,28,30] 26 [3,4,6,2,0,1],d [25,28,60] 26 [3,4,6,2,0,5],d [26,28,29] 26 [3,4,6,2,1,0],d [26,28,60] 26 [3,4,6,2,1,5],d [28,29,44] 26 [2,3,6,4,5,0],d [28,30,44] 26 [2,3,6,4,5,1],d [28,29,52] 26 [2,4,6,3,5,0],d [28,30,52] 26 [2,4,6,3,5,1]]
-private def r27_k1_fc1 : List FCutCert := [d [28,29,56] 26 [3,4,6,2,5,0],d [28,30,56] 26 [3,4,6,2,5,1],d [19,35,39] 26 [0,1,6,5,4,2],d [19,35,43] 26 [0,1,6,5,4,3],d [35,37,43] 26 [0,5,6,1,2,3],d [35,37,51] 26 [0,5,6,1,2,4],d [35,38,43] 26 [1,5,6,0,2,3],d [35,38,51] 26 [1,5,6,0,2,4],d [35,39,42] 26 [1,5,6,0,3,2],d [35,39,49] 26 [0,5,6,1,4,2],d [35,43,49] 26 [0,5,6,1,4,3],d [35,39,50] 26 [1,5,6,0,4,2],d [21,37,39] 26 [0,2,6,5,4,1],d [21,37,45] 26 [0,2,6,5,4,3],d [35,37,45] 26 [0,5,6,2,1,3],d [35,37,53] 26 [0,5,6,2,1,4],d [37,39,41] 26 [0,5,6,2,3,1],d [37,39,44] 26 [2,5,6,0,3,1],d [37,44,53] 26 [2,5,6,0,3,4],d [37,39,49] 26 [0,5,6,2,4,1],d [37,45,49] 26 [0,5,6,2,4,3],d [37,39,52] 26 [2,5,6,0,4,1],d [37,45,52] 26 [2,5,6,0,4,3],d [22,38,39] 26 [1,2,6,5,4,0],d [35,38,46] 26 [1,5,6,2,0,3],d [38,39,42] 26 [1,5,6,2,3,0],d [38,39,44] 26 [2,5,6,1,3,0],d [38,39,50] 26 [1,5,6,2,4,0],d [38,39,52] 26 [2,5,6,1,4,0],d [25,41,45] 26 [0,3,6,5,4,2],d [41,42,45] 26 [3,5,6,0,1,2],d [41,42,57] 26 [3,5,6,0,1,4],d [41,44,57] 26 [3,5,6,0,2,4],d [41,45,49] 26 [0,5,6,3,4,2],d [41,45,56] 26 [3,5,6,0,4,2],d [42,46,50] 26 [1,5,6,3,4,2],d [37,44,46] 26 [2,5,6,3,0,1],d [37,44,60] 26 [2,5,6,3,0,4],d [38,44,60] 26 [2,5,6,3,1,4],d [41,44,60] 26 [3,5,6,2,0,4],d [42,44,60] 26 [3,5,6,2,1,4],d [21,49,51] 26 [0,4,6,5,2,1],d [35,49,53] 26 [0,5,6,4,1,2],d [35,49,57] 26 [0,5,6,4,1,3],d [37,49,51] 26 [0,5,6,4,2,1],d [41,49,51] 26 [0,5,6,4,3,1],d [49,51,52] 26 [4,5,6,0,2,1],d [49,51,56] 26 [4,5,6,0,3,1],d [50,51,56] 26 [4,5,6,1,3,0],d [22,52,53] 26 [2,4,6,5,1,0],t [19,22,26,50] 82 [] 12,t [21,22,28,52] 84 [] 12,t [25,26,28,56] 88 [] 12,t [35,38,42,50] 98 [] 12,t [35,37,41,49] 97 [] 12,t [37,38,44,52] 100 [] 12,t [41,42,44,56] 104 [] 12,t [49,50,52,56] 112 [] 12,v [19,21,22] 87 [],v [19,25,26] 91 []]
-private def r27_k1_fc2 : List FCutCert := [v [19,35,49,50] 115 [],v [21,25,28] 93 [],v [21,37,49,52] 117 [],v [22,26,28] 94 [],v [22,38,50,52] 118 [],v [25,41,49,56] 121 [],v [26,42,50,56] 122 [],v [28,44,52,56] 124 [],v [35,37,38] 103 [],v [35,41,42] 107 [],v [37,41,44] 109 [],v [38,42,44] 110 []]
-private def r27_k1_fc : List FCutCert := r27_k1_fc0 ++ r27_k1_fc1 ++ r27_k1_fc2
-private def r27_k1_t0 : BnbTree := br 26 (br 35 (br 38 (br 41 (br 42 (lf 1 [151445,153516,196725,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163862,426008,163865,163866,163868,688160,426017,426018,163875,426020,163877,163878,426024,163881,163882,426032,442431]) (lf 1 [151445,149418,5674,137386,137770,65631,65652,65662,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163862,426008,163865,32794,163868,688160,426017,426018,163875,426020,163877,163878,426024,32809,966698,426032,442431])) (lf 3 [675733,673705,399529,661801,662057,196699,196700,458868,196733,3047424,2260993,2260994,1474563,2260996,1474565,1474566,720896,2261000,1474569,1474570,720897,1474572,720898,720899,2261008,1474577,1474578,688147,1474580,688150,1474584,426009,688154,688156,2261024,1474593,1474594,688163,1474596,688165,688166,1474600,3325993,1474608,1491007])) (br 41 (lf 1 [151445,149414,137382,138278,196732,196739,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,426008,163865,163866,163868,688160,426017,426018,163875,426020,163877,966694,426024,163881,426032,442431]) (lf 1 [151445,149414,137382,137513,137769,196724,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163862,426008,163865,163866,163868,688160,426017,426018,163875,426020,163877,180262,426024,442409,426032,442431]))) (br 56 (br 44 (lf 1 [151445,149411,137763,196721,196722,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163862,426008,163865,163866,163868,688160,426017,426018,704547,426020,426024,163884,426032,163896,442431]) (br 38 (lf 1 [151445,149411,137763,137388,137516,196724,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163862,426008,163865,163866,163868,688160,426017,426018,180259,426020,163877,163878,426024,442412,426032,442431]) (lf 0 [5670,65620,49187,180262,49196]))) (lf 1 [151445,149411,138275,138278,196724,196725,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163862,426008,163865,163866,163868,688160,426017,426018,180259,426020,163877,426024,426032,704568,442431]))) (br 21 (br 35 (lf 1 [149402,149414,136346,137754,137388,196734,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,163865,704538,163868,688160,426017,426018,163875,426020,163877,426024,426032,442431]) (lf 1 [149402,149411,135578,136730,5283,6307,137763,65602,65603,65650,196734,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,163865,704538,163868,688160,426017,426018,1097763,426020,32805,426024,426032,442431])) (br 35 (lf 1 [149397,149417,135957,136725,137370,137754,196734,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,442389,163862,426008,163865,442394,163868,688160,426017,426018,163875,426020,163877,426024,426032,442431]) (lf 1 [149397,149411,135573,136725,135578,137754,136355,6307,196674,65637,196734,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,573461,163862,426008,163865,442394,163868,688160,426017,426018,1097763,426020,163877,426024,426032,442431])))
-private def r27_k1_t1 : BnbTree := br 19 (br 22 (br 25 (r27_k1_t0) (br 26 (br 21 (br 35 (lf 1 [149401,149414,136729,137497,137770,196733,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,704537,163866,163868,688160,426017,426018,163875,426020,163877,426024,426032,442431]) (lf 1 [149401,149411,135577,136729,137763,196721,196733,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,704537,163866,163868,688160,426017,426018,704547,426020,163877,426024,426032,442431])) (lf 2 [411541,280486,18346,1969301,4501,268565,135577,136473,398873,458772,458787,458789,458791,65649,1998848,1474561,1474562,950275,1474564,950277,950278,458752,1474568,950281,950282,458753,950284,458754,458755,1474576,950289,950290,426003,950292,3063829,426006,950296,4112409,426010,426012,1474592,950305,950306,950308,426021,950312,950320,966719])) (lf 1 [149401,149414,1445145,135577,137753,136730,196641,196642,196644,196651,196653,196655,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163862,426008,2801689,2277402,163868,688160,426017,426018,426020,163877,426024,426032,442431]))) (br 26 (br 21 (br 25 (br 35 (lf 1 [149398,18345,18348,5398,137366,7190,65652,196732,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,704534,426008,163865,163866,163868,688160,426017,426018,163875,426020,163877,426024,426032,442431]) (lf 1 [149398,149411,135574,5398,5654,138275,6316,65650,196732,65665,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,704534,426008,163865,163866,163868,688160,426017,426018,704547,426020,32805,426024,426032,442431])) (lf 3 [673686,411561,149418,135574,136470,399510,400406,397721,136473,661017,721020,196733,3047424,2260993,2260994,1474563,2260996,1474565,1474566,720896,2261000,1474569,1474570,720897,1474572,720898,720899,2261008,1474577,1474578,688147,1474580,688149,2277398,1474584,966681,688154,688156,2261024,1474593,1474594,1474596,688165,1474600,1474608,1491007])) (lf 2 [411541,18346,280492,2493205,267413,7189,397718,136470,138262,458766,458770,458778,458780,458782,65652,1998848,1474561,1474562,950275,1474564,950277,950278,458752,1474568,950281,950282,458753,950284,458754,458755,1474576,950289,950290,426003,950292,4112405,4636694,950296,426010,426012,1474592,950305,950306,950308,426021,950312,950320,966719])) (lf 1 [149398,149411,1707286,136726,137366,136346,196631,196635,196639,196650,196652,196654,196656,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,3063830,426008,2801690,163868,688160,426017,426018,426020,163877,426024,426032,442431]))) (br 52 (br 56 (br 41 (br 21 (br 22 (lf 1 [149395,149420,135955,136467,196727,196728,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,966675,426004,163861,163862,426008,163868,688160,426017,426018,426020,163877,426024,163881,426032,163892,163896,442431]) (lf 1 [149395,1444627,136467,136726,196612,196615,196617,196632,196634,196636,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,2539539,426004,163861,2277398,426008,163868,688160,426017,426018,426020,163877,426024,163881,426032,163892,163896,442431])) (lf 1 [149395,153516,1182355,136467,135957,196614,196615,196618,196622,196626,196726,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,2539539,426004,2015253,426008,163868,688160,426017,426018,426020,163877,426024,163881,426032,163892,163896,442431])) (br 22 (lf 1 [149395,149417,135955,136339,136341,196724,196727,196728,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,966675,426004,163862,426008,163868,688160,426017,426018,426020,163877,426024,704553,426032,163892,442431]) (lf 1 [149395,149417,1444627,136339,5398,5654,196612,196615,196617,196632,196634,196636,65652,196726,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,2801683,426004,2539542,426008,163868,688160,426017,426018,426020,163877,426024,311337,426032,163892,32824,442431]))) (br 26 (lf 3 [673683,149411,149418,149420,134291,660243,6419,662547,662549,662550,196646,65644,458868,458872,196733,3047424,2260993,2260994,1474563,2260996,1474565,1474566,720896,2261000,1474569,1474570,720897,1474572,720898,720899,2261008,1474577,1474578,2408467,1474580,1474584,688154,688156,2261024,1474593,1474594,1474596,688165,1474600,1474608,688180,2670648,1491007]) (lf 0 [7194,65577,49171,180250,49208]))) (br 22 (br 21 (br 25 (lf 1 [149395,149418,137747,138259,137754,137769,196723,196728,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,704531,426004,163861,163862,426008,163865,163868,688160,426017,426018,426020,426024,426032,704564,442431]) (lf 1 [149395,18342,18348,1182867,136467,137747,137753,196616,196619,196642,196644,196646,65651,196727,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,2539539,426004,163861,163862,426008,2277401,163868,688160,426017,426018,426020,32805,426024,426032,311348,442431])) (lf 0 [6677,65549,49171,180245,49204])) (lf 0 [6678,65558,49171,180246,49204])))
-private def r27_k1_t2 : BnbTree := br 35 (br 37 (br 38 (br 41 (br 21 (br 22 (lf 1 [149404,149418,137372,137500,196720,196735,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,966684,688160,426017,426018,163875,426020,163877,163878,426024,163881,426032,442431]) (lf 1 [149398,149418,1183254,137366,196637,196660,196665,196667,196669,196731,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,2015254,426008,2277404,688160,426017,426018,163875,426020,163877,163878,426024,163881,426032,442431])) (lf 1 [149397,149418,1445397,137500,196627,196658,196662,196664,196666,196668,196729,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,2015253,426008,3063836,688160,426017,426018,163875,426020,163877,163878,426024,163881,426032,442431])) (lf 1 [149404,149417,136346,136348,137500,196719,196724,196733,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,426008,704540,688160,426017,426018,163875,426020,163877,163878,426024,966697,426032,442431])) (br 22 (br 21 (lf 1 [149404,149414,135964,136348,137382,196720,196721,196723,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,704540,688160,426017,426018,426020,966694,426024,426032,442431]) (lf 1 [149397,149414,1183253,135957,135964,136348,196627,196662,196664,196666,196668,196721,196729,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,2015253,163862,426008,2801692,688160,426017,426018,426020,163877,704550,426024,426032,442431])) (lf 0 [4886,65561,180246,49180,49190]))) (br 21 (br 22 (lf 1 [149404,149413,135836,136476,137509,196720,196722,196723,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,704540,688160,426017,426018,426020,966693,426024,426032,442431]) (lf 1 [149398,149413,1445398,135830,136470,135836,196635,196637,196660,196665,196667,196669,196722,196731,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,2801686,426008,2801692,688160,426017,426018,426020,704549,426024,426032,442431])) (lf 0 [4757,65551,180245,49180,49189]))) (br 44 (br 37 (br 49 (lf 3 [673692,673699,135573,135574,135577,135578,135964,660636,136476,137500,137763,138275,458863,458864,458865,3047424,2260993,2260994,1474563,2260996,1474565,1474566,720896,2261000,1474569,1474570,720897,1474572,720898,720899,2261008,1474577,1474578,688147,1474580,1474584,2539548,2261024,1474593,1474594,2015267,1474596,688165,1474600,688172,1474608,688177,1491007]) (lf 1 [149404,149411,137365,137366,137369,135578,137372,135971,136483,137385,137777,138289,196677,196678,458854,720999,196728,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,426004,426008,180252,688160,426017,426018,2801699,426020,163877,426024,163884,426032,3588145,442431])) (lf 3 [673692,673699,660117,659862,135577,135578,660124,660771,661795,138275,660645,661669,662053,720960,720961,720970,2293835,458864,721024,3047424,2260993,2260994,1474563,2260996,1474565,1474566,720896,2261000,1474569,1474570,720897,1474572,720898,720899,2261008,1474577,1474578,688147,1474580,1474584,1228828,2261024,1474593,1474594,8568867,1474596,8568869,1474600,688172,1474608,1491007])) (lf 1 [149404,149411,1971740,137388,137516,196657,196659,196661,196663,196705,196706,196707,196708,196735,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,426008,3325980,688160,426017,426018,426020,426024,3588140,426032,442431]))
-private def r27_k1_t3 : BnbTree := br 28 (br 37 (r27_k1_t1) (br 21 (br 22 (br 26 (br 35 (br 19 (br 38 (br 41 (lf 1 [151449,149413,136741,137509,138277,137770,196688,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,163866,163868,688160,426017,426018,163875,426020,966693,163878,426024,163881,426032,442431]) (lf 1 [149413,1184933,137513,196690,196697,196698,196701,196702,196738,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,163866,163868,688160,426017,426018,163875,426020,1753125,163878,426024,2539561,426032,442431])) (lf 1 [151449,149413,1446693,138278,196684,196687,196693,196694,196695,196696,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,163859,426004,163861,163862,426008,163866,163868,688160,426017,426018,163875,426020,2015269,2539558,426024,426032,442431])) (lf 1 [149395,149413,135827,136467,137491,138277,196613,196722,196723,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,966675,426004,163861,163862,426008,163866,163868,688160,426017,426018,426020,966693,426024,426032,442431])) (lf 1 [149411,135577,1708707,138277,196670,196676,196679,196684,196685,196687,196689,196736,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,426004,163861,163862,426008,163866,163868,688160,426017,426018,3063843,426020,3063845,426024,426032,442431])) (lf 3 [673690,673701,660115,660121,135578,135962,136346,136730,137370,137754,458866,458867,721022,3047424,2260993,2260994,1474563,2260996,1474565,1474566,720896,2261000,1474569,1474570,720897,1474572,720898,720899,2261008,1474577,1474578,1474580,688149,688150,1474584,2277402,688156,2261024,1474593,1474594,1474596,2539557,1474600,1474608,1491007])) (br 38 (br 44 (lf 1 [149398,149413,135830,5398,7190,4761,5401,6693,7205,65645,196718,196722,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,426004,163861,835606,426008,163868,688160,426017,426018,426020,835621,163878,426024,163884,426032,442431]) (lf 1 [149398,149413,135830,136726,135833,135843,137381,136746,137772,138284,196685,196686,196704,458849,196718,196738,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,426004,163861,704534,426008,163868,688160,426017,426018,426020,2539557,163878,426024,2277420,426032,442431])) (lf 0 [4901,65619,49174,49189,180262]))) (lf 1 [149397,149413,133779,133909,134293,135843,135973,136357,136741,458768,196625,458824,458825,196730,196734,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,426004,2801685,426008,163868,688160,426017,426018,426020,3063845,426024,426032,442431]))) (br 19 (r27_k1_t2) (br 21 (br 22 (br 26 (br 25 (br 49 (br 35 (lf 1 [149395,149414,135827,136467,136348,137500,196735,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,442387,426004,163861,163862,426008,163865,163866,442396,688160,426017,426018,163875,426020,426024,426032,163889,442431]) (lf 1 [149395,149411,138259,135843,135971,136355,136483,137763,458814,458815,196728,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,1490963,426004,163861,163862,426008,163865,163866,688160,426017,426018,2539555,426020,426024,426032,442431])) (lf 1 [149395,149420,136467,923795,137372,137382,196712,196713,196714,196715,196728,950272,688129,688130,425987,688132,425989,425990,196608,688136,425993,425994,196609,425996,196610,196611,688144,426001,426002,1490963,426004,163861,163862,426008,163865,163866,688160,426017,426018,426020,426024,426032,2539569,442431])) (lf 0 [3609,65568,49171,180249,49180])) (lf 0 [3610,65576,49171,180250,49180])) (lf 0 [3606,65557,49171,180246,49180])) (lf 0 [3605,65548,49171,180245,49180])))
-private def r27_k1_tr : BnbTree := r27_k1_t3
-set_option maxRecDepth 8192 in
-private lemma r27_k1_ok : checkLayer (r := 6) (cd := 8) 1 (VTree.ofFun 6 (fun a => (maskWeightFast r27_ws a : ℤ) + (1 : ℤ) * (1 : ℤ) - (9 : ℤ))) (0 : ℤ) (patGens 27) r27_fi r27_prev r27_k1_fc r27_k1_tr = true := by decide +kernel
-private def r27_k2_fc0 : List FCutCert := [d [3,5,11] 26 [0,6,7,1,2,3],d [3,5,19] 26 [0,6,7,1,2,4],d [3,5,35] 26 [0,6,7,1,2,5],d [3,6,11] 26 [1,6,7,0,2,3],d [3,6,19] 26 [1,6,7,0,2,4],d [3,6,35] 26 [1,6,7,0,2,5],d [3,7,9] 26 [0,6,7,1,3,2],d [3,9,19] 26 [0,6,7,1,3,4],d [3,9,35] 26 [0,6,7,1,3,5],d [3,7,10] 26 [1,6,7,0,3,2],d [3,10,19] 26 [1,6,7,0,3,4],d [3,10,35] 26 [1,6,7,0,3,5],d [3,7,17] 26 [0,6,7,1,4,2],d [3,11,17] 26 [0,6,7,1,4,3],d [3,17,35] 26 [0,6,7,1,4,5],d [3,7,18] 26 [1,6,7,0,4,2],d [3,11,18] 26 [1,6,7,0,4,3],d [3,18,35] 26 [1,6,7,0,4,5],d [3,7,33] 26 [0,6,7,1,5,2],d [3,11,33] 26 [0,6,7,1,5,3],d [3,19,33] 26 [0,6,7,1,5,4],d [3,7,34] 26 [1,6,7,0,5,2],d [3,11,34] 26 [1,6,7,0,5,3],d [3,19,34] 26 [1,6,7,0,5,4],d [3,5,13] 26 [0,6,7,2,1,3],d [3,5,21] 26 [0,6,7,2,1,4],d [3,5,37] 26 [0,6,7,2,1,5],d [5,6,13] 26 [2,6,7,0,1,3],d [5,6,21] 26 [2,6,7,0,1,4],d [5,6,37] 26 [2,6,7,0,1,5],d [5,7,9] 26 [0,6,7,2,3,1],d [5,9,21] 26 [0,6,7,2,3,4],d [5,9,37] 26 [0,6,7,2,3,5],d [5,7,12] 26 [2,6,7,0,3,1],d [5,12,21] 26 [2,6,7,0,3,4],d [5,12,37] 26 [2,6,7,0,3,5],d [5,7,17] 26 [0,6,7,2,4,1],d [5,13,17] 26 [0,6,7,2,4,3],d [5,17,37] 26 [0,6,7,2,4,5],d [5,7,20] 26 [2,6,7,0,4,1],d [5,13,20] 26 [2,6,7,0,4,3],d [5,20,37] 26 [2,6,7,0,4,5],d [5,7,33] 26 [0,6,7,2,5,1],d [5,13,33] 26 [0,6,7,2,5,3],d [5,21,33] 26 [0,6,7,2,5,4],d [5,7,36] 26 [2,6,7,0,5,1],d [5,13,36] 26 [2,6,7,0,5,3],d [5,21,36] 26 [2,6,7,0,5,4],d [3,6,14] 26 [1,6,7,2,0,3],d [3,6,22] 26 [1,6,7,2,0,4],d [3,6,38] 26 [1,6,7,2,0,5],d [5,6,14] 26 [2,6,7,1,0,3],d [5,6,22] 26 [2,6,7,1,0,4],d [5,6,38] 26 [2,6,7,1,0,5],d [6,7,10] 26 [1,6,7,2,3,0],d [6,10,22] 26 [1,6,7,2,3,4],d [6,10,38] 26 [1,6,7,2,3,5],d [6,7,12] 26 [2,6,7,1,3,0],d [6,12,22] 26 [2,6,7,1,3,4],d [6,12,38] 26 [2,6,7,1,3,5]]
-private def r27_k2_fc1 : List FCutCert := [d [6,7,18] 26 [1,6,7,2,4,0],d [6,14,18] 26 [1,6,7,2,4,3],d [6,18,38] 26 [1,6,7,2,4,5],d [6,7,20] 26 [2,6,7,1,4,0],d [6,14,20] 26 [2,6,7,1,4,3],d [6,20,38] 26 [2,6,7,1,4,5],d [6,7,34] 26 [1,6,7,2,5,0],d [6,14,34] 26 [1,6,7,2,5,3],d [6,22,34] 26 [1,6,7,2,5,4],d [6,7,36] 26 [2,6,7,1,5,0],d [6,14,36] 26 [2,6,7,1,5,3],d [6,22,36] 26 [2,6,7,1,5,4],d [3,9,13] 26 [0,6,7,3,1,2],d [3,9,25] 26 [0,6,7,3,1,4],d [3,9,41] 26 [0,6,7,3,1,5],d [5,9,11] 26 [0,6,7,3,2,1],d [5,9,25] 26 [0,6,7,3,2,4],d [5,9,41] 26 [0,6,7,3,2,5],d [9,10,13] 26 [3,6,7,0,1,2],d [9,10,25] 26 [3,6,7,0,1,4],d [9,10,41] 26 [3,6,7,0,1,5],d [9,11,12] 26 [3,6,7,0,2,1],d [9,12,25] 26 [3,6,7,0,2,4],d [9,12,41] 26 [3,6,7,0,2,5],d [9,11,17] 26 [0,6,7,3,4,1],d [9,13,17] 26 [0,6,7,3,4,2],d [9,17,41] 26 [0,6,7,3,4,5],d [9,11,24] 26 [3,6,7,0,4,1],d [9,13,24] 26 [3,6,7,0,4,2],d [9,24,41] 26 [3,6,7,0,4,5],d [9,11,33] 26 [0,6,7,3,5,1],d [9,13,33] 26 [0,6,7,3,5,2],d [9,25,33] 26 [0,6,7,3,5,4],d [9,11,40] 26 [3,6,7,0,5,1],d [9,13,40] 26 [3,6,7,0,5,2],d [9,25,40] 26 [3,6,7,0,5,4],d [3,10,14] 26 [1,6,7,3,0,2],d [3,10,26] 26 [1,6,7,3,0,4],d [3,10,42] 26 [1,6,7,3,0,5],d [6,10,11] 26 [1,6,7,3,2,0],d [6,10,26] 26 [1,6,7,3,2,4],d [6,10,42] 26 [1,6,7,3,2,5],d [9,10,14] 26 [3,6,7,1,0,2],d [9,10,26] 26 [3,6,7,1,0,4],d [9,10,42] 26 [3,6,7,1,0,5],d [10,11,12] 26 [3,6,7,1,2,0],d [10,12,26] 26 [3,6,7,1,2,4],d [10,12,42] 26 [3,6,7,1,2,5],d [10,11,18] 26 [1,6,7,3,4,0],d [10,14,18] 26 [1,6,7,3,4,2],d [10,18,42] 26 [1,6,7,3,4,5],d [10,11,24] 26 [3,6,7,1,4,0],d [10,14,24] 26 [3,6,7,1,4,2],d [10,24,42] 26 [3,6,7,1,4,5],d [10,11,34] 26 [1,6,7,3,5,0],d [10,14,34] 26 [1,6,7,3,5,2],d [10,26,34] 26 [1,6,7,3,5,4],d [10,11,40] 26 [3,6,7,1,5,0],d [10,14,40] 26 [3,6,7,1,5,2],d [10,26,40] 26 [3,6,7,1,5,4]]
-private def r27_k2_fc2 : List FCutCert := [d [5,12,14] 26 [2,6,7,3,0,1],d [5,12,28] 26 [2,6,7,3,0,4],d [5,12,44] 26 [2,6,7,3,0,5],d [6,12,13] 26 [2,6,7,3,1,0],d [6,12,28] 26 [2,6,7,3,1,4],d [6,12,44] 26 [2,6,7,3,1,5],d [9,12,14] 26 [3,6,7,2,0,1],d [9,12,28] 26 [3,6,7,2,0,4],d [9,12,44] 26 [3,6,7,2,0,5],d [10,12,13] 26 [3,6,7,2,1,0],d [10,12,28] 26 [3,6,7,2,1,4],d [10,12,44] 26 [3,6,7,2,1,5],d [12,13,20] 26 [2,6,7,3,4,0],d [12,14,20] 26 [2,6,7,3,4,1],d [12,20,44] 26 [2,6,7,3,4,5],d [12,13,24] 26 [3,6,7,2,4,0],d [12,14,24] 26 [3,6,7,2,4,1],d [12,24,44] 26 [3,6,7,2,4,5],d [12,13,36] 26 [2,6,7,3,5,0],d [12,14,36] 26 [2,6,7,3,5,1],d [12,28,36] 26 [2,6,7,3,5,4],d [12,13,40] 26 [3,6,7,2,5,0],d [12,14,40] 26 [3,6,7,2,5,1],d [12,28,40] 26 [3,6,7,2,5,4],d [3,17,21] 26 [0,6,7,4,1,2],d [3,17,25] 26 [0,6,7,4,1,3],d [3,17,49] 26 [0,6,7,4,1,5],d [5,17,19] 26 [0,6,7,4,2,1],d [5,17,25] 26 [0,6,7,4,2,3],d [5,17,49] 26 [0,6,7,4,2,5],d [9,17,19] 26 [0,6,7,4,3,1],d [9,17,21] 26 [0,6,7,4,3,2],d [9,17,49] 26 [0,6,7,4,3,5],d [17,18,21] 26 [4,6,7,0,1,2],d [17,18,25] 26 [4,6,7,0,1,3],d [17,18,49] 26 [4,6,7,0,1,5],d [17,19,20] 26 [4,6,7,0,2,1],d [17,20,25] 26 [4,6,7,0,2,3],d [17,20,49] 26 [4,6,7,0,2,5],d [17,19,24] 26 [4,6,7,0,3,1],d [17,21,24] 26 [4,6,7,0,3,2],d [17,24,49] 26 [4,6,7,0,3,5],d [17,19,33] 26 [0,6,7,4,5,1],d [17,21,33] 26 [0,6,7,4,5,2],d [17,25,33] 26 [0,6,7,4,5,3],d [17,19,48] 26 [4,6,7,0,5,1],d [17,21,48] 26 [4,6,7,0,5,2],d [17,25,48] 26 [4,6,7,0,5,3],d [3,18,22] 26 [1,6,7,4,0,2],d [3,18,26] 26 [1,6,7,4,0,3],d [3,18,50] 26 [1,6,7,4,0,5],d [6,18,19] 26 [1,6,7,4,2,0],d [6,18,26] 26 [1,6,7,4,2,3],d [6,18,50] 26 [1,6,7,4,2,5],d [10,18,19] 26 [1,6,7,4,3,0],d [10,18,22] 26 [1,6,7,4,3,2],d [10,18,50] 26 [1,6,7,4,3,5],d [17,18,22] 26 [4,6,7,1,0,2],d [17,18,26] 26 [4,6,7,1,0,3],d [17,18,50] 26 [4,6,7,1,0,5]]
-private def r27_k2_fc3 : List FCutCert := [d [18,19,20] 26 [4,6,7,1,2,0],d [18,20,26] 26 [4,6,7,1,2,3],d [18,20,50] 26 [4,6,7,1,2,5],d [18,19,24] 26 [4,6,7,1,3,0],d [18,22,24] 26 [4,6,7,1,3,2],d [18,24,50] 26 [4,6,7,1,3,5],d [18,19,34] 26 [1,6,7,4,5,0],d [18,22,34] 26 [1,6,7,4,5,2],d [18,26,34] 26 [1,6,7,4,5,3],d [18,19,48] 26 [4,6,7,1,5,0],d [18,22,48] 26 [4,6,7,1,5,2],d [18,26,48] 26 [4,6,7,1,5,3],d [5,20,22] 26 [2,6,7,4,0,1],d [5,20,28] 26 [2,6,7,4,0,3],d [5,20,52] 26 [2,6,7,4,0,5],d [6,20,21] 26 [2,6,7,4,1,0],d [6,20,28] 26 [2,6,7,4,1,3],d [6,20,52] 26 [2,6,7,4,1,5],d [12,20,21] 26 [2,6,7,4,3,0],d [12,20,22] 26 [2,6,7,4,3,1],d [12,20,52] 26 [2,6,7,4,3,5],d [17,20,22] 26 [4,6,7,2,0,1],d [17,20,28] 26 [4,6,7,2,0,3],d [17,20,52] 26 [4,6,7,2,0,5],d [18,20,21] 26 [4,6,7,2,1,0],d [18,20,28] 26 [4,6,7,2,1,3],d [18,20,52] 26 [4,6,7,2,1,5],d [20,21,24] 26 [4,6,7,2,3,0],d [20,22,24] 26 [4,6,7,2,3,1],d [20,24,52] 26 [4,6,7,2,3,5],d [20,21,36] 26 [2,6,7,4,5,0],d [20,22,36] 26 [2,6,7,4,5,1],d [20,28,36] 26 [2,6,7,4,5,3],d [20,21,48] 26 [4,6,7,2,5,0],d [20,22,48] 26 [4,6,7,2,5,1],d [20,28,48] 26 [4,6,7,2,5,3],d [9,24,26] 26 [3,6,7,4,0,1],d [9,24,28] 26 [3,6,7,4,0,2],d [9,24,56] 26 [3,6,7,4,0,5],d [10,24,25] 26 [3,6,7,4,1,0],d [10,24,28] 26 [3,6,7,4,1,2],d [10,24,56] 26 [3,6,7,4,1,5],d [12,24,25] 26 [3,6,7,4,2,0],d [12,24,26] 26 [3,6,7,4,2,1],d [12,24,56] 26 [3,6,7,4,2,5],d [17,24,26] 26 [4,6,7,3,0,1],d [17,24,28] 26 [4,6,7,3,0,2],d [17,24,56] 26 [4,6,7,3,0,5],d [18,24,25] 26 [4,6,7,3,1,0],d [18,24,28] 26 [4,6,7,3,1,2],d [18,24,56] 26 [4,6,7,3,1,5],d [20,24,25] 26 [4,6,7,3,2,0],d [20,24,26] 26 [4,6,7,3,2,1],d [20,24,56] 26 [4,6,7,3,2,5],d [24,25,40] 26 [3,6,7,4,5,0],d [24,26,40] 26 [3,6,7,4,5,1],d [24,28,40] 26 [3,6,7,4,5,2],d [24,25,48] 26 [4,6,7,3,5,0],d [24,26,48] 26 [4,6,7,3,5,1],d [24,28,48] 26 [4,6,7,3,5,2]]
-private def r27_k2_fc4 : List FCutCert := [d [3,33,37] 26 [0,6,7,5,1,2],d [3,33,41] 26 [0,6,7,5,1,3],d [3,33,49] 26 [0,6,7,5,1,4],d [5,33,35] 26 [0,6,7,5,2,1],d [5,33,41] 26 [0,6,7,5,2,3],d [5,33,49] 26 [0,6,7,5,2,4],d [9,33,35] 26 [0,6,7,5,3,1],d [9,33,37] 26 [0,6,7,5,3,2],d [9,33,49] 26 [0,6,7,5,3,4],d [17,33,35] 26 [0,6,7,5,4,1],d [17,33,37] 26 [0,6,7,5,4,2],d [17,33,41] 26 [0,6,7,5,4,3],d [33,34,37] 26 [5,6,7,0,1,2],d [33,34,41] 26 [5,6,7,0,1,3],d [33,34,49] 26 [5,6,7,0,1,4],d [33,35,36] 26 [5,6,7,0,2,1],d [33,36,41] 26 [5,6,7,0,2,3],d [33,36,49] 26 [5,6,7,0,2,4],d [33,35,40] 26 [5,6,7,0,3,1],d [33,37,40] 26 [5,6,7,0,3,2],d [33,40,49] 26 [5,6,7,0,3,4],d [33,35,48] 26 [5,6,7,0,4,1],d [33,37,48] 26 [5,6,7,0,4,2],d [33,41,48] 26 [5,6,7,0,4,3],d [3,34,38] 26 [1,6,7,5,0,2],d [3,34,42] 26 [1,6,7,5,0,3],d [3,34,50] 26 [1,6,7,5,0,4],d [6,34,35] 26 [1,6,7,5,2,0],d [6,34,42] 26 [1,6,7,5,2,3],d [6,34,50] 26 [1,6,7,5,2,4],d [10,34,35] 26 [1,6,7,5,3,0],d [10,34,38] 26 [1,6,7,5,3,2],d [10,34,50] 26 [1,6,7,5,3,4],d [18,34,35] 26 [1,6,7,5,4,0],d [18,34,38] 26 [1,6,7,5,4,2],d [18,34,42] 26 [1,6,7,5,4,3],d [33,34,38] 26 [5,6,7,1,0,2],d [33,34,42] 26 [5,6,7,1,0,3],d [33,34,50] 26 [5,6,7,1,0,4],d [34,35,36] 26 [5,6,7,1,2,0],d [34,36,42] 26 [5,6,7,1,2,3],d [34,36,50] 26 [5,6,7,1,2,4],d [34,35,40] 26 [5,6,7,1,3,0],d [34,38,40] 26 [5,6,7,1,3,2],d [34,40,50] 26 [5,6,7,1,3,4],d [34,35,48] 26 [5,6,7,1,4,0],d [34,38,48] 26 [5,6,7,1,4,2],d [34,42,48] 26 [5,6,7,1,4,3],d [5,36,38] 26 [2,6,7,5,0,1],d [5,36,44] 26 [2,6,7,5,0,3],d [5,36,52] 26 [2,6,7,5,0,4],d [6,36,37] 26 [2,6,7,5,1,0],d [6,36,44] 26 [2,6,7,5,1,3],d [6,36,52] 26 [2,6,7,5,1,4],d [12,36,37] 26 [2,6,7,5,3,0],d [12,36,38] 26 [2,6,7,5,3,1],d [12,36,52] 26 [2,6,7,5,3,4],d [20,36,37] 26 [2,6,7,5,4,0],d [20,36,38] 26 [2,6,7,5,4,1],d [20,36,44] 26 [2,6,7,5,4,3]]
-private def r27_k2_fc5 : List FCutCert := [d [33,36,38] 26 [5,6,7,2,0,1],d [33,36,44] 26 [5,6,7,2,0,3],d [33,36,52] 26 [5,6,7,2,0,4],d [34,36,37] 26 [5,6,7,2,1,0],d [34,36,44] 26 [5,6,7,2,1,3],d [34,36,52] 26 [5,6,7,2,1,4],d [36,37,40] 26 [5,6,7,2,3,0],d [36,38,40] 26 [5,6,7,2,3,1],d [36,40,52] 26 [5,6,7,2,3,4],d [36,37,48] 26 [5,6,7,2,4,0],d [36,38,48] 26 [5,6,7,2,4,1],d [36,44,48] 26 [5,6,7,2,4,3],d [9,40,42] 26 [3,6,7,5,0,1],d [9,40,44] 26 [3,6,7,5,0,2],d [9,40,56] 26 [3,6,7,5,0,4],d [10,40,41] 26 [3,6,7,5,1,0],d [10,40,44] 26 [3,6,7,5,1,2],d [10,40,56] 26 [3,6,7,5,1,4],d [12,40,41] 26 [3,6,7,5,2,0],d [12,40,42] 26 [3,6,7,5,2,1],d [12,40,56] 26 [3,6,7,5,2,4],d [24,40,41] 26 [3,6,7,5,4,0],d [24,40,42] 26 [3,6,7,5,4,1],d [24,40,44] 26 [3,6,7,5,4,2],d [33,40,42] 26 [5,6,7,3,0,1],d [33,40,44] 26 [5,6,7,3,0,2],d [33,40,56] 26 [5,6,7,3,0,4],d [34,40,41] 26 [5,6,7,3,1,0],d [34,40,44] 26 [5,6,7,3,1,2],d [34,40,56] 26 [5,6,7,3,1,4],d [36,40,41] 26 [5,6,7,3,2,0],d [36,40,42] 26 [5,6,7,3,2,1],d [36,40,56] 26 [5,6,7,3,2,4],d [40,41,48] 26 [5,6,7,3,4,0],d [40,42,48] 26 [5,6,7,3,4,1],d [40,44,48] 26 [5,6,7,3,4,2],d [17,48,56] 26 [4,6,7,5,0,3],d [18,48,52] 26 [4,6,7,5,1,2],d [20,48,49] 26 [4,6,7,5,2,0],d [20,48,50] 26 [4,6,7,5,2,1],d [20,48,56] 26 [4,6,7,5,2,3],d [24,48,49] 26 [4,6,7,5,3,0],d [24,48,52] 26 [4,6,7,5,3,2],d [33,48,50] 26 [5,6,7,4,0,1],d [33,48,52] 26 [5,6,7,4,0,2],d [33,48,56] 26 [5,6,7,4,0,3],d [34,48,49] 26 [5,6,7,4,1,0],d [34,48,56] 26 [5,6,7,4,1,3],d [36,48,49] 26 [5,6,7,4,2,0],d [36,48,50] 26 [5,6,7,4,2,1],d [40,48,49] 26 [5,6,7,4,3,0],d [40,48,50] 26 [5,6,7,4,3,1],d [40,48,52] 26 [5,6,7,4,3,2],t [3,5,9,17,33] 193 [] 12,t [9,10,12,24,40] 200 [] 12,t [17,18,20,24,48] 208 [] 12,t [33,34,36,40,48] 224 [] 12,v [3,5,6] 199 [],v [3,9,10] 203 [],v [3,17,18] 211 []]
-private def r27_k2_fc6 : List FCutCert := [v [3,33,34] 227 [],v [5,9,12] 205 [],v [5,17,20] 213 [],v [5,33,36] 229 [],v [6,10,12] 206 [],v [6,18,20] 214 [],v [6,34,36] 230 [],v [9,17,24] 217 [],v [9,33,40] 233 [],v [10,18,24] 218 [],v [10,34,40] 234 [],v [12,20,24] 220 [],v [12,36,40] 236 [],v [17,33,48] 241 [],v [18,34,48] 242 [],v [20,36,48] 244 [],v [24,40,48] 248 []]
-private def r27_k2_fc : List FCutCert := r27_k2_fc0 ++ r27_k2_fc1 ++ r27_k2_fc2 ++ r27_k2_fc3 ++ r27_k2_fc4 ++ r27_k2_fc5 ++ r27_k2_fc6
-private def r27_k2_t0 : BnbTree := br 33 (br 34 (br 36 (br 40 (br 48 (br 7 (br 11 (lf 2 [149390,18323,149397,149398,18330,149417,149418,149420,134285,4883,6682,138268,135843,6694,137521,1736704,1212417,1212418,688131,1212420,688133,688134,163847,1212424,688137,688138,163851,688140,1212432,688145,688146,688148,688152,1212448,688161,688162,688164,688168,688176,1228863]) (lf 2 [149387,675723,677771,2443,3339,136331,137355,137483,138251,133773,137742,4499,4502,4886,135833,3610,4892,136746,1736704,1212417,1212418,688131,1212420,688133,688134,163847,1212424,688137,688138,2801675,688140,1212432,688145,688146,688148,688152,1212448,688161,688162,688164,688168,688176,1228863])) (lf 1 [18311,282503,284551,2439,4743,6279,6407,6663,4491,2701,2830,3353,7196,5414,5673,819200,557057,557058,294915,557060,294917,294918,1359879,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,294946,294948,294952,294960,573503])) (lf 3 [280455,280467,18326,18329,18330,280476,280485,280486,280489,268299,268301,268302,268309,137238,137497,137754,268323,268330,268332,269361,6706,2654208,1867777,1867778,1081347,1867780,1081349,1081350,1867784,1081353,1081354,1081356,1867792,1081361,1081362,1081364,1081368,1867808,1081377,1081378,1081380,1081384,1753136,1884223])) (lf 1 [20359,20363,18318,18330,280488,7181,5139,5141,5142,3609,5155,5157,5158,6312,6440,6696,65869,65870,65871,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,294946,294948,1490984,573503])) (br 40 (lf 1 [20365,18318,18325,18326,280484,6663,7179,4627,4633,4634,4636,4643,5284,5412,6308,6436,65845,65846,65847,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,294946,1490980,294952,573503]) (lf 1 [20359,18317,20366,18329,280484,5131,4627,5141,4630,4634,4636,4643,136228,6308,6440,65842,65843,65844,65866,65867,65868,328015,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,294946,1753124,1359912,573503]))) (br 40 (br 36 (lf 1 [18311,20363,20365,18330,280482,6414,4371,4373,5398,4377,4380,4770,5282,5666,6690,7202,65821,65822,65882,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,1490978,294948,294952,573503]) (lf 1 [18311,20363,18329,18332,280482,4621,4366,4627,4373,4374,4378,135714,5282,6306,7204,65815,65816,65817,65839,65840,65841,327990,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,1753122,1359908,294952,573503])) (lf 1 [18311,20363,20366,18329,280482,5133,5139,4373,4374,4378,4380,4770,529442,6306,6690,6952,65818,65819,65820,65863,65864,65865,328011,328014,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,2277410,2146344,573503]))) (br 34 (br 36 (br 40 (lf 1 [18315,20366,18325,18329,280481,6407,4237,4243,4246,4250,4252,4897,5409,6689,7201,6316,65797,65798,65799,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,1490977,294946,294948,294952,573503]) (lf 1 [18311,20363,18329,280481,4237,5134,5139,5141,4246,4250,4252,4897,136225,6433,6689,65794,65795,65796,65860,65861,65862,328013,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,1884193,294946,294948,1359912,573503])) (lf 1 [18311,20363,18323,18329,280481,4237,4622,4245,4246,4250,4252,528929,5409,6433,7201,65791,65792,65793,65836,65837,65838,327986,327989,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,2408481,294946,1884196,573503])) (lf 1 [18311,20363,20365,18329,280481,4366,4243,4373,4246,4250,4252,921889,5665,6689,7201,65788,65789,65790,65812,65813,65814,327959,327962,327965,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,2670625,2801698,573503]))
-private def r27_k2_t1 : BnbTree := br 20 (br 24 (r27_k2_t0) (br 33 (br 34 (br 36 (br 40 (lf 1 [18311,22411,22413,280472,18346,3086,3091,3093,7190,4504,4760,4888,5272,5656,6424,6298,65773,65775,65878,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,1490968,557088,294945,294946,294948,294952,573503]) (lf 1 [18311,280472,280488,5131,3085,7182,3091,5141,3094,4504,6296,6424,6680,5157,5158,65770,65771,65772,65857,65858,65859,328056,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,2015256,557088,294945,294946,294948,1622056,573503])) (lf 1 [18317,280472,280484,4615,3083,4622,4627,3093,7702,4504,266776,4760,4888,5400,6168,4633,4634,5284,6436,7729,65775,65844,65847,196940,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,1359896,557088,294945,294946,1753124,573503])) (lf 1 [18318,280472,280482,4359,3083,3085,7443,4373,3094,266520,4504,4632,4760,4888,4377,4380,5282,5666,6306,6690,7460,65771,65820,65823,65883,65892,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,1359896,557088,163873,1884194,573503])) (lf 4 [18315,280461,1460120,1460129,397447,265227,4237,396302,3091,266387,396309,397462,1446040,4376,397720,397848,397976,398104,268568,397466,397468,398625,267809,6433,399905,400546,269476,7340,458989,196862,196868,459073,65862,328025,590180,3571712,2523137,2523138,1474563,2523140,1474565,1474566,2523144,1474569,1474570,1474572,2523152,1474577,1474578,1474580,6733848,2523168,7389217,2539583]))) (br 24 (br 33 (br 34 (br 36 (br 40 (lf 1 [22407,18315,280468,18342,18348,2573,6670,2579,3348,4500,5268,5396,6292,6420,7188,4758,6169,65749,65751,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,1359892,294936,557088,294945,294946,294948,294952,573503]) (lf 2 [149387,673684,673704,133639,138765,136206,136211,134292,660500,136340,136468,6292,137492,5141,6677,136214,136218,136227,136229,138790,6316,196823,65871,196948,65888,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,688138,688140,1212432,688145,688146,2670612,688152,1212448,688161,688162,688164,2670632,1228863])) (lf 1 [18315,280468,280484,2567,4621,2574,4627,3220,5268,6292,6420,7188,4634,4643,267300,5412,65746,65747,65748,65833,65834,459051,328055,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,2408468,294936,557088,294945,294946,2539556,573503])) (lf 1 [18318,280468,280482,4359,4363,2573,2579,3348,135444,4500,4756,5140,5268,5396,4373,4377,4380,5666,6306,7202,6952,65750,65817,65822,65841,65892,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,1359892,294936,557088,163873,1753122,573503])) (lf 4 [280455,18317,1460116,1460129,2567,397451,264717,395790,264723,4243,3220,1446036,266516,397716,5140,398484,398612,6420,269332,397462,266393,397466,397468,398113,398881,268577,7201,400034,400040,458962,327937,65795,65796,327942,459096,590180,3571712,2523137,2523138,1474563,2523140,1474565,1474566,2523144,1474569,1474570,1474572,2523152,1474577,1474578,6209556,1474584,2523168,7913505,2539583])) (lf 1 [18311,22411,280468,18338,18345,2573,2574,2579,1444884,4244,4372,4500,5652,4760,4888,5400,6296,135324,4380,6428,65743,65744,65745,327892,65767,65768,65769,327916,327919,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,3588116,3194904,557088,573503]))
-private def r27_k2_t2 : BnbTree := br 18 (br 20 (br 24 (br 33 (br 34 (br 36 (lf 2 [149388,675724,677772,137223,138251,133772,133900,4748,135948,5260,137228,137356,137484,137747,136729,137242,4771,5411,5417,196749,196750,196751,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,688138,3588108,1212432,688145,688146,688148,688152,1212448,688161,688162,688164,1228863]) (lf 1 [18316,282508,284556,4615,4491,2700,3340,266764,5260,5388,7180,4627,5654,4633,6308,6436,65674,65675,65676,65830,65831,65832,327991,328052,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,2670604,557072,294929,294930,294932,294936,557088,294945,294946,2146340,573503])) (lf 3 [280460,1068940,1070988,266503,266507,265356,265484,659724,267404,268428,268556,268812,268301,266515,266517,266518,266524,269346,6181,268334,327819,327959,327963,65823,196902,196927,328008,65892,2654208,1867777,1867778,1081347,1867780,1081349,1081350,1867784,1081353,1081354,5554188,1867792,1081361,1081362,1081364,1081368,1867808,950305,3719202,1884223])) (br 34 (lf 3 [280460,1068940,1070988,266375,266379,265356,265484,1052812,267532,268300,268556,266387,266389,266390,266396,269345,268454,268333,268845,65674,327819,196749,327935,65792,327939,196871,328005,65892,2654208,1867777,1867778,1081347,1867780,1081349,1081350,1867784,1081353,1081354,5423116,1867792,1081361,1081362,1081364,1081368,1867808,4374561,950306,1884223]) (lf 1 [18316,282508,284556,4231,4235,2700,4236,4364,7181,4243,4246,4249,4250,4380,266786,267298,268322,6691,65788,65789,65790,459028,459029,459030,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,835596,557072,294929,294930,294932,294936,557088,2408481,2932770,573503]))) (lf 1 [18316,282508,284556,2439,3083,2700,2828,1313804,4236,4876,6668,138380,135320,4504,4760,5272,6424,266524,6314,65671,65672,65673,327820,65758,65759,65760,327916,327919,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,3981324,557072,294929,294930,294932,3457048,557088,573503])) (lf 1 [18316,282508,284556,2567,2443,1444364,3212,3340,135436,5260,6412,7180,4372,4500,4756,5908,266396,4892,6314,65668,65669,65670,327823,65734,65735,65736,327892,327895,328051,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,4505612,557072,294929,294930,3719188,557088,573503])) (br 20 (br 24 (br 33 (br 34 (lf 2 [149388,675724,677772,133383,133387,395532,2700,3212,136332,136460,6156,137356,137484,7180,135570,135826,136210,136722,137746,4883,7189,5145,135710,196747,65676,196749,65679,65725,196798,196799,65831,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,688138,3981324,1212432,688145,2146322,688148,688152,1212448,688161,688162,1228863]) (lf 2 [149388,675724,677772,133383,133387,919820,135436,4748,137356,6668,3597,5645,6674,138258,135445,135449,5660,659742,660002,4770,660514,136354,196794,196795,196796,196881,983314,983315,721270,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,688138,2801676,1212432,688145,5029906,688148,688152,1212448,688161,6602786,1228863])) (lf 4 [411532,1462156,1464204,395527,133387,135307,919820,395916,921740,397580,399372,399500,399628,134290,1446034,397842,397970,136210,398482,136466,398866,397462,135321,397466,397468,137246,138270,398113,136481,399905,138273,399780,399784,399405,327819,458893,65678,458938,65797,327953,65892,3571712,2523137,2523138,1474563,2523140,1474565,1474566,2523144,1474569,1474570,7782412,2523152,1474577,5554194,1474580,1474584,2523168,4898849,2539583])) (lf 0 [3090,65759,49164,49170,180248])) (lf 0 [2578,65735,49164,49170,180244]))
-private def r27_k2_t3 : BnbTree := br 12 (br 18 (br 20 (br 24 (br 33 (br 34 (br 36 (br 40 (lf 1 [18311,22411,22414,280465,18339,2189,2833,3345,4753,4881,5265,5393,5649,6417,6300,7220,65701,65702,65703,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,1490961,294930,294932,294936,557088,294945,294946,294948,294952,573503]) (lf 1 [18318,280465,280488,2183,2187,5133,3601,4753,136209,5649,6417,5139,5141,5142,5146,7331,5158,6696,5417,65703,65872,65886,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,1228817,294930,294932,294936,557088,294945,294946,294948,1228840,573503])) (lf 1 [18317,280465,280484,6791,2187,4622,3601,266769,4881,5137,5393,5649,6417,4627,4630,4633,4634,4643,5284,7204,6824,65702,65844,65845,65884,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,1359889,294930,294932,294936,557088,294945,294946,1753124,573503])) (lf 3 [280455,1066897,1066914,266507,264333,266510,264977,265489,659729,266769,267025,267281,267537,267665,267793,266517,266521,266524,266914,267426,268834,269346,268708,327845,65817,196890,196892,65821,328026,196964,2654208,1867777,1867778,1081347,1867780,1081349,1081350,1867784,1081353,1081354,1081356,1867792,4636689,1081362,1081364,1081368,1867808,819233,5685282,1884223])) (lf 1 [18318,280465,280481,4231,2187,6285,2833,3601,4881,6417,6673,7185,4250,266529,266785,267297,5409,5665,65698,65699,65700,459001,459002,459003,328053,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,3194897,294930,294932,294936,557088,3981345,573503])) (lf 1 [18311,22414,280465,18339,18340,2187,2189,2833,1575953,4753,4881,5265,5393,6417,4376,5656,135449,135705,6681,65695,65696,65697,327844,65761,65762,65763,327914,327917,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,3850257,294930,294932,3063832,557088,573503])) (lf 1 [18315,22414,280465,18339,18344,2183,2189,1706513,3345,4369,4753,4881,5137,5393,5649,5140,5268,6420,135445,7189,65692,65693,65694,327843,65737,65738,65739,327887,327890,327893,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,4112401,294930,3719188,557088,573503])) (lf 1 [18315,22413,280465,18340,18344,2183,2318,1837329,3601,4497,4625,4881,5137,5393,5649,7441,4626,4754,5138,5266,7186,6675,65689,65690,65691,327842,65713,65714,65715,327860,327863,327866,327869,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,4243473,4636690,557088,573503])) (br 18 (br 20 (br 24 (br 33 (br 34 (lf 2 [149388,675724,677772,133255,133259,919692,133900,135820,6156,137484,7180,136718,135569,135697,135953,136337,136465,137747,137370,660509,196746,196748,196774,196775,65872,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,688138,3588108,1212432,2670609,688146,688148,688152,1212448,688161,688162,1228863]) (lf 1 [18316,282508,284556,4359,2187,2188,2828,135436,4748,137228,6412,6285,397585,4625,4881,5137,5393,5649,7697,2707,4377,4378,4380,5282,6690,137636,6568,7214,65678,65821,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,1622028,557072,1097745,294930,294932,294936,557088,294945,1228834,573503])) (lf 2 [149388,675724,677772,133255,133259,919692,135308,4876,137484,6668,3598,5646,6673,138257,135318,135322,5660,659613,659745,660001,4897,660513,136481,196770,196771,196772,983289,983290,983291,721269,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,688138,2801676,1212432,5816337,688146,688148,688152,1212448,8175649,1228863])) (lf 0 [3089,65758,49164,49169,180248])) (lf 0 [2577,65734,49164,49169,180244])) (lf 1 [18316,282508,284556,2183,2187,395404,133388,4622,266385,4497,5137,5393,264722,265234,266514,4882,5138,5266,5650,268306,7196,135709,4765,6686,65677,65689,65690,458907,458929,458930,852147,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,1359884,557072,3850257,4636690,557088,573503]))
-private def r27_k2_t4 : BnbTree := br 20 (br 17 (br 24 (br 33 (br 34 (br 36 (lf 2 [149386,675722,677770,133511,134282,134666,4490,135946,5258,137226,137354,137738,137229,5269,6421,136470,6435,138277,137260,196725,196726,196727,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,3588106,688140,1212432,688145,688146,688148,688152,1212448,688161,688162,688164,1228863]) (lf 1 [18314,282506,284554,4615,2442,3594,266762,5258,6154,4621,5653,4758,4633,4506,6308,6436,7204,6698,137262,65653,65654,65843,819200,557057,557058,294915,557060,294917,294918,557064,294921,1622026,294924,557072,294929,294930,294932,294936,557088,294945,294946,835620,573503])) (lf 1 [18314,282506,284554,4359,2442,3594,659722,5258,5642,7178,4749,4373,5398,4377,6306,6690,65650,65651,65652,65806,65807,65808,327960,327967,328050,819200,557057,557058,294915,557060,294917,294918,557064,294921,3063818,294924,557072,294929,294930,294932,294936,557088,294945,2932770,573503])) (br 34 (lf 3 [280458,1068938,1070986,266375,265354,265738,659594,4874,136714,268298,268426,268810,135309,6157,6158,266899,266389,266390,266394,5665,268577,269345,268331,327797,196726,327935,327936,196908,328004,65892,2654208,1867777,1867778,1081347,1867780,1081349,1081350,1867784,1081353,5292042,1081356,1867792,1081361,1081362,1081364,1081368,1867808,3850273,950306,1884223]) (lf 0 [4385,65806,49162,49185,180258]))) (lf 1 [18314,282506,284554,2695,2442,2826,1182730,135306,4618,6282,6410,6666,3085,4504,4632,4760,5272,5528,4634,5658,4897,65647,65648,65649,327796,65755,65756,65757,327915,327918,819200,557057,557058,294915,557060,294917,294918,557064,294921,3981322,294924,557072,294929,294930,294932,3194904,557088,573503])) (br 24 (br 33 (br 34 (lf 1 [18314,282506,284554,2183,133258,2826,4618,5258,6154,6282,6666,4621,6158,3601,4497,4625,4881,5393,5649,7185,6421,4761,5147,65653,65655,65701,819200,557057,557058,294915,557060,294917,294918,557064,294921,1753098,294924,557072,966673,294930,294932,294936,557088,294945,294946,573503]) (lf 1 [18314,282506,284554,2183,395402,3594,659722,5642,7178,2189,266513,4373,5398,6297,266523,5282,6565,6707,65650,65651,65652,65806,65807,65808,327960,327967,328050,819200,557057,557058,294915,557060,294917,294918,557064,294921,3325962,294924,557072,704529,294930,294932,294936,557088,294945,3325986,573503])) (lf 2 [149386,675722,677770,133255,919690,135306,5642,137738,7178,133261,3342,5390,5649,137489,7185,135318,5402,659611,135324,659745,660001,135969,660513,196770,196771,196772,983289,983290,983291,721269,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,2801674,688140,1212432,5947409,688146,688148,688152,1212448,8044577,1228863])) (lf 0 [3089,65755,49162,49169,180248]))) (br 17 (br 24 (br 40 (br 33 (lf 2 [149386,675722,677770,133639,657930,134282,135562,135690,137226,137354,133645,137747,135828,136340,136468,136724,137492,138261,135710,135966,196722,196723,196724,65748,196822,65751,65911,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,688137,3850250,688140,1212432,688145,688146,2408468,688152,1212448,688161,688168,1228863]) (lf 1 [18314,282506,284554,4231,133642,266378,4618,6154,6282,6666,3339,4237,2579,266388,4500,4884,5268,5396,7188,4246,4249,4252,4638,6433,6818,137259,6828,65651,65746,65788,819200,557057,557058,294915,557060,294917,294918,557064,294921,1753098,294924,557072,294929,294930,1097748,294936,557088,1228833,294952,573503])) (lf 1 [18314,282506,284554,2567,2442,395786,4490,4874,922634,6282,6410,7693,267284,3605,6678,7705,267294,5157,65653,65654,65655,65851,65852,65853,328004,328011,328014,328050,819200,557057,557058,294915,557060,294917,294918,557064,294921,3850250,294924,557072,294929,294930,573460,294936,557088,3850280,573503])) (lf 0 [3092,65756,49162,49172,180248])) (lf 1 [18314,282506,284554,2183,264330,395786,5258,2189,4366,266385,4753,5393,5649,6417,265236,266772,5140,268308,5146,4507,7195,135454,4894,65653,65692,65693,458910,65737,458954,852171,819200,557057,557058,294915,557060,294917,294918,557064,294921,1622026,294924,557072,3457041,294930,3719188,557088,573503]))
-private def r27_k2_t5 : BnbTree := br 20 (br 34 (br 36 (br 48 (lf 8 [935817,3035017,3037065,920327,919945,264841,527881,922249,922889,661641,923913,924169,138249,137355,662541,527630,267790,529557,266649,529945,267418,267036,529187,196686,196689,196695,196701,2818402,7241728,5144577,5144578,3047427,5144580,3047429,3047430,5144584,15384585,5144592,3047441,3047442,3047444,5144608,3047457,3047458,3047460,3047472,5161023]) (lf 4 [411529,1462153,1464201,399367,395913,396553,398601,398857,1447945,399625,399881,399370,399371,400524,399373,399374,400531,399382,399388,399395,399397,400422,65615,65619,327769,327775,196949,196958,852322,3571712,2523137,2523138,1474563,2523140,1474565,1474566,2523144,8699913,2523152,1474577,1474578,1474580,2523168,1474593,1474594,1474596,5161008,2539583])) (br 10 (br 12 (lf 2 [149385,675721,677769,135687,133513,133769,135561,659977,137481,137737,138249,135694,135702,136473,135706,135708,137380,399405,196695,196696,65625,196914,196918,196921,65866,65890,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,4374537,557066,557068,1212432,688145,688146,688148,1212448,688161,688162,2146340,1228863]) (lf 0 [4620,65664,49161,180236,49188])) (lf 1 [18313,282505,284553,4615,1312009,2441,2697,4489,4617,2826,4618,6666,137227,7179,4636,6308,6437,6182,65614,65615,65616,65638,65639,65640,327785,327791,327797,819200,557057,557058,294915,557060,294917,294918,557064,3194889,3325962,557072,294929,294930,294932,557088,294945,294946,180260,573503]))) (br 36 (br 10 (br 12 (lf 2 [149385,675721,677769,135431,133513,528649,136713,137481,137737,138249,134157,135438,135445,135446,4760,4888,4377,135450,135452,137378,6181,268331,196695,65631,65819,196893,196920,196935,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,3588105,688138,688140,1212432,688145,688146,688148,1212448,688161,2408482,688164,1228863]) (lf 1 [18313,282505,284553,4359,919049,2441,2697,4361,4745,2828,4364,6668,137229,7181,4378,6435,6182,6314,65617,65618,65619,65662,65663,65664,327815,327821,819200,557057,557058,294915,557060,294917,294918,557064,2801673,294922,2539532,557072,294929,294930,294932,557088,294945,49186,294948,573503])) (lf 0 [4362,65640,49161,180234,49186])) (lf 1 [18313,282505,284553,4359,3337,4361,4617,6281,266506,266764,2701,4366,4371,4374,4376,4632,4377,4380,267300,268324,7206,65623,65815,459032,65817,65839,852272,459057,819200,557057,557058,294915,557060,294917,294918,557064,1097737,557072,294929,294930,294932,557088,294945,3325986,3325988,573503]))) (br 34 (br 10 (br 24 (br 12 (lf 2 [149385,675721,677769,137735,657929,134409,4617,4745,136457,137481,138249,133646,133651,135572,135956,136340,136724,137364,397853,196701,196702,196703,196821,196822,196823,65833,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,3850249,688138,688140,1212432,688145,688146,2670612,688152,1212448,688161,688162,1228863]) (lf 0 [2572,65663,49161,180236,49172])) (lf 0 [3092,65753,49161,49172,180248])) (lf 1 [18313,282505,284553,2567,918793,2441,264713,5641,6153,395786,6154,4500,6292,7188,6678,4764,135709,4638,4894,6430,65614,65615,65616,65638,65639,65640,327785,327791,327797,65749,819200,557057,557058,294915,557060,294917,294918,557064,3063817,3194890,557072,294929,294930,1097748,557088,294945,294946,573503])) (lf 1 [18313,282505,284553,2567,133641,3337,135433,4617,6153,6409,6665,2570,6924,4366,2579,135444,4500,5268,5396,5652,6292,4373,4375,4377,4380,6173,4770,7202,6187,65623,65630,65747,65834,196962,819200,557057,557058,294915,557060,294917,294918,557064,2146313,557072,294929,294930,1359892,557088,294945,966690,573503]))
-private def r27_k2_t6 : BnbTree := br 9 (br 10 (br 17 (br 12 (br 18 (r27_k2_t1) (br 20 (br 24 (br 33 (br 34 (br 36 (br 40 (lf 1 [18317,22414,280466,18342,18346,6407,2315,2706,3602,4754,5266,5650,6290,6674,7186,6169,4506,65725,65726,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,1359890,294932,294936,557088,294945,294946,294948,294952,573503]) (lf 1 [18315,280466,280488,2311,5133,5134,3218,3602,4754,4882,136210,5266,5650,5139,7189,5142,7459,6312,6696,65727,65870,65887,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,1228818,294932,294936,557088,294945,294946,294948,1228840,573503])) (lf 1 [18318,280466,280484,2311,2315,4621,3602,266770,4754,5138,5266,5650,4627,6933,4633,4634,4643,5412,6308,7204,6952,65726,65843,65873,65885,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,1490962,294932,294936,557088,294945,294946,1622052,573503])) (lf 1 [18317,280466,280482,2311,2315,4366,3602,4754,5650,6290,6674,7186,4373,4377,266786,267298,5282,65722,65723,65724,65809,459026,459027,328054,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,2932754,294932,294936,557088,294945,3194914,573503])) (lf 4 [18311,280459,1460114,1460129,268679,2315,397453,395534,395922,265362,1446034,397842,397970,267282,398482,398866,7186,397462,4249,397466,397468,398113,398625,399905,269345,6564,399784,327866,65725,459006,196863,196869,459095,590180,3571712,2523137,2523138,1474563,2523140,1474565,1474566,2523144,1474569,1474570,1474572,2523152,1474577,6209554,1474580,1474584,2523168,7913505,2539583])) (lf 1 [18311,22411,280466,18339,18340,3085,2318,2706,1575954,4242,4754,4882,5266,5394,4248,5656,4250,135706,6298,6682,65719,65720,65721,327868,65764,65765,65766,327915,327918,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,3719186,294932,3194904,557088,573503])) (lf 1 [18311,22411,280466,18339,18348,2573,2318,1837586,3218,4242,4754,4882,5138,5266,5140,5396,6292,135318,5142,7190,65716,65717,65718,327867,65740,65741,65742,327888,327891,327894,819200,557057,557058,294915,557060,294917,294918,557064,294921,294922,294924,557072,294929,3981330,3981332,557088,573503]))) (r27_k2_t2)) (r27_k2_t3)) (br 18 (br 12 (r27_k2_t4) (lf 1 [18314,282506,284554,2183,1967626,2186,2826,135306,4874,6154,6282,2700,5260,6156,6412,6158,7182,6673,4243,5529,4771,65641,65642,65643,327795,65665,65666,65667,327813,327816,327819,327822,819200,557057,557058,294915,557060,294917,294918,557064,294921,4636682,4505612,557072,294930,557088,573503])) (lf 1 [18314,282506,284554,2311,2230538,3210,3594,4234,4618,6282,137610,6666,7178,2701,135314,4498,4754,4882,5650,4634,5284,327786,65644,65645,65646,327799,65710,65711,65712,327858,327861,327868,327871,328049,819200,557057,557058,294915,557060,294917,294918,557064,294921,5947402,557072,5554194,557088,573503]))) (br 17 (br 33 (br 18 (r27_k2_t5) (br 20 (br 34 (br 10 (br 12 (br 24 (lf 1 [18313,282505,284553,2311,133385,2697,4617,5385,6281,6409,6665,7181,2318,4498,4754,4882,5138,5266,5650,4633,4634,5147,6172,65629,65725,65726,819200,557057,557058,294915,557060,294917,294918,557064,1622025,294922,294924,557072,294929,1097746,294932,294936,557088,294945,294946,573503]) (lf 0 [3090,65752,49161,49170,180248])) (lf 1 [18313,282505,284553,2311,1050121,264457,2697,6409,395532,4876,7181,6674,4758,5402,4507,6299,268318,65617,65618,65619,65662,65663,65664,327815,327818,327821,819200,557057,557058,294915,557060,294917,294918,557064,3063817,294922,3325964,557072,294929,704530,294932,557088,294945,294946,573503])) (lf 0 [2314,65639,49161,180234,49170])) (lf 2 [149385,675721,677769,133383,919817,3593,135433,7177,659722,395532,3213,5261,133390,658450,137362,137746,7186,135445,5273,659739,4380,397598,660002,135842,660514,136738,196689,196794,196795,983228,196881,983314,1769747,721270,1736704,1212417,1212418,688131,1212420,688133,688134,1212424,2801673,1212432,688145,8175634,688148,1212448,688161,9486370,1228863])) (lf 1 [18313,282505,284553,2311,264457,133641,5385,264458,264716,7181,2318,266514,4498,4754,4882,5138,265236,266772,5268,268308,5145,5147,6299,5661,65716,458933,458934,65740,852173,852174,819200,557057,557058,294915,557060,294917,294918,557064,1228809,557072,294929,4636690,4636692,557088,294945,573503]))) (lf 1 [18313,282505,284553,6663,2569,3337,2363529,5385,5641,6409,137865,7177,2318,136338,4243,135316,4245,4246,4252,4897,327760,327763,327769,65626,65627,65628,65782,65783,65784,327933,327936,327943,328048,819200,557057,557058,294915,557060,294917,294918,557064,6340617,557072,294929,557088,5292065,573503])) (lf 1 [18313,282505,284553,2183,2754697,3337,3593,4361,4617,6409,6665,7177,2830,4369,4753,4881,5393,5649,4377,4633,4643,327759,327762,65620,65621,65622,327775,65686,65687,65688,327834,327837,327844,327847,328047,819200,557057,557058,294915,557060,294917,294918,557064,6602761,557072,5947409,557088,573503]))
-private def r27_k2_t7 : BnbTree := br 17 (br 18 (br 10 (br 12 (br 20 (br 33 (br 34 (lf 2 [149382,675718,677766,133510,134662,135814,136454,137350,137734,138246,5259,6411,137229,135957,136729,137242,137251,6441,196677,196678,196679,1736704,1212417,1212418,688131,1212420,688133,3588102,1212424,688137,688138,688140,1212432,688145,688146,688148,688152,1212448,688161,688162,688168,1228863]) (lf 1 [18310,282502,284550,3334,266502,4742,5638,6278,6662,7174,4363,5261,4883,4373,4377,4380,65602,65603,65604,65803,65804,65805,327966,328046,819200,557057,557058,294915,557060,294917,2801670,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,2015266,294952,573503])) (lf 3 [280454,1068934,1070982,264838,265478,1052806,267526,268294,269318,266379,268429,266387,266390,266393,266396,267809,268833,268327,268583,327747,327749,327932,65789,327935,196871,65812,196908,65892,2654208,1867777,1867778,1081347,1867780,1081349,5423110,1867784,1081353,1081354,1081356,1867792,1081361,1081362,1081364,1081368,1867808,4374561,950312,1884223])) (lf 2 [149382,675718,677766,133510,2230790,134406,135302,136710,137350,137478,138246,3211,4235,133645,135572,135828,136340,136468,135318,4249,196671,196672,196673,720964,196803,196804,196805,721107,721110,1736704,1212417,1212418,688131,1212420,688133,7520262,1212424,688137,688138,688140,1212432,688145,688146,5947412,688152,1212448,688168,1228863])) (lf 1 [18310,282502,284550,1312262,2438,3334,4486,5382,6662,4235,3212,4748,7180,268302,4245,6433,6313,65593,65594,65595,327747,65659,65660,65661,327813,327819,819200,557057,557058,294915,557060,294917,3719174,557064,294921,294922,2932748,557072,294929,294930,294936,557088,294952,573503])) (lf 1 [18310,282502,284550,1049862,2694,3590,4230,5638,6150,6278,7174,2442,4490,6410,4237,6158,4761,6689,6185,65590,65591,65592,327744,327750,65635,65636,65637,327795,328044,819200,557057,557058,294915,557060,294917,4505606,557064,294921,2670602,557072,294929,294930,294936,557088,294952,573503])) (lf 2 [149382,675718,677766,3803398,133766,134662,135302,136710,137350,137734,138246,133387,3213,4237,135570,135826,136338,136466,135318,4249,720954,196668,196669,196670,720967,196779,196780,196781,721071,721083,721086,721261,1736704,1212417,1212418,688131,1212420,688133,10665990,1212424,688137,1212432,688145,9093138,688152,1212448,688168,1228863])) (br 10 (br 12 (br 18 (br 20 (br 33 (lf 2 [149382,675718,677766,657542,134406,135814,137350,137478,138246,133259,133261,135438,135441,136337,136465,136721,137745,135575,137239,4377,4633,135964,196677,196679,196773,196774,65902,1736704,1212417,1212418,688131,1212420,688133,3719174,1212424,688137,688138,688140,1212432,2277393,688146,688148,688152,1212448,688161,688168,1228863]) (lf 2 [149382,675718,677766,919686,3334,135302,5382,6662,138246,133259,133261,2830,4878,136721,137489,6673,4886,659607,4250,135324,659745,660001,5409,196770,196771,196772,983289,983290,196859,721269,1736704,1212417,1212418,688131,1212420,688133,2932742,1212424,688137,688138,688140,1212432,5292049,688146,688148,688152,1212448,6209569,688168,1228863])) (lf 0 [2577,65731,49158,49169,180244])) (lf 0 [2321,65707,49158,49169,180242])) (lf 1 [18310,282502,284550,1312262,264326,3334,4230,5382,6278,2187,395404,5260,4497,6673,7187,4247,6423,6169,4765,137245,65593,65594,65595,327741,327747,65659,65660,65661,327813,327819,65699,819200,557057,557058,294915,557060,294917,4374534,557064,294921,294922,3194892,557072,966673,294936,557088,294952,573503])) (lf 1 [18310,282502,284550,1312006,133254,3590,6150,6278,7174,395402,4490,2189,5265,6417,6673,4759,5657,266395,65590,65591,65592,327744,327750,65635,65636,65637,327789,327795,65701,65702,328044,819200,557057,557058,294915,557060,294917,4636678,557064,294921,3588106,557072,1097745,294936,557088,294952,573503]))
-private def r27_k2_t8 : BnbTree := br 24 (br 9 (r27_k2_t7) (br 20 (br 10 (br 12 (br 17 (br 18 (br 33 (br 34 (br 36 (lf 2 [149382,675718,677766,2694,134662,135558,136710,137350,137478,138246,2823,6151,133513,135817,5385,268297,137737,5259,7307,134285,137230,4885,5398,4890,5274,1736704,1212417,1212418,688131,1212420,688133,2670598,1212424,442377,688138,688140,1212432,688145,688146,688148,688152,1212448,688161,688162,688164,688168,1228863]) (lf 1 [18310,282502,284550,2438,3590,4486,135686,5382,6278,6406,3337,135689,5259,4629,4633,7204,65605,65606,65607,65827,65828,65829,327990,819200,557057,557058,294915,557060,294917,2277382,557064,294922,294924,557072,294929,294930,294932,294936,557088,294945,294946,1622052,294952,573503])) (lf 1 [18310,282502,284550,2438,135430,4742,5638,6662,3337,135433,5261,4373,4377,4380,6306,7202,65602,65603,65604,65803,65804,65805,327966,328046,819200,557057,557058,294915,557060,294917,2408454,557064,294922,294924,557072,294929,294930,294932,294936,557088,294945,2277410,294952,573503])) (lf 1 [18310,282502,284550,3334,4230,7174,2823,2441,2697,921737,5385,5641,4878,4252,6433,6689,65626,65627,65628,65782,65783,65784,327933,327936,327943,819200,557057,557058,294915,557060,294917,835590,557064,1884169,294922,294924,557072,294929,294930,294932,294936,557088,3063841,294952,573503])) (lf 1 [18310,282502,284550,919814,2694,3590,4742,5382,6278,6662,264457,4489,7177,3213,4242,5266,5650,135323,65596,65597,65598,327751,65707,65708,65709,327867,327870,819200,557057,557058,294915,557060,294917,3457030,557064,180233,294922,294924,557072,294929,2932754,294932,294936,557088,294952,573503])) (lf 1 [18310,282502,284550,264326,4742,6406,7174,1050761,3337,3593,4361,4617,6665,2830,4497,4881,5393,5649,135703,4377,65602,65620,65621,65622,65686,65687,65688,327834,327844,327847,819200,557057,557058,294915,557060,294917,1359878,557064,2146313,294922,294924,557072,3588113,294932,294936,557088,294952,573503])) (lf 0 [1545,65659,49158,49161,180236])) (lf 0 [1289,65635,49158,49161,180234])) (lf 1 [18310,282502,284550,2438,2230790,3334,4742,5382,6406,7174,395785,4489,6281,3211,5261,5654,266397,327735,65599,65600,65601,327748,65731,65732,65733,327879,327881,327891,327894,328045,819200,557057,557058,294915,557060,294917,5554182,557064,311305,557072,5160980,294936,557088,294952,573503]))) (br 10 (br 9 (br 12 (br 34 (br 17 (br 20 (br 18 (lf 1 [18310,282502,284550,2438,134150,4230,5638,6278,6406,7174,3083,5261,3093,4248,4504,4760,4888,5400,6680,4252,6174,65605,65606,65607,65773,65774,819200,557057,557058,294915,557060,294917,1884166,557064,294921,294922,294924,557072,294929,294930,294932,1097752,557088,294946,294952,573503]) (lf 0 [3090,65708,49158,180242,49176])) (lf 0 [3092,65732,49158,180244,49176])) (lf 1 [18310,282502,284550,133254,3078,6663,2187,2189,266385,4497,4625,4881,5265,5393,5649,265234,265236,4759,268312,6424,4633,65606,65695,65696,458913,458977,458978,458979,819200,557057,557058,294915,557060,294917,966662,557064,294921,294922,294924,557072,3588113,3325976,557088,294946,294952,573503])) (lf 1 [18310,282502,284550,2438,396294,1577222,5638,6662,4363,3085,4369,135953,4373,266520,4760,3353,7196,266526,7465,7473,327745,65602,65603,65604,65803,65804,65805,327954,327956,327966,328046,819200,557057,557058,294915,557060,294917,4636678,557064,294921,294922,294924,557072,704536,557088,4767778,294952,573503])) (lf 0 [3084,65660,49158,180236,49176])) (lf 2 [149382,675718,677766,789510,5638,137350,137478,133895,133513,133769,3804169,135689,136457,137737,4878,4376,135576,135704,135832,4888,4633,5657,528670,65606,196695,196696,196697,720988,196824,196825,196826,721118,721124,721127,721133,721263,1736704,1212417,1212418,688131,1212420,688133,2670598,1212424,7520265,688138,1212432,10534936,1212448,688168,1228863])) (lf 0 [3082,65636,49158,180234,49176]))
-private def r27_k2_t9 : BnbTree := br 24 (br 9 (br 17 (br 10 (br 18 (br 20 (br 33 (br 34 (lf 2 [149379,675715,677763,133763,134275,135683,136451,137347,137731,138243,137223,137227,134669,135694,136339,135574,135962,137508,5669,6181,6188,1736704,1212417,1212418,2801667,1212420,688133,688134,1212424,688137,688138,688140,1212432,688145,688146,688148,688152,1212448,688161,688162,688168,1228863]) (lf 1 [18307,282499,284547,2691,3203,528643,4739,5251,6275,6659,7171,5645,4366,4374,4378,4380,65557,65558,65559,65800,65801,65802,327959,327965,819200,557057,557058,2801667,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,294945,2277410,294952,573503])) (lf 1 [18307,282499,284547,2691,3331,528515,4867,5379,6403,7171,4237,5646,4246,4249,4252,6689,65554,65555,65556,65776,65777,65778,327935,327941,328040,819200,557057,557058,3063811,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,2801697,294952,573503])) (br 34 (lf 2 [149379,675715,677763,395779,134275,4739,4867,136451,137347,137731,138243,137227,133645,135694,134420,135316,135572,4884,136340,136724,6420,137239,4764,196626,196628,196818,196819,65751,65875,1736704,1212417,1212418,3588099,1212420,688133,688134,1212424,688137,688138,688140,1212432,688145,688146,2277396,688152,1212448,688162,688168,1228863]) (lf 1 [18307,282499,284547,395779,3203,528643,4739,5251,6275,2573,2574,266516,6677,266519,4378,4380,6956,7222,65557,65558,65559,65800,65801,65802,327959,327965,328040,819200,557057,557058,3325955,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,704532,294936,557088,3194914,294952,573503]))) (lf 2 [149379,675715,677763,3016963,133763,134275,135683,137347,137731,138243,3597,4621,133390,135826,135954,136338,136466,136722,135699,4636,196623,196624,196625,720916,196776,196777,196778,721076,721082,721085,1736704,1212417,1212418,8044547,1212420,688133,688134,1212424,688137,688138,688140,1212432,688145,7782418,688152,1212448,688168,1228863])) (lf 1 [18307,282499,284547,1312003,2563,3203,4611,5251,6403,6659,2570,4618,7178,268299,3597,4756,4885,4630,6316,65545,65546,65547,327699,65632,65633,65634,327788,327794,819200,557057,557058,3850243,557060,294917,294918,557064,294921,2932746,294924,557072,294929,294936,557088,294952,573503])) (lf 2 [149379,675715,677763,3803267,133891,134403,135683,137475,137731,138243,133261,3598,4622,135825,135953,136337,136465,136721,135699,4636,720906,196620,196621,196622,720919,196752,196753,196754,721052,721058,721061,721255,1736704,1212417,1212418,10403843,1212420,688133,688134,1212424,688137,688140,1212432,9355281,688152,1212448,688168,1228863])) (lf 1 [18307,282499,284547,1705091,2563,3331,4739,5379,6403,6659,2697,135689,7177,268299,4622,4884,5780,3606,6316,65542,65543,65544,327696,327702,65608,65609,65610,327764,327770,328038,819200,557057,557058,5029891,557060,294917,294918,557064,3850249,294924,557072,294936,557088,294952,573503])) (br 9 (br 10 (br 20 (br 33 (br 17 (br 18 (lf 1 [18307,282499,284547,2691,134147,4611,5379,6403,6659,7171,6151,3085,5646,3094,4376,4504,4632,4760,4888,6296,4633,5275,65558,65559,65774,65775,819200,557057,557058,1753091,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,294932,1097752,557088,294945,294952,573503]) (lf 0 [3090,65705,49155,180242,49176])) (lf 0 [3089,65681,49155,180241,49176])) (lf 1 [18307,282499,284547,2691,396291,1314947,4867,5379,6403,7309,3086,4246,135320,5656,3609,7194,266395,6689,327697,65554,65555,65556,65776,65777,65778,327929,327935,327941,328040,819200,557057,557058,4505603,557060,294917,294918,557064,294921,294922,294924,557072,294932,573464,557088,4243489,294952,573503])) (lf 1 [18307,282499,284547,264707,3075,4487,5259,2573,2574,265233,265234,6419,134164,266772,4756,4884,5396,5652,135447,4376,268312,6296,266396,65743,65744,458961,458983,458984,458985,819200,557057,557058,966659,557060,294917,294918,557064,294921,294922,294924,557072,3719188,3719192,557088,294952,573503])) (lf 0 [3082,65633,49155,180234,49176])) (lf 0 [3081,65609,49155,180233,49176]))
-private def r27_k2_t10 : BnbTree := br 40 (br 12 (r27_k2_t9) (br 20 (br 10 (br 9 (br 17 (br 18 (br 24 (br 33 (br 34 (br 36 (lf 2 [149379,675715,677763,2691,134275,4739,136323,137219,137731,138243,2823,4487,137227,2700,134412,4748,135948,137228,137356,6412,3597,5645,6414,7694,136467,4502,5660,1736704,1212417,1212418,2539523,1212420,688133,688134,1212424,688137,688138,573452,1212432,688145,688146,688148,688152,1212448,688161,688162,688164,688168,1228863]) (lf 1 [18307,282499,284547,3203,4611,6275,7171,2823,4491,135692,5260,5388,4627,4629,4634,6436,65674,65675,65676,65830,65831,65832,327991,819200,557057,557058,966659,557060,294917,294918,557064,294921,294922,835596,557072,294929,294930,294932,294936,557088,294945,294946,1622052,294952,573503])) (lf 1 [18307,282499,284547,2691,3331,659715,4739,5251,6275,3212,135436,5645,4502,4380,6690,7202,65557,65558,65559,65800,65801,65802,327959,327965,819200,557057,557058,2670595,557060,294917,294918,557064,294921,294922,557072,294929,294930,294932,294936,557088,294945,2539554,294952,573503])) (lf 1 [18307,282499,284547,2691,528515,4867,5379,6403,3212,135308,5646,4246,4250,4252,6689,7201,65554,65555,65556,65776,65777,65778,327935,327941,328040,819200,557057,557058,2801667,557060,294917,294918,557064,294921,294922,557072,294929,294930,294932,294936,557088,3063841,294952,573503])) (lf 1 [18307,282499,284547,134147,5251,2439,6283,2700,2828,789516,4236,135436,6668,4248,4376,4504,4760,4888,5912,6427,4252,5404,65671,65672,65673,327820,65758,65759,65760,327919,819200,557057,557058,835587,557060,294917,294918,557064,294921,294922,2408460,557072,294929,294930,294932,2670616,557088,294952,573503])) (lf 1 [18307,282499,284547,1313027,2691,3203,4867,5251,6275,6659,7171,395532,4748,3597,5646,5394,266782,65551,65552,65553,327700,65704,65705,65706,327863,327866,327869,819200,557057,557058,3981315,557060,294917,294918,557064,294921,294922,180236,557072,294929,3588114,294932,557088,294952,573503])) (lf 1 [18307,282499,284547,1312899,2819,3331,4867,5379,6659,7171,395404,6412,5645,3598,4753,5265,266781,65548,65549,65550,327703,65680,65681,65682,327839,327842,327845,328039,819200,557057,557058,4243459,557060,294917,294918,557064,294921,294922,180236,557072,4112401,294932,557088,294952,573503])) (lf 0 [1545,65608,49155,180233,49164])) (lf 0 [1546,65632,49155,180234,49164])) (lf 1 [18307,282499,284547,133635,5251,6275,137859,7171,4487,2443,2361868,3212,3340,4748,5388,6412,266388,4372,4375,4380,4892,327807,327810,65668,65669,65670,65734,65735,65736,327882,327885,327892,327895,328051,819200,557057,557058,1359875,557060,294917,294918,557064,4636684,557072,5554196,557088,294952,573503]))) (br 33 (br 10 (br 9 (br 12 (br 17 (br 18 (br 20 (br 24 (lf 3 [280451,1068931,1070979,264835,265347,266883,660483,268291,268803,269315,6151,267277,267278,267283,267286,267290,267292,6182,268456,268587,196629,327702,327962,196915,328010,328011,328015,65892,2654208,1867777,1867778,5292035,1867780,1081349,1081350,1867784,1081353,1081354,1081356,1867792,1081361,1081362,1081364,1081368,1867808,950305,4243496,1884223]) (lf 2 [149379,675715,677763,2691,920579,4867,136195,6403,2439,4487,134157,136206,4499,5141,134166,4888,137368,6424,137752,660507,660514,660516,136229,196842,196843,196844,196929,983362,983363,721272,1736704,1212417,1212418,2670595,1212420,688133,688134,1212424,688137,688138,688140,1212432,688145,688146,688148,5423128,1212448,688161,6340648,1228863])) (lf 1 [18307,282499,284547,133635,3075,4611,136195,6147,6659,7179,5133,7694,5139,3220,3348,4372,4500,267284,5268,5396,6292,5141,5142,6167,5528,7717,5158,6440,65557,65748,65859,65892,819200,557057,557058,1622019,557060,294917,294918,557064,294921,294922,294924,557072,294929,294930,1228820,557088,163873,1228840,573503])) (lf 1 [18307,282499,284547,1706243,2691,3203,5123,6275,6659,5133,2318,4754,267282,5650,267283,5148,138532,5158,7209,65551,65552,65553,65704,65705,65706,327860,327863,327866,327869,65867,819200,557057,557058,3719171,557060,294917,294918,557064,294921,294922,294924,557072,294929,4505618,557088,294945,966696,573503])) (lf 1 [18307,282499,284547,1837187,2819,4739,5123,6403,2189,5134,3345,4881,267281,5649,6673,4627,267283,7324,5284,7332,7210,65548,65549,65550,327703,65680,65681,65682,327836,327839,327845,328039,819200,557057,557058,4505603,557060,294917,294918,557064,294921,294922,294924,557072,4898833,557088,294945,573480,573503])) (lf 1 [18307,282499,284547,2691,3203,136195,6659,4487,6411,2188,2316,4748,4876,1709068,136721,5138,5650,5139,5142,5530,6312,327814,65677,65678,65679,65854,65855,65856,328003,328008,328015,328052,819200,557057,557058,1097731,557060,294917,294918,557064,294921,294922,3457036,557072,557088,294945,4505640,573503])) (lf 0 [5129,65610,49155,180233,49192])) (lf 0 [5130,65634,49155,180234,49192])) (lf 0 [5153,65777,49155,180257,49192]))
-private def r27_k2_t11 : BnbTree := br 48 (br 3 (br 9 (br 6 (br 12 (br 17 (br 20 (lf 2 [149381,675717,677765,133893,134277,135941,136709,137477,137733,138245,137355,135694,135699,4501,135322,135836,136489,196651,65580,196653,65779,1736704,1212417,1212418,688131,1212420,3588101,688134,1212424,688137,688138,688140,1212432,688145,688146,688148,688152,1212448,688162,688168,688176,1228863]) (lf 1 [18309,282501,284549,2437,526853,3205,4869,5253,6277,6405,7173,3339,2574,4500,5396,5652,65575,65576,65577,327724,65728,65729,65730,327890,819200,557057,557058,294915,557060,3194885,294918,557064,294921,294922,294924,557072,294929,294930,1884180,294936,557088,294946,294952,294960,573503])) (lf 1 [18309,282501,284549,526469,2821,3589,4869,5637,6405,6661,7173,2187,3342,4497,5265,5393,65572,65573,65574,327727,65683,65684,65685,327843,328042,819200,557057,557058,294915,557060,3588101,294918,557064,294921,294922,294924,557072,2277393,294930,294936,557088,294946,294952,294960,573503])) (lf 2 [149381,675717,677765,2754053,2437,2821,134277,135557,136325,137477,137733,138245,136459,2828,3340,135948,137356,3347,196641,196642,196643,720933,720939,196728,196729,196730,721028,721034,1736704,1212417,1212418,688131,1212420,8830981,688134,1212424,688137,688138,5947404,1212432,688146,688152,1212448,688162,688168,688176,1228863])) (lf 2 [149381,675717,677765,3539717,133509,134277,135557,5253,5637,137349,137477,138245,134662,5382,5638,137734,3339,5259,5402,196635,196636,196637,720932,720938,196659,196660,196661,720953,720959,720965,1736704,1212417,1212418,688131,1212420,9617413,7520262,1212424,688137,688138,1212432,688146,688152,1212448,688162,688168,688176,1228863])) (lf 2 [149381,675717,677765,3540101,133509,134661,4485,4869,136709,137349,137477,138245,134409,4489,5385,137737,133902,5414,720923,196638,196639,196640,720936,720942,196683,196684,196685,720981,720987,721257,1736704,1212417,1212418,688131,1212420,11190277,1212424,7520265,688138,1212432,688146,688152,1212448,688162,688168,688176,1228863])) (lf 2 [149379,675715,677763,4326019,133891,134275,135939,136451,137347,137731,138243,134661,136325,137477,3342,5646,5658,196608,196609,196610,196632,196633,196634,720926,720929,720932,720935,720938,720941,721253,1736704,1212417,1212418,9617411,1212420,11452421,1212424,688138,1212432,688146,688152,1212448,688162,688168,688176,1228863])) (br 3 (br 36 (br 9 (br 6 (br 12 (lf 1 [18309,282501,284549,2821,4485,5637,268293,6405,7173,6151,6155,6157,6158,6163,6169,6170,6172,6822,6825,6698,65577,65749,65874,328033,819200,557057,557058,557060,2015237,294918,557064,294922,294924,557072,294930,294936,557088,294946,294948,294952,1228848,573503]) (lf 1 [18309,282501,284549,1312261,2437,3205,137221,6155,3340,5260,137228,268301,7702,6179,6822,6186,7217,6706,65569,65570,65571,327717,327723,65656,65657,65658,327812,819200,557057,557058,294915,557060,3981317,294918,557064,294921,294922,2670604,557072,294930,294936,557088,294946,294948,294952,835632,573503])) (lf 1 [18309,282501,284549,1704709,2437,3589,5253,137221,3334,4486,137222,268295,6155,6169,6170,6954,6828,6449,7220,65563,65564,65565,327716,327722,65587,65588,65589,327737,327743,819200,557057,557058,294915,557060,4505605,3457030,557064,294921,294922,557072,294930,294936,557088,294946,294948,294952,835632,573503])) (lf 1 [18309,282501,284549,1705093,2821,3589,4485,5637,6149,6405,3337,6153,268301,6158,6291,6182,6186,7220,327707,65566,65567,65568,327720,65611,65612,65613,327765,327771,328041,819200,557057,557058,294915,557060,5029893,557064,3588105,294922,557072,294930,294936,557088,294946,294948,294952,573488,573503])) (lf 0 [6180,65826,49157,180260,49200])) (lf 1 [18307,282499,284547,2622083,3203,137219,7171,2821,5637,137221,4871,268295,6158,6554,6812,6313,6186,6706,65536,65537,65538,65560,65561,65562,327710,327713,327716,327719,327722,327725,328037,819200,557057,557058,4898819,557060,6340613,557064,294922,557072,294930,294936,557088,294946,294952,704560,573503]))
-private def r27_k2_t12 : BnbTree := br 40 (br 34 (br 18 (r27_k2_t11) (br 3 (br 9 (br 12 (br 6 (br 20 (br 17 (lf 2 [149381,675717,677765,133381,134661,135557,136325,137349,399749,138245,133387,133390,659602,135826,135954,136466,136722,137497,6682,196653,196654,196655,196797,196798,65727,65873,1736704,1212417,1212418,688131,1212420,3850245,688134,1212424,688137,688138,688140,1212432,688145,2539538,688148,688152,1212448,688162,688168,1228863]) (lf 0 [2321,65683,49157,180241,49170])) (lf 0 [2578,65728,49157,49170,180244])) (lf 0 [2310,65588,49157,180230,49170])) (lf 1 [18309,282501,284549,1836549,264453,3205,5253,7173,6411,264460,4876,6669,4498,3347,6294,137239,5406,6174,65569,65570,65571,327717,327723,65656,65657,65658,327803,327812,327818,819200,557057,557058,294915,557060,4767749,557064,294921,294922,3981324,557072,442386,294936,557088,294946,294952,573503])) (lf 1 [18309,282501,284549,1705093,395525,3589,4869,5637,6661,2313,6409,2318,4498,5394,7190,137239,6295,327707,65566,65567,65568,327720,327726,65611,65612,65613,327765,327771,65725,328041,819200,557057,557058,294915,557060,5685253,557064,3588105,294922,557072,704530,294936,557088,294946,294952,573503])) (lf 0 [2307,65537,180227,49157,49170]))) (br 3 (br 6 (br 9 (br 12 (br 17 (br 20 (br 18 (lf 3 [280453,1068933,1070981,264581,265349,659717,267781,268549,268805,269317,268299,266510,266517,266518,266522,266524,267426,268450,268327,327722,327726,65779,327932,65812,196887,327960,196894,65892,2654208,1867777,1867778,1081347,1867780,5554181,1081350,1867784,1081353,1081354,1081356,1867792,1081361,1081362,1081364,1081368,1867808,3850274,950312,1884223]) (lf 2 [149381,675717,677765,919813,3205,135429,6661,138245,133387,2701,4749,133390,136722,137362,6674,4757,659735,4377,135452,659745,660002,136354,196794,196795,196796,983313,983314,196883,721270,1736704,1212417,1212418,688131,1212420,2801669,688134,1212424,688137,688138,688140,1212432,688145,5292050,688148,688152,1212448,6340642,688168,1228863])) (lf 1 [18309,282501,284549,1837573,3205,4357,5253,6277,4363,2574,2707,397588,266517,6938,6435,5414,6956,7222,65575,65576,65577,327724,65728,65729,65730,327884,327890,327893,819200,557057,557058,294915,557060,4112389,294918,557064,294921,294922,294924,557072,294929,4112404,294936,557088,704546,294952,573503])) (lf 1 [18309,282501,284549,1706117,2821,3589,4357,5253,6661,6539,4366,397585,5649,266517,6554,5411,6438,7219,65572,65573,65574,327727,65683,65684,65685,327833,327843,327846,328042,819200,557057,557058,294915,557060,4505605,294918,557064,294921,294922,294924,557072,4374545,294936,557088,704546,294952,573503])) (lf 1 [18309,282501,284549,1312261,2821,3205,135429,5253,6405,7173,4363,3340,397580,268050,4371,6690,6310,6183,6186,65569,65570,65571,327717,327723,65656,65657,65658,327812,327818,65821,819200,557057,557058,294915,557060,4374533,294918,557064,294921,294922,3194892,557072,294936,557088,835618,294952,573503])) (lf 1 [18309,282501,284549,1311877,2437,266501,5637,6661,7173,2313,397577,4366,136082,4374,4378,4380,6435,6310,268331,65566,65567,65568,327720,327726,65611,65612,65613,327765,327771,328041,819200,557057,557058,294915,557060,4767749,294918,557064,3588105,294922,557072,294936,557088,966690,294952,573503])) (lf 0 [4358,65589,49157,180230,49186])) (lf 0 [4355,65538,180227,49157,49186]))) (br 12 (br 20 (br 3 (br 6 (br 9 (br 17 (br 18 (br 33 (lf 3 [280453,1068933,1070981,264581,265349,4485,135941,791557,268549,268805,138245,268295,267275,136206,7182,267285,267286,267290,267292,5158,268456,399405,327726,196890,327986,328007,328008,196939,65870,65892,2654208,1867777,1867778,1081347,1867780,5029893,1081350,1867784,1081353,1081354,1081356,1867792,1081361,1081362,1081364,1081368,1867808,950305,4374568,1884223]) (lf 0 [5153,65780,49157,180257,49192])) (lf 4 [411525,1462149,1464197,919813,396421,397573,922629,137221,399621,137733,400389,395531,395534,397458,135698,397970,1446930,398482,398866,137746,398355,398357,398358,397591,398364,400673,398371,400676,398374,399528,399405,327723,458797,65582,327868,65727,459086,65892,3571712,2523137,2523138,1474563,2523140,7782405,1474566,2523144,1474569,1474570,1474572,2523152,1474577,5160978,1474580,1474584,2523168,5292072,2539583])) (lf 1 [18309,282501,284549,1968261,2821,4485,5125,6661,7307,5134,4369,4881,267281,5393,3605,4373,267285,5146,5282,7212,7346,65572,65573,65574,327727,65683,65684,65685,327833,327843,327846,819200,557057,557058,294915,557060,4243461,294918,557064,294921,294922,294924,557072,4374545,294932,294936,557088,704552,573503])) (lf 0 [5129,65613,49157,180233,49192])) (lf 1 [18309,282501,284549,2097925,3205,4485,398341,3590,5126,7174,5131,5139,5402,6312,6696,6441,268333,65563,65564,65565,327710,327716,327722,65587,65588,65589,327740,327746,327749,819200,557057,557058,294915,557060,5423109,4112390,557064,294922,294924,557072,294932,294936,557088,704552,573503])) (lf 1 [18307,282499,284547,2228867,3203,4867,398339,3589,5125,7173,6151,2830,5530,6312,6440,6697,5674,137259,65536,65537,65538,327695,327701,65560,65561,65562,327710,327716,327722,327725,328037,819200,557057,557058,5554179,557060,5029893,557064,294922,294924,557072,294932,294936,557088,442408,573503])) (lf 1 [18309,282501,284549,2437,2886149,3205,4869,5125,6277,5131,2574,4372,4500,398356,267285,7706,138786,6440,7209,5674,327705,327711,65575,65576,65577,327724,65728,65729,65730,327875,327884,327890,327893,328042,819200,557057,557058,557060,6471685,557064,294922,294924,557072,6209556,294936,557088,835624,573503])) (lf 0 [5132,65658,49157,180236,49192]))
-private def r27_k2_t13 : BnbTree := br 10 (br 24 (r27_k2_t12) (br 9 (br 12 (br 33 (br 3 (br 6 (br 18 (br 17 (br 20 (br 34 (lf 2 [149381,675717,677765,133509,789509,4869,136709,137221,137477,4743,134155,134158,138262,135576,4760,4888,136472,137368,137752,4634,5274,529437,65581,196654,196655,196845,196847,65857,1736704,1212417,1212418,688131,1212420,3719173,688134,1212424,688137,688138,688140,1212432,688145,688146,688148,2539544,1212448,688161,688162,1228863]) (lf 1 [18309,282501,284549,2437,134149,135429,5125,6149,6405,7173,7435,7438,4373,3094,266520,4504,4632,4760,4888,4377,4380,5149,5282,5666,6306,6690,6183,65581,65582,65771,65823,819200,557057,557058,294915,557060,1884165,294918,557064,294921,294922,294924,557072,294929,294930,294932,966680,557088,294945,1228834,573503])) (lf 0 [3092,65729,49157,180244,49176])) (lf 0 [3089,65684,49157,180241,49176])) (lf 1 [18309,282501,284549,2309,3077,6663,2315,2318,265233,3090,266514,4498,4882,5266,5394,5650,265236,4760,267288,268312,6296,135706,65582,65719,65720,458937,458980,458981,852198,819200,557057,557058,294915,557060,835589,294918,557064,294921,294922,294924,557072,3850258,4374552,557088,294945,573503])) (lf 1 [18309,282501,284549,1704709,2437,396293,5637,6277,6405,265222,5382,3083,4504,5272,7194,5148,268317,5150,6686,65563,65564,65565,327716,65587,65588,65589,327740,327743,327746,327749,65770,819200,557057,557058,294915,557060,4505605,4243462,557064,294921,294922,294924,557072,966680,557088,294945,573503])) (lf 1 [18307,282499,284547,1704579,2819,265219,6403,6659,7171,265221,5637,6149,3086,4888,5272,5402,136219,5149,6301,65536,65537,65538,327695,327701,65560,65561,65562,327716,327719,327725,65773,65775,328037,819200,557057,557058,5160963,557060,4374533,557064,294921,294922,294924,557072,966680,557088,294945,573503])) (lf 1 [18309,282501,284549,2309,396293,2625669,4869,5637,6661,4235,3086,4754,3091,4246,135320,4250,7196,266397,6433,7338,327709,327721,65578,65579,65580,65764,327920,65779,65780,65781,327930,327932,327939,327942,328043,819200,557057,557058,557060,6209541,557064,294921,294922,294924,557072,704536,557088,6602785,573503])) (lf 0 [3084,65657,49157,180236,49176])) (lf 0 [3081,65612,49157,180233,49176]))) (br 20 (br 36 (br 6 (br 12 (br 17 (br 3 (br 18 (br 33 (br 34 (br 9 (br 24 (br 40 (lf 1 [18309,282501,284549,2821,3205,5637,6277,6405,7173,4743,2442,3594,4874,6154,6666,5387,6157,6158,5269,4506,819200,557057,557058,294915,557060,1228805,294918,557064,294921,180234,294924,557072,294929,294930,294932,294936,557088,294945,294946,294948,294952,573503]) (lf 1 [18309,282501,284549,2437,3205,5125,6277,6405,4743,2826,4490,4874,267274,5141,5404,6696,65653,65654,65655,65851,65852,65853,328014,819200,557057,557058,294915,557060,1097733,294918,557064,294921,1097738,294924,557072,294929,294930,294932,294936,557088,294945,294946,294948,1490984,573503])) (lf 1 [18309,282501,284549,134149,4869,5637,6405,6661,2695,2442,2826,527370,6282,4504,4760,5277,65647,65648,65649,65755,65756,65757,327915,327918,819200,557057,557058,294915,557060,1228805,294918,557064,294921,1359882,294924,557072,294929,294930,294932,2277400,557088,294945,294946,294948,573503])) (lf 0 [1289,65611,49157,180233,49162])) (lf 1 [18309,282501,284549,3205,4357,7173,2823,2442,921866,5258,5642,4749,4373,4380,6306,6690,327784,327793,65650,65651,65652,65806,65807,65808,327967,328050,819200,557057,557058,294915,557060,835589,294918,557064,2932746,294924,557072,294929,294930,294932,557088,294945,2801698,294948,573503])) (lf 1 [18309,282501,284549,1446021,4869,5637,6405,6661,7173,2442,2826,266378,5390,4248,136600,4761,4250,4252,65578,65579,65580,65779,65780,65781,327927,327932,327939,327942,819200,557057,557058,294915,557060,3457029,294918,557064,180234,294924,557072,294929,294930,294932,557088,4243489,294948,573503])) (lf 1 [18309,282501,284549,264453,5637,6661,7173,4231,1313034,3210,3594,4874,5258,6282,2701,4498,4754,135319,327783,65644,65645,65646,327799,65710,65711,65712,327868,327871,328049,819200,557057,557058,294915,557060,1228805,294918,557064,3588106,294924,557072,294929,3588114,294932,557088,294948,573503])) (lf 0 [1283,65536,180227,49157,49162])) (lf 1 [18309,282501,284549,2623621,2821,3589,4869,5637,6405,6661,133258,4490,7178,3342,4369,5393,4373,267285,5275,65572,65573,65574,65650,327824,65683,65684,65685,327831,327833,327840,327843,327846,819200,557057,557058,557060,4767749,294918,557064,180234,294924,557072,5947409,294932,557088,294948,573503])) (lf 0 [1546,65656,49157,49162,180236])) (lf 0 [1286,65587,49157,180230,49162])) (lf 1 [18309,282501,284549,2309,3077,4485,2888197,5253,6405,2826,3210,266762,6282,7178,5387,4626,4627,136984,4634,4636,327706,327712,327718,65581,65582,65583,65645,65824,65825,65826,327971,327974,327983,327986,327989,328043,819200,557057,557058,557060,6471685,557064,573450,557072,294932,557088,6602788,573503])) (lf 1 [18309,282501,284549,2437,3410437,3205,4357,5125,6277,6405,395786,4490,7178,3339,5390,4884,5140,5268,5653,135454,5150,327705,327711,65575,65576,65577,327724,65728,65729,65730,327875,327878,327884,327887,327890,327893,328042,819200,557057,557058,557060,7127045,557064,311306,557072,7520276,557088,573503]))
-private def r27_k2_tr : BnbTree := br 5 (br 3 (br 6 (r27_k2_t6) (br 40 (r27_k2_t8) (br 12 (br 10 (br 9 (br 17 (br 18 (br 20 (br 24 (br 33 (lf 3 [280454,1068934,1070982,133766,265478,266886,1184774,268422,268806,2823,267275,267277,267283,5141,136214,267289,267292,269347,268584,792622,196677,327750,327948,327963,196936,328010,65871,65892,2654208,1867777,1867778,1081347,1867780,1081349,5685254,1867784,1081353,1081354,1081356,1867792,1081361,1081362,1081364,1081368,1867808,950305,4112424,1884223]) (lf 1 [18310,282502,284550,2438,4230,5126,6407,4235,4237,2830,4245,4249,4250,5148,267298,267300,6694,268328,65794,65795,65796,459076,459077,459078,819200,557057,557058,294915,557060,294917,835590,557064,294921,294922,294924,557072,294929,294930,294932,294936,557088,2277409,2932776,573503])) (lf 2 [149382,675718,677766,2438,920582,4486,136198,6662,2823,4871,3083,5131,138253,3091,134165,4886,137368,137496,6680,660510,660513,660514,5155,660516,136229,196842,196843,196844,983361,983362,983363,721272,1736704,1212417,1212418,688131,1212420,688133,2670598,1212424,688137,688138,688140,1212432,688145,688146,688148,6078488,1212448,7782440,1228863])) (lf 1 [18310,282502,284550,2438,2099718,4742,5126,6406,5131,2573,4244,4500,136212,3350,135318,267286,5145,5673,7210,7729,65599,65600,65601,327748,65731,65732,65733,327888,327891,327894,819200,557057,557058,294915,557060,294917,4374534,557064,294921,294922,294924,557072,294929,294930,4374548,557088,573480,573503])) (lf 1 [18310,282502,284550,1837318,2694,4486,5126,6662,7435,5133,3602,4242,4754,267282,5266,4246,267286,5145,5409,7212,7473,65596,65597,65598,327751,65707,65708,65709,327864,327867,327870,328045,819200,557057,557058,294915,557060,294917,4505606,557064,294921,294922,294924,557072,294929,4767762,557088,704552,573503])) (lf 2 [149382,675718,677766,395398,134406,135302,398342,137350,137734,138246,133259,133261,4369,135697,135953,660497,136465,136721,6417,5138,136211,136212,136213,136214,4631,6167,136984,138396,138402,136227,136229,6440,196675,196677,65690,65700,196859,459107,65892,1736704,1212417,1212418,688131,1212420,688133,3850246,1212424,688137,688138,688140,1212432,3325969,1212448,2408488,1228863])) (lf 1 [18310,282502,284550,2694,267270,6278,4871,2313,2569,4489,4745,2102281,5266,5906,5139,5268,5142,5274,5148,6440,6702,65600,327766,65629,65630,65631,65848,65849,65850,328001,328007,328010,328013,328048,819200,557057,557058,294915,557060,294917,1228806,557064,3850249,294922,294924,557072,557088,5423144,573503])) (lf 0 [5130,65637,49158,180234,49192])) (lf 0 [5132,65661,49158,180236,49192])))) (br 6 (r27_k2_t10) (lf 1 [18307,282499,284547,3670787,2691,3331,4739,5251,6275,134150,5126,6406,7174,268295,5133,5656,5145,5404,6686,65539,65540,65541,327686,327692,327698,65584,65585,65586,327734,327737,327740,327743,327746,327749,819200,557057,557058,6864899,557060,294917,7127046,557064,557072,557088,573503]))) (r27_k2_t13)
-set_option maxRecDepth 8192 in
-private lemma r27_k2_ok : checkLayer (r := 6) (cd := 9) 2 (VTree.ofFun 6 (fun a => (maskWeightFast r27_ws a : ℤ) + (1 : ℤ) * (2 : ℤ) - (9 : ℤ))) (0 : ℤ) (patGens 27) r27_fi r27_prev r27_k2_fc r27_k2_tr = true := by decide +kernel
-private def r27_k3_fc0 : List FCutCert := [d [1,2,5] 26 [6,7,8,0,1,2],d [1,2,9] 26 [6,7,8,0,1,3],d [1,2,17] 26 [6,7,8,0,1,4],d [1,2,33] 26 [6,7,8,0,1,5],d [1,3,4] 26 [6,7,8,0,2,1],d [1,4,33] 26 [6,7,8,0,2,5],d [1,3,8] 26 [6,7,8,0,3,1],d [1,5,8] 26 [6,7,8,0,3,2],d [1,8,33] 26 [6,7,8,0,3,5],d [1,3,16] 26 [6,7,8,0,4,1],d [1,5,16] 26 [6,7,8,0,4,2],d [1,9,16] 26 [6,7,8,0,4,3],d [1,16,33] 26 [6,7,8,0,4,5],d [1,3,32] 26 [6,7,8,0,5,1],d [1,5,32] 26 [6,7,8,0,5,2],d [1,9,32] 26 [6,7,8,0,5,3],d [1,17,32] 26 [6,7,8,0,5,4],d [1,2,6] 26 [6,7,8,1,0,2],d [1,2,10] 26 [6,7,8,1,0,3],d [1,2,18] 26 [6,7,8,1,0,4],d [1,2,34] 26 [6,7,8,1,0,5],d [2,3,4] 26 [6,7,8,1,2,0],d [2,4,34] 26 [6,7,8,1,2,5],d [2,3,8] 26 [6,7,8,1,3,0],d [2,6,8] 26 [6,7,8,1,3,2],d [2,8,18] 26 [6,7,8,1,3,4],d [2,8,34] 26 [6,7,8,1,3,5],d [2,3,16] 26 [6,7,8,1,4,0],d [2,6,16] 26 [6,7,8,1,4,2],d [2,10,16] 26 [6,7,8,1,4,3],d [2,16,34] 26 [6,7,8,1,4,5],d [2,3,32] 26 [6,7,8,1,5,0],d [2,6,32] 26 [6,7,8,1,5,2],d [2,10,32] 26 [6,7,8,1,5,3],d [1,4,6] 26 [6,7,8,2,0,1],d [1,4,12] 26 [6,7,8,2,0,3],d [1,4,20] 26 [6,7,8,2,0,4],d [1,4,36] 26 [6,7,8,2,0,5],d [2,4,5] 26 [6,7,8,2,1,0],d [2,4,12] 26 [6,7,8,2,1,3],d [2,4,20] 26 [6,7,8,2,1,4],d [4,5,8] 26 [6,7,8,2,3,0],d [4,6,8] 26 [6,7,8,2,3,1],d [4,8,20] 26 [6,7,8,2,3,4],d [4,8,36] 26 [6,7,8,2,3,5],d [4,5,16] 26 [6,7,8,2,4,0],d [4,6,16] 26 [6,7,8,2,4,1],d [4,12,16] 26 [6,7,8,2,4,3],d [4,16,36] 26 [6,7,8,2,4,5],d [4,5,32] 26 [6,7,8,2,5,0],d [4,6,32] 26 [6,7,8,2,5,1],d [4,12,32] 26 [6,7,8,2,5,3],d [4,20,32] 26 [6,7,8,2,5,4],d [1,8,12] 26 [6,7,8,3,0,2],d [1,8,24] 26 [6,7,8,3,0,4],d [2,8,9] 26 [6,7,8,3,1,0],d [4,8,9] 26 [6,7,8,3,2,0],d [4,8,10] 26 [6,7,8,3,2,1],d [4,8,24] 26 [6,7,8,3,2,4],d [4,8,40] 26 [6,7,8,3,2,5]]
-private def r27_k3_fc1 : List FCutCert := [d [8,9,16] 26 [6,7,8,3,4,0],d [8,10,16] 26 [6,7,8,3,4,1],d [8,12,16] 26 [6,7,8,3,4,2],d [8,16,40] 26 [6,7,8,3,4,5],d [8,9,32] 26 [6,7,8,3,5,0],d [8,10,32] 26 [6,7,8,3,5,1],d [8,12,32] 26 [6,7,8,3,5,2],d [8,24,32] 26 [6,7,8,3,5,4],d [1,16,18] 26 [6,7,8,4,0,1],d [1,16,20] 26 [6,7,8,4,0,2],d [1,16,24] 26 [6,7,8,4,0,3],d [1,16,48] 26 [6,7,8,4,0,5],d [2,16,17] 26 [6,7,8,4,1,0],d [2,16,20] 26 [6,7,8,4,1,2],d [2,16,24] 26 [6,7,8,4,1,3],d [2,16,48] 26 [6,7,8,4,1,5],d [4,16,17] 26 [6,7,8,4,2,0],d [4,16,18] 26 [6,7,8,4,2,1],d [4,16,24] 26 [6,7,8,4,2,3],d [4,16,48] 26 [6,7,8,4,2,5],d [8,16,17] 26 [6,7,8,4,3,0],d [8,16,18] 26 [6,7,8,4,3,1],d [8,16,20] 26 [6,7,8,4,3,2],d [8,16,48] 26 [6,7,8,4,3,5],d [16,17,32] 26 [6,7,8,4,5,0],d [16,18,32] 26 [6,7,8,4,5,1],d [16,20,32] 26 [6,7,8,4,5,2],d [16,24,32] 26 [6,7,8,4,5,3],d [1,32,34] 26 [6,7,8,5,0,1],d [1,32,40] 26 [6,7,8,5,0,3],d [1,32,48] 26 [6,7,8,5,0,4],d [2,32,33] 26 [6,7,8,5,1,0],d [2,32,36] 26 [6,7,8,5,1,2],d [2,32,40] 26 [6,7,8,5,1,3],d [2,32,48] 26 [6,7,8,5,1,4],d [4,32,33] 26 [6,7,8,5,2,0],d [4,32,34] 26 [6,7,8,5,2,1],d [4,32,40] 26 [6,7,8,5,2,3],d [4,32,48] 26 [6,7,8,5,2,4],d [8,32,33] 26 [6,7,8,5,3,0],d [8,32,34] 26 [6,7,8,5,3,1],d [8,32,48] 26 [6,7,8,5,3,4],d [16,32,33] 26 [6,7,8,5,4,0],d [16,32,34] 26 [6,7,8,5,4,1],d [16,32,36] 26 [6,7,8,5,4,2],d [16,32,40] 26 [6,7,8,5,4,3],t [1,2,4,8,16,32] 448 [] 12]
-private def r27_k3_fc : List FCutCert := r27_k3_fc0 ++ r27_k3_fc1
-private def r27_k3_t0 : BnbTree := br 10 (br 1 (br 16 (br 2 (br 4 (br 8 (br 17 (br 36 (lf 1 [149388,149394,149396,411552,135320,136226,137258,688128,425985,425986,163843,425988,163845,163846,425992,163849,163850,426000,163857,163876,704575]) (lf 1 [149388,149396,149400,411556,135698,135457,135715,136228,137260,688128,425985,425986,163843,425988,163845,163846,425992,163849,163850,426000,163857,966692,704575])) (lf 2 [411532,935825,542624,280481,266257,4369,397841,398353,268434,7186,135444,138260,399384,4385,7203,1474560,950273,950274,425987,950276,425989,425990,950280,425993,425994,950288,2015249,1491007])) (lf 1 [149384,413576,415624,2696,135436,2577,5137,135698,5140,4248,65603,65635,196709,688128,425985,425986,163843,425988,163845,163846,1359880,163849,163850,426000,704575])) (br 8 (lf 1 [149380,413572,415620,133260,135698,136212,135320,196704,196706,688128,425985,425986,163843,1228804,163845,163846,425992,163849,163850,426000,704575]) (lf 1 [149380,413572,415620,1442820,133260,133388,135308,135436,137228,196651,196652,196666,196667,458818,688128,425985,425986,163843,3325956,163845,163846,2539528,163849,163850,426000,704575]))) (lf 1 [149378,413570,415618,393730,394242,133260,135314,135444,135704,196701,196702,688128,425985,2277378,163843,163845,688134,163849,688138,426000,704575])) (br 32 (br 2 (br 4 (br 8 (br 17 (br 18 (lf 1 [149388,411536,149412,149416,135444,135320,688128,425985,425986,163843,425988,163845,163846,425992,163849,163850,163857,163858,426016,704575]) (lf 1 [149388,411536,149410,18340,18344,133650,3090,135314,4626,5138,3094,6166,6170,688128,425985,425986,163843,425988,163845,163846,425992,163849,163850,163857,573458,426016,704575])) (lf 1 [149388,411536,149409,149416,133649,134161,135441,135697,133778,137241,688128,425985,425986,163843,425988,163845,163846,425992,163849,163850,704529,426016,704575])) (lf 1 [149384,413576,415624,395272,135320,135448,135704,196670,196671,196688,196689,196690,196691,688128,425985,425986,163843,425988,163845,163846,2801672,163849,163850,1490960,426016,704575])) (lf 1 [149380,413572,415620,919556,135316,135444,136212,196655,196656,196684,196685,196686,196687,458834,688128,425985,425986,163843,3325956,163845,163846,163849,163850,2539536,426016,704575])) (lf 1 [149378,413570,415618,393730,394242,657410,133388,135314,135698,136210,196638,196680,196681,196682,196683,688128,425985,3850242,163843,163845,688134,163849,688138,1490960,426016,704575])) (lf 1 [411536,411552,397314,397316,397320,137228,196692,196693,196694,196695,196710,720999,721000,721001,688128,425985,163843,163845,163846,163849,163850,3588112,5160992,704575]))) (br 16 (lf 1 [149377,413569,415617,393473,393729,394241,133260,135314,135444,135704,196697,196698,688128,2801665,688131,688133,163846,688137,163850,426000,704575]) (lf 1 [149377,413569,415617,657409,133260,135441,135697,136209,196620,196676,196677,196678,196679,458858,688128,3325953,163843,163845,163846,163849,163850,2015248,704575]))) (br 2 (br 8 (br 1 (lf 3 [673674,1462154,1464202,134148,657546,657930,659594,659978,661514,662540,136208,398360,135452,196685,458837,458848,458858,2260992,950273,950274,688131,688133,688134,950280,688137,6995978,2277439]) (lf 1 [149377,413569,415617,393729,656641,133130,133642,135690,134155,135179,137227,135308,4369,136218,65552,196676,65624,688128,2539521,425986,163843,688133,163846,425992,163849,1228810,704575])) (lf 1 [149384,413576,415624,394241,133258,133642,137226,135436,135698,135320,458809,458813,458817,688128,425986,163843,163845,163846,2801672,688137,2015242,704575])) (lf 1 [149378,413570,415618,393473,393730,134146,133258,135306,135690,137226,134412,136212,196633,196634,458781,458785,688128,3588098,688131,163845,688134,163849,1753098,704575]))
-private def r27_k3_t1 : BnbTree := br 5 (br 6 (br 9 (r27_k3_t0) (br 8 (br 1 (br 2 (br 16 (lf 3 [673673,1462153,1464201,137220,138244,657673,657929,135433,659977,137225,137737,135178,397450,137228,398353,136465,135192,397592,458803,196703,196705,2260992,1474561,1474562,688131,688133,688134,1474568,6209545,1474576,2277439]) (lf 1 [149385,413577,415625,3204,395273,133385,135433,135689,137226,3212,136212,4121,4249,65583,196684,196695,65638,688128,425985,425986,163843,163845,163846,425992,2277385,704528,704575])) (lf 1 [149378,413570,415618,131586,394370,133641,135689,137225,134155,136203,133388,135441,196637,196699,196714,688128,163841,2277378,163843,163845,425990,163848,966665,704575])) (lf 1 [149377,413569,415617,393473,393729,133385,135433,135689,137226,133260,136212,135320,458763,458767,688128,2801665,688131,688133,163846,425992,1490953,704575])) (lf 3 [673672,1462152,1464200,657673,395785,134665,659977,398601,661513,135306,398346,134156,659729,136212,458760,458805,458806,1507383,1507384,1507388,1507392,2260992,688131,688133,688134,10141704,9093129,2277439]))) (br 9 (br 4 (br 2 (br 8 (br 1 (lf 3 [673670,1462150,1464198,133126,657542,265222,135174,659590,4614,660486,137478,264714,268298,264716,268300,135440,135698,135190,266776,267036,458837,458855,2260992,1474561,1474562,688131,1474564,688133,6733830,1474568,688137,2277439]) (lf 1 [149377,413569,415617,393985,132353,132609,137985,134150,136198,137222,133127,135687,133387,135309,135444,196624,196714,688128,2539521,163842,163843,163844,163845,966662,163848,163849,704575])) (lf 1 [149382,413574,415622,394241,394246,133254,134150,135302,137222,135182,135694,136978,136212,196669,196670,196708,688128,425986,163843,425988,163845,2539526,1228808,688137,704575])) (lf 1 [149378,413570,415618,393473,133254,135302,136198,137226,133388,135444,135704,458776,458780,458784,688128,2801666,688131,425988,163845,2015238,163849,704575])) (lf 3 [673668,1462148,1464196,1442305,395524,657542,659590,660486,661510,133642,396042,135436,136978,659992,458774,458791,458792,1507370,1507374,1507378,2260992,688131,10665988,2260997,6995974,688137,2277439])) (lf 1 [149382,413574,415622,133254,134150,135302,137222,133385,133641,135433,136713,135690,136204,458858,688128,163843,163845,2015238,704521,704575]))) (br 6 (br 10 (br 4 (br 1 (br 8 (br 2 (lf 3 [673669,1462149,1464197,395269,657669,397317,659717,660485,133641,395913,661516,135697,397969,659608,458838,458856,2260992,1474561,1474562,688131,1474564,6471685,688134,1474568,688138,2277439]) (lf 1 [149378,413570,415618,393858,132226,132610,133381,134149,136197,137221,135175,137351,133259,133646,135312,196638,196700,688128,425985,2277378,163843,425988,1228805,163846,425992,163850,704575])) (lf 1 [149381,413573,415621,394242,132101,133381,134149,135429,137221,135693,136212,196668,196674,196688,196707,688128,425985,163843,425988,2277381,163846,1228808,688138,704575])) (lf 1 [149377,413569,415617,393473,133381,135429,136197,137225,133260,135316,135704,458759,458762,458766,688128,2801665,688131,425988,2015237,163846,163850,704575])) (lf 3 [673668,1462148,1464196,1442306,657669,658437,659717,660485,137221,133641,399369,133260,397841,397469,196613,458787,458788,196645,1507369,1507373,1507377,2260992,688131,10141700,7258117,2260998,688138,2277439])) (lf 1 [149381,413573,415621,133381,135429,136197,137221,134409,133642,134154,135306,135690,133260,458858,688128,163843,2015237,163846,704522,704575])) (br 9 (br 10 (br 12 (lf 1 [149381,413573,415621,133381,134149,136197,137221,135302,137734,135441,135700,458858,688128,163843,2015237,180230,163849,163850,163852,704575]) (lf 1 [149381,413573,415621,133381,135429,136197,132614,134150,133260,137228,135694,135316,458858,688128,163843,1753093,180230,163849,163850,442380,704575])) (lf 1 [149381,413573,415621,133381,134149,135429,136197,132358,133258,133642,135306,135690,137230,458858,688128,163843,2015237,163849,966666,704575])) (br 1 (br 2 (br 4 (lf 1 [149381,413573,415621,393989,394373,132614,136198,133639,135175,133385,135433,137226,133261,135309,133134,135704,196668,196672,688128,425985,425986,163843,425988,2015237,704518,1228809,704575]) (lf 1 [149380,413572,415620,131845,133381,134150,136198,135687,133641,135433,137225,133258,135308,458797,458801,458808,688128,425985,425986,163843,2277380,1228805,442374,966665,704575])) (lf 1 [149378,413570,415618,131714,132226,132229,135429,134150,133639,133385,137225,135690,136203,133260,135309,458780,458784,458790,458807,688128,425985,3325954,163843,966661,966662,1228809,704575])) (lf 1 [149377,413569,415617,393473,134149,136197,133254,134662,135302,133385,135433,137225,135690,133644,458759,458762,458766,458786,688128,3325953,688131,1753093,966662,442377,704575]))))
-private def r27_k3_t2 : BnbTree := br 9 (br 1 (br 10 (br 12 (br 2 (br 4 (br 8 (lf 3 [673667,1462147,1464195,2051,657923,658435,659971,660483,264197,266245,661510,266513,266897,135314,4115,266389,458837,65638,327783,2260992,1474561,1474562,6340611,1474564,1474568,688137,688138,688140,2277439]) (lf 1 [149379,413571,415619,394243,133635,135683,137219,1029,3077,132102,2059,2187,135435,4109,133390,196671,65603,65616,196707,688128,425985,425986,2277379,425988,1097736,163849,163850,163852,704575])) (lf 1 [149379,413571,415619,131587,133635,134147,135683,136195,394244,137223,135314,196653,196658,196684,196704,688128,425985,425986,2277379,1228804,163849,163850,688140,704575])) (lf 1 [149378,413570,415618,394242,134147,135683,136195,137221,133254,135314,135444,458773,458779,458783,688128,425985,2801666,2015235,163849,688138,163852,704575])) (lf 1 [149379,413571,415619,133635,134147,135683,136195,137219,133260,133388,135308,135436,458858,688128,2277379,163849,163850,704524,704575])) (br 5 (br 6 (br 4 (br 2 (lf 1 [149379,413571,415619,132355,133635,134147,135683,136195,137219,4106,135306,135435,133260,267664,5394,5522,65597,327745,688128,425985,425986,2539523,425988,163845,163846,163849,835594,704575]) (lf 1 [149378,413570,415618,3586,132355,133635,135683,137219,135306,133387,3084,4364,136209,4376,458775,458779,458783,688128,425985,2408450,2277379,425988,163845,163846,163849,180234,704575])) (lf 1 [149379,413571,415619,393730,393731,134147,136195,137219,132356,2055,2311,135303,135690,133260,133134,196660,458809,65613,196704,688128,425985,2277379,1884164,163845,688134,163849,704522,704575])) (br 4 (br 2 (lf 1 [149379,413571,415619,131843,394499,133635,137219,7171,1286,3078,135175,135690,133387,135435,2188,4236,2062,5136,5137,4248,196669,196673,688128,425985,425986,2408451,425988,163845,180230,163849,1097738,704575]) (lf 1 [149378,413570,415618,771,132355,134147,4611,2182,4230,136198,2311,133642,137226,135435,2188,4236,4626,458775,458779,458783,688128,425985,2277378,2015235,425988,163845,311302,163849,442378,704575])) (lf 1 [149379,413571,415619,131587,134147,4611,136195,1284,4230,137222,133383,133642,4618,2188,4236,4366,4369,458773,458798,458802,458809,688128,425985,2408451,1884164,163845,1097734,163849,704522,704575]))) (br 2 (br 4 (lf 1 [149379,413571,415619,132355,133635,134149,135429,136197,132358,133258,135690,135179,137228,133134,135314,196669,196673,688128,425985,425986,1490947,425988,442373,163849,1228810,704575]) (lf 1 [149379,413571,415619,132355,135683,136195,132356,133381,134149,133258,133642,137227,135308,135438,458797,458801,458809,688128,425985,425986,1753091,1228804,1228805,163849,1228810,704575])) (lf 1 [149378,413570,415618,135683,133381,134149,136197,137222,133258,133642,135306,135436,458775,458779,458783,458790,688128,425985,2801666,1490947,966661,163849,442378,704575])))) (br 2 (lf 1 [149377,413569,415617,394241,2563,3075,4611,5123,137219,3077,4357,2182,5126,2186,4234,2316,4364,4626,4244,458756,458761,458765,688128,2801665,425986,2015235,688137,704575]) (lf 1 [149377,413569,415617,393729,394241,395266,397314,133635,134147,135683,136195,137228,720896,196610,196611,196625,196626,720915,720916,688128,5160961,3850242,704515,688137,704575]))) (br 5 (br 16 (br 6 (br 12 (br 1 (br 2 (lf 1 [149379,413571,415619,133635,135683,136195,137219,132100,132228,133385,135433,135181,136593,135320,196672,688128,425985,425986,2015235,163845,163846,704521,425996,426000,704575]) (lf 1 [149378,413570,415618,393730,132226,133250,133635,135683,133385,137225,135307,136211,135448,458783,458807,688128,425985,2801666,704515,163845,688134,966665,163852,426000,704575])) (lf 1 [149377,413569,415617,393729,133635,135299,135683,136195,133385,137225,135569,135448,458753,458758,458765,688128,2801665,1753091,688133,163846,704521,163852,426000,704575])) (lf 1 [149379,413571,415619,132227,133635,134147,135683,136195,137227,133260,133388,135308,135436,458858,688128,2277379,163845,163846,704524,704575])) (br 1 (br 2 (lf 1 [149379,413571,415619,133635,137219,134150,135302,136198,133385,135433,135689,133260,196658,196665,196672,688128,425985,425986,1490947,163845,704518,704521,426000,704575]) (lf 1 [149378,413570,415618,131843,136195,133254,134150,135431,133385,133641,137225,135690,135308,458773,458783,458807,688128,425985,2277378,1228803,163845,442374,966665,426000,704575])) (lf 1 [149377,413569,415617,393729,133635,134150,135302,136198,133385,135433,135689,137225,133260,458758,458765,458769,688128,2801665,966659,688133,966662,704521,426000,704575]))) (lf 1 [149379,413571,415619,918659,133123,137219,133510,133129,133641,135689,134666,657419,135307,133132,135448,136217,397339,458763,458779,458812,196684,196685,688128,3063811,163845,2539529,3063824,704575])) (br 1 (br 2 (br 4 (br 8 (lf 1 [149379,413571,415619,643,132227,133635,4611,136195,1157,267397,2054,3078,4231,133385,397321,2826,4618,137227,2188,4364,2061,5264,5776,4369,4248,688128,425985,425986,2015235,425988,311301,425992,835593,704575]) (lf 1 [149379,413571,415619,131715,133635,136195,132101,135429,132102,137223,133385,135690,135308,133261,134158,458812,458816,688128,425985,425986,1753091,425988,442373,966664,966665,704575])) (lf 1 [149379,413571,415619,133635,136195,132228,135429,137221,134150,133385,135690,135308,133261,458797,458801,458808,688128,425985,425986,1490947,1228804,1228805,704521,704575])) (lf 1 [149378,413570,415618,133635,136195,132229,135429,137221,134150,133385,135690,135308,133261,458779,458783,458790,458807,688128,425985,2801666,1228803,966661,704521,704575])) (lf 1 [149377,413569,415617,134147,135683,137219,132229,133381,136198,135433,133642,133260,135309,458752,458756,458758,458761,458765,688128,3325953,2539523,704517,180233,704575])))
-private def r27_k3_tr : BnbTree := br 3 (r27_k3_t1) (r27_k3_t2)
-set_option maxRecDepth 8192 in
-private lemma r27_k3_ok : checkLayer (r := 6) (cd := 7) 3 (VTree.ofFun 6 (fun a => (maskWeightFast r27_ws a : ℤ) + (1 : ℤ) * (3 : ℤ) - (9 : ℤ))) (0 : ℤ) (patGens 27) r27_fi r27_prev r27_k3_fc r27_k3_tr = true := by decide +kernel
-private def r27_k4_fc : List FCutCert := []
-private def r27_k4_tr : BnbTree := br 0 (br 8 (br 2 (lf 1 [282497,149380,22405,18310,149392,280480,18344,515,6153,3082,2060,2321,4244,4642,557056,294914,294920,835647]) (lf 3 [1066882,1855362,1857410,131329,131841,263425,133633,642,263682,264194,264322,265218,266754,267266,266243,137219,264452,266244,266372,133381,6150,2057,135177,135440,266768,4114,4372,1867776,6602754,1081352,2670655])) (lf 3 [1066888,1855368,1857416,1281,263681,264705,135425,131714,132226,135682,268290,264195,263172,266244,268292,5125,263174,264328,264456,266376,4360,266760,4617,136202,264204,266256,266264,1867776,6340616,2670655])) (br 1 (lf 1 [280448,544640,546688,1154,1538,4610,4099,3076,4228,5124,2053,2054,2184,4360,6152,2058,4114,4116,966656,294913,835647]) (br 16 (lf 6 [2246528,3821440,3823488,655617,656897,657665,657921,265217,4353,659969,529409,399361,656002,659970,515,656387,528387,1284,265220,1183748,5124,137220,525318,2182,4231,264328,397832,4105,528649,528522,135185,6209536,3194881,2261008,5423167]) (lf 1 [280448,544640,546688,1537,788481,2305,131586,642,1027,2180,264326,133256,2057,2058,4240,4368,4625,5137,6164,4120,135193,966656,704513,966672,835647])))
-private lemma r27_k4_ok : checkLayer (r := 6) (cd := 1) 4 (VTree.ofFun 6 (fun a => (maskWeightFast r27_ws a : ℤ) + (1 : ℤ) * (4 : ℤ) - (9 : ℤ))) (0 : ℤ) (patGens 27) r27_fi r27_prev r27_k4_fc r27_k4_tr = true := by decide +kernel
-private def r27_k5_fc : List FCutCert := []
-private def r27_k5_tr : BnbTree := lf 1 [411520,151425,153474,151428,153480,149392,149408,966719]
-private lemma r27_k5_ok : checkLayer (r := 6) (cd := 1) 5 (VTree.ofFun 6 (fun a => (maskWeightFast r27_ws a : ℤ) + (1 : ℤ) * (5 : ℤ) - (9 : ℤ))) (0 : ℤ) (patGens 27) r27_fi r27_prev r27_k5_fc r27_k5_tr = true := by decide +kernel
-private def r27_k6_fc : List FCutCert := []
-private def r27_k6_tr : BnbTree := lf 1 [280448,18305,20354,18308,20360,18320,18336,1097791]
-private lemma r27_k6_ok : checkLayer (r := 6) (cd := 1) 6 (VTree.ofFun 6 (fun a => (maskWeightFast r27_ws a : ℤ) + (1 : ℤ) * (6 : ℤ) - (9 : ℤ))) (7 : ℤ) (patGens 27) r27_fi r27_prev r27_k6_fc r27_k6_tr = true := by decide +kernel
-private lemma solve_row27 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_27 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 27) (hprev : ∀ pr ∈ r27_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r27_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 27, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 27, g < 2 ^ r27_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 27).all (· < 2 ^ r27_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r27_fi, b < 2 ^ r27_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r27_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r27_ws.length - 1 ∈ r27_fi := by decide
-  apply weight_from_fibers (r := r27_ws.length) (by decide) F e full (fun i => r27_ws[i.val]'i.isLt) 1 9 (by decide) (by decide) (7 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 6 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 6 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (7 : ℤ) else 0) - (if K = ∅ then (7 : ℤ) else 0) =
-      (if K.card = 6 then (7 : ℤ) else 0) - (if K.card = 0 then (7 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 4) 0 closed minSize (ws := r27_ws) hKsub hk hne hGens hFi hTop hprev r27_k0_fc r27_k0_tr r27_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 8) 1 closed minSize (ws := r27_ws) hKsub hk hne hGens hFi hTop hprev r27_k1_fc r27_k1_tr r27_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 9) 2 closed minSize (ws := r27_ws) hKsub hk hne hGens hFi hTop hprev r27_k2_fc r27_k2_tr r27_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 7) 3 closed minSize (ws := r27_ws) hKsub hk hne hGens hFi hTop hprev r27_k3_fc r27_k3_tr r27_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r27_ws) hKsub hk hne hGens hFi hTop hprev r27_k4_fc r27_k4_tr r27_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r27_ws) hKsub hk hne hGens hFi hTop hprev r27_k5_fc r27_k5_tr r27_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r27_ws) hKsub hk hne hGens hFi hTop hprev r27_k6_fc r27_k6_tr r27_k6_ok
-    simpa [hk] using h
-  | _ + 7 => omega
+    (hno_12 : ¬ HasCopy 6 mi_12 F)
+    (hno_16 : ¬ HasCopy 5 mi_16 F)
+    (hno_26 : ¬ HasCopy 6 mi_26 F)
+    (hcopy : HasCopy 6 mi_27 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 6 F closed empty full minSize mi_27 miExp_27 [(31,47)] 0x8000800080008001 wVec_27 fastW_27 1 9 7 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 6) ≤ 255 := by decide
+  have uBat {kv bj : ℕ} (hk : K.card = kv) := @unary_batch_list 6 kv bj F e K sub hk D hD v hv 0x8000800080008001 hGenF
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 6 kv bj F e K sub hk D hD v hv 0x8000800080008001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · have hz_u_26 := uBat hk_eq mi_26 hno_26 (unpackBytes 8 0x2f2e2c281f1e1c18) (unpackPerms 8 0x45032200451321004523110045321100540322005413210054231100543211) (by decide +kernel)
+    have hfb_16 := fBat hk_eq mi_16 hno_16 (rowFl_27 0) [0x32054] (by decide +kernel)
+    exact cert_step 6 0 hn255 (cFn_27 0) 0 7 0x8000800080008001 (rowFbs_27 0) (rowZ_27 0) (rowO_27 0) bit join hgens hfb_16 (zeros_append (exclude_list (exclude 0 hk_eq) (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) hz_u_26) (stable_list (stable 0 hk_eq) (rowO_27 0) (by decide +kernel)) cert_27_0
+  · have hz_u_26 := uBat hk_eq mi_26 hno_26 (unpackBytes 4 0xf0e0c08) (unpackPerms 4 0x460322004613210046231100463211) (by decide +kernel)
+    have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_27 1) (unpackPerms 36 0x3215470032054700310547002105470042153700420537004105370021053700431527004325170043052700432507004105270031052700430517004315070042051700320517004215070032150700521437005204370051043700210437005314270053241700530427005324070051042700310427005304170053140700520417003204170052140700321407) (by decide +kernel)
+    have hfb_16 := fBat hk_eq mi_16 hno_16 (rowFl_27 2) (unpackPerms 30 0x432570004315700043057000421570003215700042057000320570004105700031057000210570005324700054237000543270005314700054137000543170005304700054037000543070005214700054127000542170003214700054207000320470005104700054017000541070003104700021047) (by decide +kernel)
+    have hfb_26 := fBat hk_eq mi_26 hno_26 (rowFl_27 3) (unpackPerms 58 0x231547000315470020354700102547001345270003451700420537001025370001452700324517000245170012450700340527004235070012350700204517002135070042051700320517003125070002543700135427000154370003541700254317005214370001243700135407001453070052043700501437005104370001542700351427003542170053142700023417000514270010542700325407003452070014520700530427001234070015240700501427003014270030541700205417003451070053041700203417005134070053140700230417002314070050241700521407) (by decide +kernel)
+    exact cert_step 6 7 hn255 (cFn_27 1) 0 0 0x8000800080008001 (rowFbs_27 1) (rowZ_27 1) [63] bit join hgens (forbs_append (forbs_append hfb_12 hfb_16) hfb_26) (zeros_append (exclude_list (exclude 1 hk_eq) (unpackBytes 22 0x31292523222119151312110d0b0a0907060504030201) (by decide +kernel)) hz_u_26) (stable_top (stable 1 hk_eq 63 (Or.inl rfl))) cert_27_1
+  · have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_27 4) (unpackPerms 60 0x4325770043157700421577003215770043057700420577003205770041057700310577002105770053247700531477005214770032147700530477005204770032047700510477003104770021047700542377005432770054137700543177005213770042137700540377005430770052037700420377005103770041037700210377005412770054217700531277004312770053217700432177005402770054207700530277004302770053207700432077005102770041027700310277005401770054107700530177004301770053107700431077005201770042017700320177005210770042107700321077) (by decide +kernel)
+    have hfb_16 := fBat hk_eq mi_16 hno_16 (rowFl_27 5) (unpackPerms 20 0x5437700054277000541770005407700053277000432770005317700043177000530770004307700052177000421770003217700052077000420770003207700051077000410770003107700021077) (by decide +kernel)
+    have hfb_26 := fBat hk_eq mi_26 hno_26 (rowFl_27 6) ((unpackPerms 64 0x532077004230770043207700123077001502770015207700140277001420770013027700132077005012770051027700401277004102770030127700310277004051770030517700205177004150770031507700215077004501770045107700504177005401770030417700204177005140770054107700314077002140770035017700351077003401770034107700503177005301770040317700430177002031770051307700531077004130770043107700213077002501770025107700240177002410770023017700231077005021770052017700402177004201770030217700320177005120770052107700412077004210770031207700321077) ++ (unpackPerms 64 0x201377002103770041527700315277000152770042517700325177000251770045127700452177005142770054127700314277000142770052417700542177003241770002417700351277003521770034127700342177005132770053127700413277004312770001327700523177005321770042317700432177000231770005127700052177000412770004217700031277000321770040527700305277001052770042507700325077001250770045027700452077005042770054027700304277001042770052407700542077003240770012407700350277003520770034027700342077005032770053027700403277004302770010327700523077) ++ (unpackPerms 64 0x415377002153770001537700435177002351770003517700451377004531770051437700541377002143770001437700534177005431770023417700034177002513770025317700241377002431770051237700521377004123770042137700012377000513770005317700041377000431770002137700405377002053770010537700435077002350770013507700450377004530770050437700540377002043770010437700534077005430770023407700134077002503770025307700240377002430770050237700520377004023770042037700102377001503770015307700140377001430770012037700501377005103770040137700410377) ++ (unpackPerms 64 0x254177002314770051247700521477003124770032147700012477000514770005417700031477000214770030547700205477003450770024507700145077003504770035407700503477005304770020347700103477002504770025407700230477005024770052047700302477003204770010247700150477001540770013047700120477005014770051047700301477003104770020147700210477004253770012537700025377004352770013527700035277004523770045327700524377005423770012437700024377005342770054327700134277000342770015237700153277001423770014327700052377000532770004237700043277) ++ (unpackPerms 64 0x340577004035770043057700203577001035770024057700230577004025770042057700302577003205770010257700140577001305770012057700401577004105770030157700310577002015770021057700235477001354770003547700245377001453770004537700253477002543770015347700154377000534770005437700325477001254770002547700345277001452770004527700352477003542770052347700532477001234770002347700152477001542770013247700052477000542770003247700315477002154770001547700345177002451770004517700351477003541770051347700531477002134770001347700251477) ++ (unpackPerms 38 0x23457700134577000345770024357700143577000435770032457700124577003425770042357700432577001235770002357700142577001325770004257700032577003145770021457700014577003415770041357700431577002135770001357700241577002315770041257700421577003125770032157700012577000415770003157700021577003045770020457700104577)) (by decide +kernel)
+    exact cert_step 6 9 hn255 (cFn_27 2) 0 0 0x8000800080008001 (rowFbs_27 2) (rowZ_27 2) [63] bit join hgens (forbs_append (forbs_append hfb_12 hfb_16) hfb_26) (exclude_list (exclude 2 hk_eq) (unpackBytes 7 0x21110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 63 (Or.inl rfl))) cert_27_2
+  · have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_27 7) (unpackPerms 20 0x54387700542877005328770043287700541877005318770043187700521877004218770032187700540877005308770043087700520877004208770032087700510877004108770031087700210877) (by decide +kernel)
+    have hfb_26 := fBat hk_eq mi_26 hno_26 (rowFl_27 8) ((unpackPerms 64 0x314877002148770001487700351877003418770053187700413877004318770021387700013877002518770024187700231877005128770052187700412877004218770031287700321877000128770005187700041877000318770002187700405877003058770020587700105877004508770050487700540877003048770020487700104877003508770034087700503877005308770040387700430877002038770010387700250877002408770023087700502877005208770040287700420877003028770032087700102877001508770014087700130877001208770050187700510877004018770041087700301877003108770020187700210877) ++ (unpackPerms 55 0x345877002458770014587700045877003548770025487700154877000548770043587700235877001358770003587700453877005348770054387700234877001348770003487700253877002438770015387700143877000538770004387700425877003258770012587700025877004528770052487700542877003248770012487700024877003528770034287700523877005328770042387700432877001238770002387700152877001428770013287700052877000428770003287700415877003158770021587700015877004518770051487700541877)) (by decide +kernel)
+    exact cert_step 6 8 hn255 (cFn_27 3) 0 0 0x8000800080008001 (rowFbs_27 3) (rowZ_27 3) [63] bit join hgens (forbs_append hfb_12 hfb_26) (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 63 (Or.inl rfl))) cert_27_3
+  · exact cert_step 6 0 hn255 (cFn_27 4) 0 0 0x8000800080008001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 63 (Or.inl rfl))) cert_27_4
+  · exact cert_step 6 0 hn255 (cFn_27 5) 0 0 0x8000800080008001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 63 (Or.inl rfl))) cert_27_5
+  · exact cert_step 6 0 hn255 (cFn_27 6) 7 0 0x8000800080008001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 63 (Or.inl rfl))) cert_27_6
 
--- ==================== Row 28 (r=5) ====================
-private def r28_ws : List ℕ := [3,3,3,2,2]
-private def r28_fi : List ℕ := [0,15,23,31]
-private def r28_prev : List ℕ := [7,8,12,16,26,27]
-private def r28_k0_fc : List FCutCert := []
-private def r28_k0_tr : BnbTree := lf 1 [819201,819202,425987,819204,425989,425990,32775,950280,557065,557066,163851,557068,163853,163854,49167,950288,557073,557074,163859,557076,163861,163862,49175,688152,294937,294938,294940,311327]
-private lemma r28_k0_ok : checkLayer (r := 5) (cd := 1) 0 (VTree.ofFun 5 (fun a => (maskWeightFast r28_ws a : ℤ) + (1 : ℤ) * (0 : ℤ) - (10 : ℤ))) (-5 : ℤ) (patGens 28) r28_fi r28_prev r28_k0_fc r28_k0_tr = true := by decide +kernel
-private def r28_k1_fc : List FCutCert := [d [11] 26 [0,1,2,3,4,5],d [13] 26 [0,2,3,1,5,4],d [14] 26 [0,1,2,3,4,5],d [19] 26 [0,1,4,2,5,3],d [21] 26 [0,2,4,1,5,3],d [22] 26 [1,2,4,0,5,3]]
-private def r28_k1_tr : BnbTree := lf 1 [3353,3609,3610,1081344,688129,688130,294915,688132,294917,294918,819208,425993,425994,65536,425996,65537,65538,819216,426001,426002,65539,426004,65540,65541,557080,442399]
-private lemma r28_k1_ok : checkLayer (r := 5) (cd := 3) 1 (VTree.ofFun 5 (fun a => (maskWeightFast r28_ws a : ℤ) + (1 : ℤ) * (1 : ℤ) - (10 : ℤ))) (0 : ℤ) (patGens 28) r28_fi r28_prev r28_k1_fc r28_k1_tr = true := by decide +kernel
-private def r28_k2_fc : List FCutCert := [d [3,9,13] 26 [0,5,6,3,1,2],d [3,9,25] 26 [0,5,6,3,1,4],d [5,9,11] 26 [0,5,6,3,2,1],d [5,9,25] 26 [0,5,6,3,2,4],d [9,10,25] 26 [3,5,6,0,1,4],d [9,12,25] 26 [3,5,6,0,2,4],d [9,11,17] 26 [0,5,6,3,4,1],d [9,13,17] 26 [0,5,6,3,4,2],d [3,10,14] 26 [1,5,6,3,0,2],d [3,10,26] 26 [1,5,6,3,0,4],d [6,10,11] 26 [1,5,6,3,2,0],d [6,10,26] 26 [1,5,6,3,2,4],d [9,10,26] 26 [3,5,6,1,0,4],d [10,11,12] 26 [3,5,6,1,2,0],d [10,12,26] 26 [3,5,6,1,2,4],d [10,11,18] 26 [1,5,6,3,4,0],d [10,14,18] 26 [1,5,6,3,4,2],d [5,12,14] 26 [2,5,6,3,0,1],d [5,12,28] 26 [2,5,6,3,0,4],d [6,12,13] 26 [2,5,6,3,1,0],d [6,12,28] 26 [2,5,6,3,1,4],d [9,12,28] 26 [3,5,6,2,0,4],d [10,12,28] 26 [3,5,6,2,1,4],d [12,13,20] 26 [2,5,6,3,4,0],d [12,14,20] 26 [2,5,6,3,4,1],d [3,17,25] 26 [0,5,6,4,1,3],d [5,17,25] 26 [0,5,6,4,2,3],d [17,18,25] 26 [4,5,6,0,1,3],d [3,18,26] 26 [1,5,6,4,0,3],d [6,18,26] 26 [1,5,6,4,2,3],d [17,18,26] 26 [4,5,6,1,0,3],d [17,20,28] 26 [4,5,6,2,0,3],d [9,24,26] 26 [3,5,6,4,0,1],d [9,24,28] 26 [3,5,6,4,0,2],d [10,24,25] 26 [3,5,6,4,1,0],d [10,24,28] 26 [3,5,6,4,1,2],d [12,24,25] 26 [3,5,6,4,2,0],d [12,24,26] 26 [3,5,6,4,2,1],d [17,24,26] 26 [4,5,6,3,0,1],d [17,24,28] 26 [4,5,6,3,0,2],d [18,24,25] 26 [4,5,6,3,1,0],d [18,24,28] 26 [4,5,6,3,1,2],d [20,24,25] 26 [4,5,6,3,2,0],d [20,24,26] 26 [4,5,6,3,2,1],t [3,6,10,18] 98 [] 12,t [3,5,9,17] 97 [] 12,t [5,6,12,20] 100 [] 12,t [17,18,20,24] 112 [] 12,v [3,9,10] 107 [],v [3,17,18] 115 [],v [5,9,12] 109 [],v [6,10,12] 110 [],v [9,17,24] 121 [],v [10,18,24] 122 [],v [12,20,24] 124 []]
-private def r28_k2_tr : BnbTree := br 24 (br 9 (br 10 (br 20 (br 17 (lf 4 [411523,674693,280454,19334,542604,543634,393987,134661,788748,265497,3609,3610,4096000,2523137,2523138,2523140,3047432,1474569,1474570,3047440,1474577,1474580,1998872,2539551]) (lf 2 [18309,411526,18316,674705,395404,2316,134417,134674,196635,327725,65585,1998848,1212417,1212418,1212420,1474568,294921,688138,1474576,1490961,688148,950296,1228831])) (lf 2 [411523,149388,674708,3602,134292,134420,65567,458798,589871,1998848,1212417,1212418,1212420,1474568,688137,688138,1474576,1753108,294936,1228831])) (br 12 (lf 5 [412549,1853322,674706,543636,527493,3589,1181834,1182218,396817,196617,196619,65566,983084,5144576,3178497,3178498,3178500,3833864,1867785,4112394,1867788,3833872,2523160,3194911]) (lf 1 [280458,281489,1181194,134282,134284,196616,65550,327696,196625,65558,327704,196659,950272,557057,557058,557060,688136,294921,2670602,2277388,688144,426008,573471]))) (br 10 (br 12 (lf 5 [412550,1853321,674705,543636,527622,3590,1181961,1182217,396818,196609,196611,65563,983085,5144576,3178497,3178498,3178500,3833864,4112393,1867786,1867788,3833872,2523160,3194911]) (lf 1 [280457,281490,1181193,3340,196608,65541,327687,196627,65557,327703,196658,950272,557057,557058,557060,688136,2408457,294922,2146316,688144,426008,573471])) (lf 1 [280457,281492,1574153,3593,196610,65540,327686,196618,65548,327693,327695,196656,950272,557057,557058,557060,688136,2932745,2801674,688144,426008,573471]))) (br 9 (br 10 (br 17 (br 18 (br 12 (lf 2 [18307,411525,18310,674708,265219,265222,3353,3609,3610,1998848,1212417,1212418,1212420,1474568,688137,688138,688140,1474576,688145,688146,1228831]) (lf 1 [150403,280460,265228,196626,196628,65572,65573,327734,950272,557057,557058,557060,688136,294921,294922,1490956,688144,294929,294930,442392,573471])) (lf 1 [149381,281490,1051666,196636,196637,327717,65576,65577,327723,950272,557057,557058,557060,688136,294921,294922,688144,294929,1884178,1622040,573471])) (lf 1 [149382,281489,1444881,196633,196634,327716,65574,65575,327720,327722,950272,557057,557058,557060,688136,294921,294922,688144,2277393,2408472,573471])) (lf 1 [150405,280458,1444874,196617,196619,65570,65571,327717,327718,327723,327733,950272,557057,557058,557060,688136,294921,2670602,688144,2801688,573471])) (lf 1 [150406,280457,1838089,196609,196611,65568,65569,327714,327716,327720,327722,327732,950272,557057,557058,557060,688136,3063817,688144,3588120,573471]))
-set_option maxRecDepth 8192 in
-private lemma r28_k2_ok : checkLayer (r := 5) (cd := 6) 2 (VTree.ofFun 5 (fun a => (maskWeightFast r28_ws a : ℤ) + (1 : ℤ) * (2 : ℤ) - (10 : ℤ))) (0 : ℤ) (patGens 28) r28_fi r28_prev r28_k2_fc r28_k2_tr = true := by decide +kernel
-private def r28_k3_fc : List FCutCert := [d [1,2,9] 26 [5,6,7,0,1,3],d [1,4,17] 26 [5,6,7,0,2,4],d [1,8,17] 26 [5,6,7,0,3,4],d [1,3,16] 26 [5,6,7,0,4,1],d [1,5,16] 26 [5,6,7,0,4,2],d [2,4,10] 26 [5,6,7,1,2,3],d [2,4,18] 26 [5,6,7,1,2,4],d [2,3,16] 26 [5,6,7,1,4,0],d [2,6,16] 26 [5,6,7,1,4,2],d [2,10,16] 26 [5,6,7,1,4,3],d [4,8,20] 26 [5,6,7,2,3,4],d [4,5,16] 26 [5,6,7,2,4,0],d [4,12,16] 26 [5,6,7,2,4,3],d [1,8,10] 26 [5,6,7,3,0,1],d [1,8,12] 26 [5,6,7,3,0,2],d [1,8,24] 26 [5,6,7,3,0,4],d [2,8,9] 26 [5,6,7,3,1,0],d [2,8,12] 26 [5,6,7,3,1,2],d [2,8,24] 26 [5,6,7,3,1,4],d [4,8,9] 26 [5,6,7,3,2,0],d [4,8,10] 26 [5,6,7,3,2,1],d [4,8,24] 26 [5,6,7,3,2,4],d [8,9,16] 26 [5,6,7,3,4,0],d [8,10,16] 26 [5,6,7,3,4,1],d [8,12,16] 26 [5,6,7,3,4,2],d [1,16,24] 26 [5,6,7,4,0,3],d [2,16,17] 26 [5,6,7,4,1,0],d [2,16,20] 26 [5,6,7,4,1,2],d [2,16,24] 26 [5,6,7,4,1,3],d [4,16,18] 26 [5,6,7,4,2,1],d [4,16,24] 26 [5,6,7,4,2,3],d [8,16,17] 26 [5,6,7,4,3,0],d [8,16,18] 26 [5,6,7,4,3,1],d [8,16,20] 26 [5,6,7,4,3,2],t [1,2,4,8,16] 224 [] 12]
-private def r28_k3_tr : BnbTree := br 8 (br 1 (br 2 (br 4 (br 9 (br 18 (lf 1 [149386,149388,412560,3075,3077,2054,2577,3601,3092,819200,425985,425986,425988,557064,163849,163858,704543]) (lf 1 [18309,18310,149386,412562,3075,133388,2321,3345,2578,134162,3348,819200,425985,425986,425988,557064,163849,966674,704543])) (lf 1 [411529,412560,3075,2181,2054,1289,1545,2313,133641,3337,3593,3082,3084,2321,819200,425985,425986,425988,557064,1097737,704543])) (lf 1 [411524,412548,515,132228,1284,2180,2308,3078,2570,2573,2321,65547,196620,196638,819200,425985,425986,1884164,557064,704543])) (br 16 (lf 2 [935810,936834,131714,132226,132610,133250,133634,134146,134147,1156,134150,2313,134412,133649,458757,327686,1736704,950273,3457026,1212424,1212432,1490975]) (lf 1 [411522,412546,131714,1154,1538,395266,2313,2316,65543,65544,196617,196634,196635,327708,458781,819200,425985,2932738,557064,1753104,704543]))) (br 24 (lf 2 [935809,936833,131841,132353,132609,133377,133633,643,133385,133641,133258,133260,65539,65540,983074,1736704,3588097,163848,688152,1490975]) (lf 1 [411521,412545,1281,1537,2305,2561,658433,642,3202,515,3204,3078,3210,3212,3218,3220,196608,196609,589849,819200,2932737,557064,1097752,704543]))) (br 24 (br 9 (br 10 (lf 1 [281476,411528,19346,394241,394242,1027,1029,1030,526344,133260,2578,65546,819200,2015240,688137,688138,950296,704543]) (lf 1 [150402,411528,150418,394241,1027,1029,1030,526344,133258,133642,196625,458772,819200,2146312,688137,704522,950296,704543])) (lf 1 [19329,19331,19333,411528,19345,1030,526344,1289,1545,133385,133641,65538,65549,65550,458768,458771,819200,2015240,1490953,950296,704543])) (br 16 (br 17 (br 9 (lf 1 [411528,150418,150420,394241,1027,1029,1030,132618,134158,458770,458773,819200,1753096,688137,557072,163857,835608,704543]) (lf 1 [19333,411528,19346,150420,1027,1030,1545,2313,265225,134282,3212,458767,458768,458771,819200,1622024,1359881,557072,163857,442392,704543])) (lf 1 [411528,412561,3075,1029,1030,2184,1289,2313,2186,133260,2321,2577,3220,458754,458770,458773,819200,1753096,557072,1490961,704536,704543])) (lf 1 [411528,412560,395265,395266,1027,395268,1029,2054,196630,196631,196632,720927,720928,720929,819200,3194888,4636688,704543])))
-private lemma r28_k3_ok : checkLayer (r := 5) (cd := 6) 3 (VTree.ofFun 5 (fun a => (maskWeightFast r28_ws a : ℤ) + (1 : ℤ) * (3 : ℤ) - (10 : ℤ))) (0 : ℤ) (patGens 28) r28_fi r28_prev r28_k3_fc r28_k3_tr = true := by decide +kernel
-private def r28_k4_fc : List FCutCert := [d [0,8,16] 27 [5,6,7,8,4,3]]
-private def r28_k4_tr : BnbTree := br 9 (br 1 (br 0 (lf 2 [150402,280452,804744,936848,132610,134146,132356,3076,2184,2321,2578,3092,1474560,688129,163849,1753119]) (lf 2 [1197952,1198976,132610,2178,2562,134146,1284,2180,133380,134148,2570,983040,2015232,688129,163849,1753119])) (lf 2 [1197953,1198977,131329,393729,131841,918529,132353,132609,134145,131586,2562,3074,133123,395269,133393,3092,4636673,1212425,1753119])) (lf 1 [150400,281473,542601,1154,1538,3074,263300,1289,2185,2313,2569,3085,458752,1490953,835615])
-private lemma r28_k4_ok : checkLayer (r := 5) (cd := 1) 4 (VTree.ofFun 5 (fun a => (maskWeightFast r28_ws a : ℤ) + (1 : ℤ) * (4 : ℤ) - (10 : ℤ))) (0 : ℤ) (patGens 28) r28_fi r28_prev r28_k4_fc r28_k4_tr = true := by decide +kernel
-private def r28_k5_fc : List FCutCert := []
-private def r28_k5_tr : BnbTree := lf 1 [280448,150400,19332,280456,281488,257,3073,514,966687]
-private lemma r28_k5_ok : checkLayer (r := 5) (cd := 1) 5 (VTree.ofFun 5 (fun a => (maskWeightFast r28_ws a : ℤ) + (1 : ℤ) * (5 : ℤ) - (10 : ℤ))) (0 : ℤ) (patGens 28) r28_fi r28_prev r28_k5_fc r28_k5_tr = true := by decide +kernel
-private def r28_k6_fc : List FCutCert := []
-private def r28_k6_tr : BnbTree := lf 1 [411520,19329,19330,18308,149384,150416,1097759]
-private lemma r28_k6_ok : checkLayer (r := 5) (cd := 1) 6 (VTree.ofFun 5 (fun a => (maskWeightFast r28_ws a : ℤ) + (1 : ℤ) * (6 : ℤ) - (10 : ℤ))) (0 : ℤ) (patGens 28) r28_fi r28_prev r28_k6_fc r28_k6_tr = true := by decide +kernel
-private def r28_k7_fc : List FCutCert := []
-private def r28_k7_tr : BnbTree := lf 1 [281472,18312,19344,1228831]
-private lemma r28_k7_ok : checkLayer (r := 5) (cd := 1) 7 (VTree.ofFun 5 (fun a => (maskWeightFast r28_ws a : ℤ) + (1 : ℤ) * (7 : ℤ) - (10 : ℤ))) (5 : ℤ) (patGens 28) r28_fi r28_prev r28_k7_fc r28_k7_tr = true := by decide +kernel
-private lemma solve_row28 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_28 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 28) (hprev : ∀ pr ∈ r28_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r28_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 28, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 28, g < 2 ^ r28_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 28).all (· < 2 ^ r28_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r28_fi, b < 2 ^ r28_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r28_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r28_ws.length - 1 ∈ r28_fi := by decide
-  apply weight_from_fibers (r := r28_ws.length) (by decide) F e full (fun i => r28_ws[i.val]'i.isLt) 1 10 (by decide) (by decide) (5 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 7 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 7 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (5 : ℤ) else 0) - (if K = ∅ then (5 : ℤ) else 0) =
-      (if K.card = 7 then (5 : ℤ) else 0) - (if K.card = 0 then (5 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r28_ws) hKsub hk hne hGens hFi hTop hprev r28_k0_fc r28_k0_tr r28_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 3) 1 closed minSize (ws := r28_ws) hKsub hk hne hGens hFi hTop hprev r28_k1_fc r28_k1_tr r28_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 6) 2 closed minSize (ws := r28_ws) hKsub hk hne hGens hFi hTop hprev r28_k2_fc r28_k2_tr r28_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 6) 3 closed minSize (ws := r28_ws) hKsub hk hne hGens hFi hTop hprev r28_k3_fc r28_k3_tr r28_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r28_ws) hKsub hk hne hGens hFi hTop hprev r28_k4_fc r28_k4_tr r28_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r28_ws) hKsub hk hne hGens hFi hTop hprev r28_k5_fc r28_k5_tr r28_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r28_ws) hKsub hk hne hGens hFi hTop hprev r28_k6_fc r28_k6_tr r28_k6_ok
-    simpa [hk] using h
-  | 7 =>
-    have h := checkLayer_sound (cd := 1) 7 closed minSize (ws := r28_ws) hKsub hk hne hGens hFi hTop hprev r28_k7_fc r28_k7_tr r28_k7_ok
-    simpa [hk] using h
-  | _ + 8 => omega
+    (hno_12 : ¬ HasCopy 6 mi_12 F)
+    (hno_16 : ¬ HasCopy 5 mi_16 F)
+    (hno_26 : ¬ HasCopy 6 mi_26 F)
+    (hno_27 : ¬ HasCopy 6 mi_27 F)
+    (hcopy : HasCopy 5 mi_28 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 5 F closed empty full minSize mi_28 miExp_28 [(15,23)] 0x80808001 wVec_28 fastW_28 1 10 5 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 5) ≤ 255 := by decide
+  have uBat {kv bj : ℕ} (hk : K.card = kv) := @unary_batch_list 5 kv bj F e K sub hk D hD v hv 0x80808001 hGenF
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 5 kv bj F e K sub hk D hD v hv 0x80808001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 5 0 hn255 (cFn_28 0) 0 5 0x80808001 [] (rowZ_28 0) (rowO_28 0) bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 25 0x1d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_list (stable 0 hk_eq) (rowO_28 0) (by decide +kernel)) cert_28_0
+  · have hz_u_26 := uBat hk_eq mi_26 hno_26 (unpackBytes 6 0x1716140f0e0c) (unpackPerms 6 0x3504220035142100352411004503220045132100452311) (by decide +kernel)
+    have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_28 0) [0x210435] (by decide +kernel)
+    exact cert_step 5 0 hn255 (cFn_28 1) 0 0 0x80808001 (rowFbs_28 1) (rowZ_28 1) [31] bit join hgens hfb_12 (zeros_append (exclude_list (exclude 1 hk_eq) (unpackBytes 16 0x19151312110d0b0a0907060504030201) (by decide +kernel)) hz_u_26) (stable_top (stable 1 hk_eq 31 (Or.inl rfl))) cert_28_1
+  · have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_28 1) (unpackPerms 16 0x321466003204660031046600210466004213660042036600410366002103660043126600432166004302660043206600430166004310660042016600320166) (by decide +kernel)
+    have hfb_16 := fBat hk_eq mi_16 hno_16 (rowFl_28 2) (unpackPerms 7 0x43266000431660004306600032166000420660003206600041066) (by decide +kernel)
+    have hfb_26 := fBat hk_eq mi_26 hno_26 (rowFl_28 3) (unpackPerms 30 0x2134660001346600312466002034660010346600302466003204660031046600124366000243660014326600214366000143660041236600421366002043660010436600402366004203660012036600401366003241660041326600423166003240660040326600103266004230660031406600403166) (by decide +kernel)
+    have hfb_27 := fBat hk_eq mi_27 hno_27 (rowFl_28 4) (unpackPerms 3 0x2143660020436600104366) (by decide +kernel)
+    exact cert_step 5 6 hn255 (cFn_28 2) 0 0 0x80808001 (rowFbs_28 2) (rowZ_28 2) [31] bit join hgens (forbs_append (forbs_append (forbs_append hfb_12 hfb_16) hfb_26) hfb_27) (exclude_list (exclude 2 hk_eq) (unpackBytes 6 0x110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 31 (Or.inl rfl))) cert_28_2
+  · have hfb_12 := fBat hk_eq mi_12 hno_12 (rowFl_28 5) (unpackPerms 9 0x4327660043176600421766003217660043076600420766003207660041076600310766) (by decide +kernel)
+    have hfb_26 := fBat hk_eq mi_26 hno_26 (rowFl_28 6) (unpackPerms 47 0x23476600134766000347660024376600143766003247660012476600024766003427660042376600432766001237660002376600142766001327660004276600032766003147660021476600014766004137660043176600213766000137660023176600421766003217660003176600304766002047660010476600340766004037660043076600203766001037660024076600230766004027660042076600320766001407660013076600401766004107660030176600310766) (by decide +kernel)
+    have hfb_27 := fBat hk_eq mi_27 hno_27 (rowFl_28 7) (unpackPerms 16 0x214766003047660042376600413766002137660040376600203766001037660031276600302766004317660032176600401766003207660041076600210766) (by decide +kernel)
+    exact cert_step 5 7 hn255 (cFn_28 3) 0 0 0x80808001 (rowFbs_28 3) (rowZ_28 3) [31] bit join hgens (forbs_append (forbs_append hfb_12 hfb_26) hfb_27) (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 31 (Or.inl rfl))) cert_28_3
+  · have hfb_27 := fBat hk_eq mi_27 hno_27 (rowFl_28 8) (unpackPerms 6 0x4387660042876600328766004187660031876600308766) (by decide +kernel)
+    exact cert_step 5 3 hn255 (cFn_28 4) 0 0 0x80808001 (rowFbs_28 4) [] [31] bit join hgens hfb_27 (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 31 (Or.inl rfl))) cert_28_4
+  · exact cert_step 5 0 hn255 (cFn_28 5) 0 0 0x80808001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 31 (Or.inl rfl))) cert_28_5
+  · exact cert_step 5 0 hn255 (cFn_28 6) 0 0 0x80808001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 31 (Or.inl rfl))) cert_28_6
+  · exact cert_step 5 0 hn255 (cFn_28 7) 5 0 0x80808001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 7 hk_eq 31 (Or.inl rfl))) cert_28_7
 
--- ==================== Row 29 (r=6) ====================
-private def r29_ws : List ℕ := [3,3,3,3,3,3]
-private def r29_fi : List ℕ := [0,31,47,63]
-private def r29_prev : List ℕ := [7,8,12,16,26,27,28]
-private def r29_k0_fc : List FCutCert := []
-private def r29_k0_tr : BnbTree := lf 1 [1081345,1081346,688131,1081348,688133,688134,294919,1081352,688137,688138,294923,688140,294925,294926,1081360,688145,688146,294931,688148,294933,294934,688152,294937,294938,294940,311327,1081376,688161,688162,294947,688164,294949,294950,688168,294953,294954,294956,311343,688176,294961,294962,294964,294968,704575]
-private lemma r29_k0_ok : checkLayer (r := 6) (cd := 1) 0 (VTree.ofFun 6 (fun a => (maskWeightFast r29_ws a : ℤ) + (1 : ℤ) * (0 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 29) r29_fi r29_prev r29_k0_fc r29_k0_tr = true := by decide +kernel
-private def r29_k1_fc : List FCutCert := [d [7,11] 28 [0,1,6,2,3],d [7,13] 28 [0,2,6,1,3],d [7,14] 28 [1,2,6,0,3],d [7,19] 28 [0,1,6,2,4],d [7,21] 28 [0,2,6,1,4],d [7,22] 28 [1,2,6,0,4],d [7,35] 28 [0,1,6,5,2],d [7,37] 28 [0,2,6,5,1],d [7,38] 28 [1,2,6,5,0],q [25,41,49,56] [(25,41,28,[0,3,6,5,4]),(25,49,28,[0,4,6,5,3]),(25,56,28,[3,4,6,5,0]),(41,49,28,[0,5,6,3,4]),(41,56,28,[3,5,6,0,4]),(49,56,28,[4,5,6,0,3])],q [11,19,25,26] [(11,19,28,[0,1,6,3,4]),(11,25,28,[0,3,6,1,4]),(11,26,28,[1,3,6,0,4]),(19,25,28,[0,4,6,1,3]),(19,26,28,[1,4,6,0,3]),(25,26,28,[3,4,6,0,1])],q [25,26,28,56] [(25,26,28,[3,4,6,0,1]),(25,28,28,[3,4,6,2,0]),(25,56,28,[3,4,6,5,0]),(26,28,28,[3,4,6,2,1]),(26,56,28,[3,4,6,5,1]),(28,56,28,[3,4,6,5,2])],q [26,42,50,56] [(26,42,28,[1,3,6,5,4]),(26,50,28,[1,4,6,5,3]),(26,56,28,[3,4,6,5,1]),(42,50,28,[1,5,6,3,4]),(42,56,28,[3,5,6,1,4]),(50,56,28,[4,5,6,1,3])],q [14,22,26,28] [(14,22,28,[1,2,6,3,4]),(14,26,28,[1,3,6,2,4]),(14,28,28,[2,3,6,1,4]),(22,26,28,[1,4,6,2,3]),(22,28,28,[2,4,6,3,1]),(26,28,28,[3,4,6,2,1])],q [28,44,52,56] [(28,44,28,[2,3,6,5,4]),(28,52,28,[2,4,6,5,3]),(28,56,28,[3,4,6,5,2]),(44,52,28,[2,5,6,3,4]),(44,56,28,[3,5,6,2,4]),(52,56,28,[4,5,6,2,3])],q [21,22,28,52] [(21,22,28,[2,4,6,0,1]),(21,28,28,[2,4,6,3,0]),(21,52,28,[2,4,6,5,0]),(22,28,28,[2,4,6,3,1]),(22,52,28,[2,4,6,5,1]),(28,52,28,[2,4,6,5,3])],q [41,42,44,56] [(41,42,28,[3,5,6,0,1]),(41,44,28,[3,5,6,0,2]),(41,56,28,[3,5,6,0,4]),(42,44,28,[3,5,6,1,2]),(42,56,28,[3,5,6,1,4]),(44,56,28,[3,5,6,2,4])],q [11,35,41,42] [(11,35,28,[0,1,6,5,3]),(11,41,28,[0,3,6,5,1]),(11,42,28,[1,3,6,5,0]),(35,41,28,[0,5,6,1,3]),(35,42,28,[1,5,6,0,3]),(41,42,28,[3,5,6,0,1])],q [13,37,41,44] [(13,37,28,[0,2,6,5,3]),(13,41,28,[0,3,6,5,2]),(13,44,28,[2,3,6,5,0]),(37,41,28,[0,5,6,2,3]),(37,44,28,[2,5,6,0,3]),(41,44,28,[3,5,6,0,2])],q [35,38,42,50] [(35,38,28,[1,5,6,0,2]),(35,42,28,[1,5,6,0,3]),(35,50,28,[1,5,6,0,4]),(38,42,28,[1,5,6,2,3]),(38,50,28,[1,5,6,2,4]),(42,50,28,[1,5,6,3,4])],q [14,38,42,44] [(14,38,28,[1,2,6,5,3]),(14,42,28,[1,3,6,5,2]),(14,44,28,[2,3,6,5,1]),(38,42,28,[1,5,6,2,3]),(38,44,28,[2,5,6,1,3]),(42,44,28,[3,5,6,1,2])],q [49,50,52,56] [(49,50,28,[4,5,6,0,1]),(49,52,28,[4,5,6,0,2]),(49,56,28,[4,5,6,0,3]),(50,52,28,[4,5,6,1,2]),(50,56,28,[4,5,6,1,3]),(52,56,28,[4,5,6,2,3])]]
-private def r29_k1_tr : BnbTree := br 7 (lf 2 [20363,282509,22414,151443,151445,22435,284581,22438,153516,196617,196618,196621,196623,65553,65554,196627,65556,196629,2785280,1998849,1998850,1212419,1998852,1212421,1212422,425991,1998856,1212425,1212426,1212428,1998864,1212433,1212434,1212436,1212440,1998880,1212449,1212450,1212452,1212456,1212464,1753151]) (lf 3 [1462151,1464199,399495,399623,399879,720896,720897,720898,720899,720900,720901,720902,720903,720904,196617,458763,196620,196622,458768,4227072,3047425,3047426,1867779,3047428,1867781,1867782,10928135,3047432,1867785,1867786,1867788,3047440,1867793,1867794,1867796,1867800,3047456,1867809,1867810,1867812,1867816,1867824,2670655])
-private lemma r29_k1_ok : checkLayer (r := 6) (cd := 5) 1 (VTree.ofFun 6 (fun a => (maskWeightFast r29_ws a : ℤ) + (1 : ℤ) * (1 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 29) r29_fi r29_prev r29_k1_fc r29_k1_tr = true := by decide +kernel
-private def r29_k2_fc0 : List FCutCert := [d [3,6] 28 [1,6,7,0,2],d [3,9] 28 [0,6,7,1,3],d [3,10] 28 [1,6,7,0,3],d [3,17] 28 [0,6,7,1,4],d [3,18] 28 [1,6,7,0,4],d [3,33] 28 [0,6,7,5,1],d [3,34] 28 [1,6,7,0,5],d [5,9] 28 [0,6,7,2,3],d [5,12] 28 [2,6,7,0,3],d [5,17] 28 [0,6,7,2,4],d [5,20] 28 [2,6,7,0,4],d [5,33] 28 [0,6,7,5,2],d [5,36] 28 [2,6,7,5,0],d [6,10] 28 [1,6,7,2,3],d [6,12] 28 [2,6,7,1,3],d [6,18] 28 [1,6,7,2,4],d [6,20] 28 [2,6,7,1,4],d [6,34] 28 [1,6,7,5,2],d [6,36] 28 [2,6,7,5,1],d [9,10] 28 [3,6,7,0,1],d [9,12] 28 [3,6,7,0,2],d [9,17] 28 [0,6,7,3,4],d [9,24] 28 [3,6,7,0,4],d [9,33] 28 [0,6,7,5,3],d [9,40] 28 [3,6,7,5,0],d [10,12] 28 [3,6,7,1,2],d [10,18] 28 [1,6,7,3,4],d [10,24] 28 [3,6,7,1,4],d [10,34] 28 [1,6,7,5,3],d [10,40] 28 [3,6,7,5,1],d [12,20] 28 [2,6,7,3,4],d [12,24] 28 [3,6,7,2,4],d [12,36] 28 [2,6,7,5,3],d [12,40] 28 [3,6,7,5,2],d [17,18] 28 [4,6,7,0,1],d [17,20] 28 [4,6,7,0,2],d [17,24] 28 [4,6,7,0,3],d [17,33] 28 [0,6,7,5,4],d [17,48] 28 [4,6,7,5,0],d [18,20] 28 [4,6,7,1,2],d [18,24] 28 [4,6,7,1,3],d [18,34] 28 [1,6,7,5,4],d [18,48] 28 [4,6,7,5,1],d [20,24] 28 [4,6,7,2,3],d [20,36] 28 [2,6,7,5,4],d [20,48] 28 [4,6,7,5,2],d [24,40] 28 [3,6,7,5,4],d [24,48] 28 [4,6,7,5,3],d [33,34] 28 [5,6,7,0,1],d [33,36] 28 [5,6,7,0,2],d [33,40] 28 [5,6,7,0,3],d [33,48] 28 [5,6,7,0,4],d [34,36] 28 [5,6,7,1,2],d [34,40] 28 [5,6,7,1,3],d [34,48] 28 [5,6,7,1,4],d [36,40] 28 [5,6,7,2,3],d [36,48] 28 [5,6,7,2,4],d [40,48] 28 [5,6,7,3,4],q [3,5,9,17,33] [(3,5,28,[0,6,7,1,2]),(3,9,28,[0,6,7,1,3]),(3,17,28,[0,6,7,1,4]),(3,33,28,[0,6,7,5,1]),(5,9,28,[0,6,7,2,3]),(5,17,28,[0,6,7,2,4]),(5,33,28,[0,6,7,5,2]),(9,17,28,[0,6,7,3,4]),(9,33,28,[0,6,7,5,3]),(17,33,28,[0,6,7,5,4])],q [3,33,34] [(3,33,28,[0,6,7,5,1]),(3,34,28,[1,6,7,0,5]),(33,34,28,[5,6,7,0,1])]]
-private def r29_k2_fc1 : List FCutCert := [q [3,6,10,18,34] [(3,6,28,[1,6,7,0,2]),(3,10,28,[1,6,7,0,3]),(3,18,28,[1,6,7,0,4]),(3,34,28,[1,6,7,0,5]),(6,10,28,[1,6,7,2,3]),(6,18,28,[1,6,7,2,4]),(6,34,28,[1,6,7,5,2]),(10,18,28,[1,6,7,3,4]),(10,34,28,[1,6,7,5,3]),(18,34,28,[1,6,7,5,4])],q [9,10,12,24,40] [(9,10,28,[3,6,7,0,1]),(9,12,28,[3,6,7,0,2]),(9,24,28,[3,6,7,0,4]),(9,40,28,[3,6,7,5,0]),(10,12,28,[3,6,7,1,2]),(10,24,28,[3,6,7,1,4]),(10,40,28,[3,6,7,5,1]),(12,24,28,[3,6,7,2,4]),(12,40,28,[3,6,7,5,2]),(24,40,28,[3,6,7,5,4])],q [12,36,40] [(12,36,28,[2,6,7,5,3]),(12,40,28,[3,6,7,5,2]),(36,40,28,[5,6,7,2,3])],q [17,18,20,24,48] [(17,18,28,[4,6,7,0,1]),(17,20,28,[4,6,7,0,2]),(17,24,28,[4,6,7,0,3]),(17,48,28,[4,6,7,5,0]),(18,20,28,[4,6,7,1,2]),(18,24,28,[4,6,7,1,3]),(18,48,28,[4,6,7,5,1]),(20,24,28,[4,6,7,2,3]),(20,48,28,[4,6,7,5,2]),(24,48,28,[4,6,7,5,3])],q [20,36,48] [(20,36,28,[2,6,7,5,4]),(20,48,28,[4,6,7,5,2]),(36,48,28,[5,6,7,2,4])],q [24,40,48] [(24,40,28,[3,6,7,5,4]),(24,48,28,[4,6,7,5,3]),(40,48,28,[5,6,7,3,4])],q [33,34,36,40,48] [(33,34,28,[5,6,7,0,1]),(33,36,28,[5,6,7,0,2]),(33,40,28,[5,6,7,0,3]),(33,48,28,[5,6,7,0,4]),(34,36,28,[5,6,7,1,2]),(34,40,28,[5,6,7,1,3]),(34,48,28,[5,6,7,1,4]),(36,40,28,[5,6,7,2,3]),(36,48,28,[5,6,7,2,4]),(40,48,28,[5,6,7,3,4])]]
-private def r29_k2_fc : List FCutCert := r29_k2_fc0 ++ r29_k2_fc1
-private def r29_k2_t0 : BnbTree := br 10 (br 3 (br 9 (br 12 (br 18 (br 17 (br 20 (br 33 (br 34 (br 36 (br 40 (lf 2 [151431,151435,20365,22413,22414,151443,151446,20380,153509,153510,153513,153514,6414,137237,3353,6169,7194,6172,137251,137260,6449,6705,7220,2523136,1736705,1736706,950275,1736708,950277,950278,1736712,950281,950282,950284,1736720,950289,950290,950292,950296,1736736,950305,950306,950308,950312,2015295]) (lf 1 [20359,20363,20365,20366,20377,546728,5139,5141,5142,5146,5148,5155,5157,5158,6312,6440,6696,7209,5674,458809,1212416,819201,819202,425987,819204,425989,425990,819208,425993,425994,425996,819216,426001,426002,426004,426008,819232,426017,426018,426020,2015272,966719])) (lf 1 [20363,20365,20366,20374,20378,546724,4615,4627,4629,4633,4636,4643,5284,5412,6308,6436,7204,5669,6694,458807,458808,1212416,819201,819202,425987,819204,425989,425990,819208,425993,425994,425996,819216,426001,426002,426004,426008,819232,426017,426018,2539556,966719])) (lf 1 [20359,20363,20365,20366,20378,546722,4371,4373,4374,4377,4380,4770,5282,5666,6306,6690,7202,4899,6442,458804,458805,458806,1212416,819201,819202,425987,819204,425989,425990,819208,425993,425994,425996,819216,426001,426002,426004,426008,819232,426017,3063842,966719])) (lf 1 [20359,20363,20365,20366,20373,546721,4243,4246,4249,4250,4252,4897,5409,5665,6433,6689,7201,5283,6309,458800,458801,458802,458803,1212416,819201,819202,425987,819204,425989,425990,819208,425993,425994,425996,819216,426001,426002,426004,426008,819232,3588129,966719])) (lf 6 [284551,677771,3821460,415649,415650,677797,808872,264711,657933,657934,657939,658580,265492,266388,266516,659860,267028,660628,660756,661012,661652,661780,662548,264981,268821,265750,268826,267036,852012,852013,2162754,7766016,5406721,5406722,3047427,5406724,3047429,3047430,5406728,3047433,3047434,3047436,5406736,3047441,3047442,13156372,3047448,5406752,6209599])) (lf 3 [153479,284558,1855377,284579,284581,22440,284585,2183,264331,133261,6285,264977,265489,265745,266513,266769,267025,136209,267537,267793,137489,268817,269329,133779,6291,3221,6297,6425,1507363,327717,327718,1114178,3833856,2654209,2654210,1474563,2654212,1474565,1474566,2654216,1474569,1474570,1474572,2654224,7913489,1474578,1474584,2654240,3063871])) (lf 3 [284551,284557,1855378,153505,153510,153512,284586,264459,264462,264850,265362,265746,266642,135698,266898,4882,267410,267794,268434,268818,269330,264979,268570,1507362,1507367,196649,196650,1245250,3833856,2654209,2654210,1474563,2654212,1474565,1474566,2654216,1474569,1474570,1474572,2654224,9093138,1474584,2654240,3063871])) (lf 2 [1200012,1202060,132615,5259,5387,395404,133388,133772,133900,135308,397580,135820,137356,137484,137740,138252,132877,135570,135315,134425,135964,136733,5417,458782,458784,458785,458815,458818,2523136,1736705,1736706,950275,1736708,950277,950278,1736712,950281,950282,6733836,1736720,426008,1736736,2015295])) (lf 2 [1200009,1202057,135815,132873,395529,395785,135561,397833,136457,137353,137481,137737,138249,132747,2707,5267,2837,3606,135449,135962,5276,136738,983060,458773,458775,458776,458815,458818,2523136,1736705,1736706,950275,1736708,950277,950278,1736712,7520265,950282,1736720,426008,1736736,2015295])) (lf 1 [544643,546691,1667,1795,2563,2691,3203,3331,4739,4867,5251,5379,137219,6659,7171,6279,6155,5139,4500,6422,5660,458753,458755,458756,458757,458758,65566,327742,65600,1212416,819201,819202,5160963,819204,425989,425990,819208,425994,819216,426008,819232,966719])) (lf 2 [1200010,1202058,132359,395402,395786,135306,135562,397834,137354,137482,137738,138250,132875,135821,133779,136470,134681,5274,5658,135969,5673,983042,983059,983065,458778,458780,458781,458815,458818,2523136,1736705,1736706,1736708,950277,950278,1736712,9617418,1736720,426008,1736736,2015295])
-private def r29_k2_tr : BnbTree := br 5 (br 6 (br 24 (r29_k2_t0) (lf 6 [677767,153483,3821464,2774948,269315,396299,658445,658446,265235,269331,658453,658454,659864,660120,660248,660632,660760,661016,661656,661784,662040,527641,4633,4634,266396,266524,3080214,3080219,3080223,3080228,3080232,3080235,3080238,3080239,2687035,7766016,5406721,5406722,5406724,3047429,3047430,5406728,5406736,37011480,5406752,6209599])) (lf 4 [2510726,2512774,394630,132742,395654,395910,396550,396806,135302,397702,398598,398854,137222,399494,137478,399878,400390,132871,135943,3213,5261,137486,135953,397974,267417,196608,1769485,1769486,2031631,2031632,2031633,2031634,1769530,196669,1769537,5144576,3571713,3571714,3571716,163845,22200326,3571720,3571728,3571744,4112447])) (lf 4 [2510725,2512773,394629,132869,395653,396037,396421,396805,397701,135941,398469,398853,399493,399621,399877,400389,132743,135815,137869,3342,5390,135829,135957,267546,2031623,2031624,2031625,2031626,2031627,2031628,2031676,2031681,5144576,3571713,3571714,3571716,22462469,3571720,3571728,3571744,4112447])
-set_option maxRecDepth 8192 in
-private lemma r29_k2_ok : checkLayer (r := 6) (cd := 7) 2 (VTree.ofFun 6 (fun a => (maskWeightFast r29_ws a : ℤ) + (1 : ℤ) * (2 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 29) r29_fi r29_prev r29_k2_fc r29_k2_tr = true := by decide +kernel
-private def r29_k3_fc : List FCutCert := [d [1,2] 28 [6,7,8,0,1],d [1,4] 28 [6,7,8,0,2],d [1,8] 28 [6,7,8,0,3],d [1,16] 28 [6,7,8,0,4],d [1,32] 28 [6,7,8,0,5],d [2,4] 28 [6,7,8,1,2],d [2,8] 28 [6,7,8,1,3],d [2,16] 28 [6,7,8,1,4],d [2,32] 28 [6,7,8,5,1],d [4,8] 28 [6,7,8,2,3],d [4,16] 28 [6,7,8,2,4],d [4,32] 28 [6,7,8,5,2],d [8,16] 28 [6,7,8,3,4],d [8,32] 28 [6,7,8,5,3],d [16,32] 28 [6,7,8,5,4],q [1,2,4,8,16,32] [(1,2,28,[6,7,8,0,1]),(1,4,28,[6,7,8,0,2]),(1,8,28,[6,7,8,0,3]),(1,16,28,[6,7,8,0,4]),(1,32,28,[6,7,8,0,5]),(2,4,28,[6,7,8,1,2]),(2,8,28,[6,7,8,1,3]),(2,16,28,[6,7,8,1,4]),(2,32,28,[6,7,8,5,1]),(4,8,28,[6,7,8,2,3]),(4,16,28,[6,7,8,2,4]),(4,32,28,[6,7,8,5,2]),(8,16,28,[6,7,8,3,4]),(8,32,28,[6,7,8,5,3]),(16,32,28,[6,7,8,5,4])],d [4,12,32] 26 [6,7,8,2,5,3],d [8,12,32] 26 [6,7,8,3,5,2]]
-private def r29_k3_t0 : BnbTree := br 3 (br 5 (br 6 (br 9 (br 10 (br 17 (br 1 (br 32 (br 4 (br 2 (br 8 (br 16 (lf 1 [20364,151444,282520,284577,153506,22440,137228,266770,5140,7202,6184,1081344,688129,688130,294915,688132,294917,294918,688136,294921,294922,688144,294929,688160,1097791]) (br 18 (lf 1 [675728,284580,284584,268300,266388,266520,1081344,688129,688130,294915,688132,294917,294918,688136,294921,294922,294929,294930,688160,1097791]) (lf 1 [22412,675728,284578,22436,22440,133388,265234,266386,135698,5138,6674,3348,5140,6164,137242,1081344,688129,688130,294915,688132,294917,294918,688136,294921,294922,294929,1097746,688160,1097791]))) (lf 1 [675720,677768,268296,264460,266388,266520,269348,720908,1081344,688129,688130,294915,688132,294917,294918,1884168,294921,294922,294929,688160,1097791])) (lf 2 [1462146,1464194,266370,267266,267778,269314,657676,659732,266392,268312,266787,267300,268330,1507334,1507335,2260992,1474561,6209538,688131,1474564,688133,688134,688137,688138,688145,1474592,2277439])) (lf 1 [675716,677764,264460,266388,266520,269348,268328,720901,720905,720906,1081344,688129,294915,3063812,294917,294918,294921,294922,294929,688160,1097791])) (br 34 (br 12 (lf 1 [282516,282520,677792,266386,269348,268328,720904,720907,720909,720910,1081344,688129,294915,294917,294918,294921,294922,294924,294929,3063840,294946,1097791]) (lf 1 [675724,677772,659458,264460,266252,266380,267800,720910,720912,720913,1081344,688129,294915,294917,294918,294921,294922,3850252,294929,2670624,1081378,1097791])) (lf 1 [282514,282516,677792,266508,266520,267553,267298,268834,268324,720904,720907,720909,720910,1081344,688129,294915,294917,294918,294921,294922,294929,3063840,1097762,1097791]))) (lf 4 [3035009,3037057,265217,1054209,268545,269313,265356,1054732,1052818,268306,266388,1052948,266520,266776,267288,1053732,3080192,3080193,3080194,3080195,3080196,4620288,21151745,1474563,1474565,1474566,1474569,1474570,1474577,4636735])) (lf 1 [675729,284577,284584,264332,264977,266513,266769,269329,264722,268312,720911,1081344,294915,294917,294918,294921,294922,2277393,1097791])) (lf 2 [1462154,1464202,657546,264714,659594,659978,264460,268300,264722,267286,659736,1507343,2260992,688131,688133,688134,688137,5029898,2277439])) (lf 1 [675721,677769,263689,264457,264713,266505,266761,268297,267274,268429,266385,267544,720911,1081344,294915,294917,294918,3457033,1097791])) (lf 2 [1462150,1464198,656518,657542,265222,659590,660486,661510,264458,264714,264716,266764,267794,266776,266522,266524,1507343,2260992,688131,688133,6602758,2277439])) (br 48 (br 10 (lf 1 [675717,677765,264453,266501,267269,268805,263302,264332,266772,266392,720911,1081344,294915,2670597,294922,294960,1097791]) (lf 1 [675717,677765,263429,264453,266501,267269,265481,264714,265226,266378,266762,264332,720911,1081344,294915,2670597,1490954,294960,1097791])) (lf 1 [675717,677765,263429,264453,1054725,266374,266761,264332,266516,268952,268968,720911,1081344,294915,3063813,704560,1097791]))) (br 12 (br 5 (br 6 (lf 1 [675715,677763,264707,266755,267267,268291,264457,264330,266392,266523,720911,1081344,2670595,294917,294918,294924,1097791]) (lf 2 [1462147,1464195,657923,658435,659971,660483,661507,656518,265478,266502,661638,268550,264458,267018,659601,266514,1507343,2260992,6209539,688133,1884166,688140,2277439])) (br 9 (lf 1 [675715,677763,264707,266755,267267,263429,265221,266373,268293,266513,266898,720911,1081344,2277379,1097733,294921,294924,1097791]) (lf 1 [675715,677763,262787,263299,264707,267267,656517,266501,265222,263303,264457,266762,268299,264333,266381,720911,1081344,2670595,1097733,1490953,294924,1097791]))) (lf 1 [675715,677763,263683,265219,267267,268291,264453,266374,266761,264714,264332,266508,720911,1081344,2670595,704524,1097791]))
-private def r29_k3_tr : BnbTree := r29_k3_t0
-set_option maxRecDepth 8192 in
-private lemma r29_k3_ok : checkLayer (r := 6) (cd := 5) 3 (VTree.ofFun 6 (fun a => (maskWeightFast r29_ws a : ℤ) + (1 : ℤ) * (3 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 29) r29_fi r29_prev r29_k3_fc r29_k3_tr = true := by decide +kernel
-private def r29_k4_fc : List FCutCert := [d [0,16,32] 27 [6,7,8,9,5,4],d [0,4,32] 27 [6,7,8,9,5,2],d [0,4,16] 27 [6,7,8,9,4,2],d [0,8,32] 27 [6,7,8,9,5,3],d [0,8,16] 27 [6,7,8,9,4,3],d [0,4,8] 27 [6,7,8,9,2,3],d [0,2,32] 27 [6,7,8,9,5,1],d [0,2,8] 27 [6,7,8,9,1,3],d [0,2,4] 27 [6,7,8,9,1,2],d [0,2,16] 27 [6,7,8,9,1,4]]
-private def r29_k4_t0 : BnbTree := br 1 (br 5 (br 4 (br 16 (lf 6 [5394304,5396352,263302,659462,268294,659465,268297,394762,658442,135178,657932,135180,659473,135441,398353,657938,135186,399378,659480,659745,660001,398370,398372,137252,4636672,3833857,3833858,1474563,3833860,1474565,3833864,3833872,7782463]) (br 17 (br 18 (lf 1 [806784,808832,2054,4102,2057,4105,2058,4106,2060,6156,4240,4116,5140,4120,4376,4641,6178,5156,704512,557057,557058,163843,557060,163845,557064,163857,163858,1228863]) (lf 1 [806784,808832,2054,4102,2057,2313,2058,4106,137228,4368,135314,135698,136210,6674,135188,4120,4376,704512,557057,557058,163843,557060,163845,557064,163857,704530,1228863])) (lf 1 [806784,808832,2054,2182,2057,4105,2058,4106,2188,4108,4240,4368,5136,2321,2577,134161,4369,135697,5137,4242,4116,4121,6169,704512,557057,557058,163843,557060,163845,557064,49168,966673,1228863]))) (br 32 (br 6 (lf 1 [806784,808832,1156,1284,2308,4228,4356,5124,6148,2057,2058,2060,2188,4240,5136,2577,6162,4372,135704,704512,557057,557058,163843,180228,163845,163846,557064,557088,1228863]) (lf 1 [806784,808832,1156,1284,2180,2308,4228,4356,5124,1158,1542,134150,4614,5126,137222,2058,2060,2574,4240,4368,4624,2321,4884,704512,557057,557058,163843,180228,163845,704518,557064,557088,1228863])) (br 6 (lf 1 [806784,808832,1156,1284,2180,4228,4356,136196,4105,4106,4108,4364,4113,4114,4626,4116,4244,4120,4632,137260,589824,1359872,557057,557058,163843,180228,163845,163846,557064,835616,1228863]) (lf 1 [806784,808832,1156,1284,2180,3076,4228,137220,1158,2566,4102,4230,136198,6662,4106,4108,4364,4113,4114,4626,4372,4120,589824,1359872,557057,557058,163843,180228,163845,573446,557064,704544,1228863])))) (br 16 (lf 1 [806784,808832,1156,2180,2308,3076,4356,131845,132357,2309,3077,135173,4357,136197,6149,4103,4105,4620,4748,4113,135316,6180,704512,557057,557058,163843,1228805,557064,557072,1228863]) (lf 1 [806784,808832,1156,1284,3076,4228,4356,773,1285,264197,133381,3077,5125,6149,2054,2057,133772,4240,4368,5136,135697,6164,589824,1359872,557057,557058,163843,966661,557064,966672,1228863]))) (br 16 (br 4 (br 32 (lf 1 [806784,808832,769,1281,1537,2305,2561,3073,4353,4609,5121,6145,4357,6149,1158,4617,2570,2188,5137,4242,4248,704512,573441,557058,163843,557060,557064,557072,557088,1228863]) (br 5 (lf 1 [806784,808832,769,1281,1537,2305,2561,4353,4609,136193,6145,4230,2185,6153,4106,4108,5265,4114,4116,4120,4248,4642,704512,573441,557058,163843,557060,163845,557064,557072,1228863]) (lf 1 [806784,808832,769,1281,1537,2305,2561,3073,6145,1285,2309,3077,135173,135429,136197,6149,4102,4105,4617,4108,4625,4753,4116,704512,180225,557058,163843,557060,966661,557064,557072,49184,1228863]))) (br 6 (lf 2 [1724288,1726336,1180161,132353,132609,133377,133633,136193,137217,133380,3204,397444,132357,396293,397573,136197,137221,264329,4745,135692,4753,135700,1245185,2801664,1490945,1212418,425987,2146308,425990,1212424,1212432,2539583]) (lf 1 [806784,808832,513,131841,1281,1537,2305,2561,3073,4353,4609,5121,3076,4356,5124,6148,1285,2309,6149,132230,1542,133254,2566,135302,4615,589825,1359872,704513,557058,163843,573444,966662,557064,557072,1228863]))) (br 5 (lf 1 [806784,808832,524801,769,1281,1537,2305,2561,4609,5121,137217,2054,2057,2569,2058,2060,4240,4368,5136,4369,4625,4242,137368,589824,1359872,1097729,557058,163843,819205,557064,835600,1228863]) (lf 1 [806784,808832,769,1537,2305,3073,4609,132357,133125,2309,3077,135429,136197,137221,2054,133641,2060,4240,4624,4245,589824,589826,2015232,557058,163843,1228805,557064,1359888,1228863])))
-private def r29_k4_t1 : BnbTree := br 8 (br 0 (br 1 (br 4 (br 16 (lf 2 [413573,151430,151434,151441,413586,939936,415649,153506,132227,133251,132358,136201,399372,134164,135188,4376,4632,4642,136228,1998848,1212417,1212418,1212420,1212424,1212432,2539583]) (lf 3 [22409,2641808,1857440,153506,284584,264195,264707,264197,2309,134149,264198,268294,264201,133385,264202,268298,2060,526476,266384,266512,397840,267280,6673,266386,134164,4372,135704,3047424,1867777,1867778,1867780,1867784,4505616,3850303])) (lf 3 [2641796,2643844,262659,132611,4611,263300,263428,264324,264452,266372,267268,137220,662532,264453,268293,659462,133129,4617,266250,2060,133644,6156,266384,266512,267024,267280,266769,266516,4628,659480,3047424,1867777,1867778,7258116,1867784,3850303])) (br 10 (lf 4 [3559297,3561345,393985,394753,395521,266241,397825,267265,1186305,132227,397315,137219,264452,397572,398340,661508,268420,395397,396293,2054,266374,395273,4105,4617,395276,790672,397584,266769,5137,4242,921620,397336,4096000,8830977,2523138,2523144,950282,5161023]) (lf 1 [806785,808833,769,918785,2305,2561,3073,4353,6145,1539,2563,1156,263556,3076,4101,4357,2054,5129,1546,133258,2314,135178,135306,135690,6154,133131,135179,5136,5392,950272,2932737,557058,557064,2146314,1228863]))) (br 3 (r29_k4_t0) (br 5 (br 16 (lf 1 [806784,808832,393729,769,1283,132611,2307,133635,134147,135171,4227,135683,136195,137219,4228,4102,4105,4361,4362,4113,4497,4498,704512,557058,1884163,688133,557064,557072,1228863]) (lf 1 [806784,808832,1281,1537,3073,4609,526339,2563,3075,4355,137219,133254,133513,2058,2060,4240,4368,4624,2578,4242,136211,589824,589826,2015232,557058,966659,163845,557064,1884176,1228863])) (lf 2 [1724288,1726336,132353,132609,133377,396289,1442435,132611,133635,134275,135171,397827,398339,399363,132357,264325,133381,135301,135429,133638,135430,394375,395271,135175,4240,4113,4245,589825,589826,2801664,1212418,3588099,2408453,1212424,2539583])))) (br 4 (br 16 (br 12 (br 20 (br 1 (br 9 (lf 2 [1724296,1726344,132099,135171,132101,135173,132102,135174,133384,135304,266760,137224,135178,4234,6154,398353,135186,266520,4632,6177,5666,1212417,1212418,1212420,4243464,425993,425996,1212432,426004,2539583]) (lf 1 [806792,808840,1027,4099,4229,5125,1030,1158,2312,4232,4616,2313,3081,135433,4617,5385,137225,135178,4113,5137,4120,557057,557058,557060,1753096,835593,163852,557072,163860,1228863])) (br 3 (lf 1 [806785,808833,769,1281,2305,4353,4609,5121,6145,1029,5125,1030,2184,4360,4616,6152,2313,2186,135320,589827,2015233,557058,163843,557060,704520,163852,557072,163860,1228863]) (lf 1 [806785,808833,769,2305,3073,4353,4609,525315,3075,136195,137219,1029,1285,1030,2312,4360,4105,4618,133259,135307,458755,1753089,557058,966659,557060,966664,163852,557072,163860,1228863]))) (lf 1 [806792,808840,2561,134657,4609,5121,133635,1029,6661,134662,2184,2312,1444360,4616,6152,3593,6153,133642,3601,2578,397332,5140,137752,4124,135324,135452,557058,557060,3325960,163852,557072,2670612,1228863])) (lf 2 [1724296,1726344,769,1025,132609,133633,134145,136193,132099,132611,394501,132102,2566,133384,135432,137224,2569,397833,395404,133388,134156,397452,135436,136204,137228,1245187,1212418,1212420,5029896,2277388,1212432,2539583])) (br 9 (br 10 (lf 1 [806792,808840,525313,1027,2051,1029,2053,1030,2054,2184,2312,2568,4232,4360,4616,2316,6156,4240,4368,5136,5137,6164,4632,589824,557058,557060,2932744,819209,163850,704528,1228863]) (lf 1 [806792,808840,525313,1027,2051,1029,2309,1030,2054,2184,2568,4232,4360,6152,526346,2186,2570,4106,6154,134412,4240,4368,5394,135704,136218,458752,557058,557060,2801672,819209,835594,966672,1228863])) (lf 1 [806792,808840,1537,2305,2561,5121,1027,3075,3077,4229,133254,133128,2312,788489,135433,134282,2060,4240,5136,4116,135704,397337,983044,557058,557060,2670600,835593,1884176,1228863]))) (br 5 (br 6 (br 0 (lf 1 [806788,808836,524801,515,1027,132100,1156,132356,2180,4228,4356,6148,2184,4232,4360,4616,4617,399372,2062,397328,2578,3090,3092,6184,950272,557058,3063812,819205,163846,180232,1228863]) (lf 1 [806784,808832,524801,515,1027,1156,1284,2180,2308,3076,4356,5124,6148,2184,2312,4360,6152,2569,4618,135308,5140,4632,589825,589826,2015232,557058,2408452,819205,163846,1228863])) (lf 1 [806788,808836,524801,515,1027,1156,2308,4228,6148,263174,1158,134150,4230,4614,136198,2184,2312,2568,4360,4616,6152,2186,2570,4364,2062,4110,458753,458754,557058,3457028,819205,966662,573448,1228863])) (lf 2 [1724292,1726340,2049,133377,133633,135681,136193,6145,131587,132099,394500,133380,268292,2229253,657157,6661,394246,526472,133640,397577,135180,919565,921613,4240,135704,136216,266393,2031621,1212418,5816324,2670597,4767752,2539583])))
-private def r29_k4_t2 : BnbTree := br 16 (br 4 (br 8 (br 3 (br 6 (lf 1 [806786,808834,524545,642,1154,1538,2178,2562,4226,4610,5122,6146,7170,4357,4361,2314,6154,4108,4113,4626,4116,135192,5153,3063810,819203,557060,163846,557064,557072,1228863]) (lf 1 [806786,808834,524545,642,1154,2178,3074,4226,136194,4613,1158,1286,2182,2310,135174,4230,5382,137222,4618,135436,4114,4116,4884,4120,2670594,819203,557060,966662,557064,557072,1228863])) (br 32 (br 5 (br 6 (lf 2 [1724290,1726338,132353,132609,133377,136193,137217,132610,133634,135298,135682,136194,137218,133635,396291,135683,2185,266505,133258,4369,135314,3850242,442371,1212420,425989,425990,1212424,1212432,1212448,2539583]) (lf 1 [806786,808834,1281,1537,2305,4609,5121,4226,5122,771,1539,133635,4611,4867,137219,132230,1286,133254,2310,134150,4230,135430,1359874,704515,557060,163845,1228806,557064,557072,557088,1228863])) (lf 1 [806786,808834,1537,3073,4353,4609,5121,393858,1154,1538,3074,4610,5122,2307,133635,132357,2181,4357,137221,1158,2310,2183,135303,2277378,49155,557060,966661,557064,557072,557088,1228863])) (lf 1 [806786,808834,769,1281,1537,2305,3073,1538,135170,4610,5122,6146,397315,4611,5123,6147,4229,4357,4486,4233,4361,4490,4113,4369,4498,4116,4372,4120,983046,2932738,573443,557060,557064,557072,1490976,1228863]))) (br 3 (br 6 (lf 1 [806786,808834,524545,642,1154,1538,2178,2562,4226,4610,136194,6146,1029,2184,2312,2568,4232,4616,6152,5385,2316,135448,589827,3063810,819203,557060,163846,835592,557072,1228863]) (lf 1 [806786,808834,524545,642,1154,2178,3074,4610,1029,132102,1158,2310,3078,135302,267270,137222,2184,4104,4360,133642,4364,4620,2318,458755,2408450,819203,557060,1228806,573448,557072,1228863])) (lf 1 [806786,808834,1537,2305,3073,4353,5121,642,263170,4610,6146,525315,1285,1030,1158,2312,4360,6153,133258,133642,397323,4236,4120,4641,983047,2932738,311299,557060,1753096,557072,1228863]))) (br 3 (br 10 (lf 1 [806786,808834,524545,642,525314,1154,1538,2178,2562,3074,4226,135682,6146,1156,2180,3076,4228,6148,4357,136198,2316,4882,4372,589825,3719170,819203,573444,819210,557072,1228863]) (lf 1 [806786,808834,524545,393730,642,2562,4226,4610,1156,394500,4228,1285,1158,134150,5126,137222,133258,2314,4362,2316,5132,135182,4366,4628,327681,589829,2801666,819203,1622020,835594,557072,1228863])) (lf 1 [806786,808834,1537,2561,135425,6145,393730,1154,2562,5122,6146,918019,1539,2307,2308,5124,2821,4229,1030,133254,134150,4102,263175,397319,4232,4489,135690,983048,3194882,966659,2146308,557072,1228863]))) (br 0 (br 3 (lf 2 [1724290,1726338,1179905,131714,132226,1968130,264322,133634,135298,135682,132356,264452,527620,133125,2054,268294,919816,135432,2057,2313,133130,133132,133388,135312,136208,3089,135186,135698,136210,6163,135188,3094,266262,135448,266266,1998848,7389186,1736707,2277392,2539583]) (br 4 (lf 1 [806786,808834,769,1537,2561,4353,7169,1154,1538,526338,2562,4610,657411,134147,133381,2182,2312,133512,137224,2057,4106,6410,4240,4368,4624,4114,4242,136210,266259,950272,2277378,704515,557060,1228816,1228863]) (lf 1 [806786,808834,1281,1537,2561,3073,4609,655874,1538,919554,4226,6146,524803,919811,658179,3075,6148,919558,394247,2440,133385,2058,4113,4625,397331,136211,4246,135447,950272,3325954,2277379,835588,1490960,1228863]))) (br 3 (br 6 (lf 1 [806784,808832,524545,642,1154,1538,133122,2178,2562,3074,4226,4610,2053,2313,4362,6154,2060,4368,5136,3089,4242,4626,5138,6164,589830,589831,589832,2670592,3194882,819203,163846,49168,1228863]) (lf 1 [806784,808832,524545,1538,2050,3074,4226,6146,133381,132230,264198,133254,3078,4358,136198,6150,133898,2060,4240,4624,4626,4372,589830,589831,589832,2670592,2539522,819203,1228806,180240,1228863])) (lf 0 [65545,49152,49154,49168])))
-private def r29_k4_tr : BnbTree := br 2 (r29_k4_t1) (r29_k4_t2)
-set_option maxRecDepth 8192 in
-private lemma r29_k4_ok : checkLayer (r := 6) (cd := 4) 4 (VTree.ofFun 6 (fun a => (maskWeightFast r29_ws a : ℤ) + (1 : ℤ) * (4 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 29) r29_fi r29_prev r29_k4_fc r29_k4_tr = true := by decide +kernel
-private def r29_k5_fc : List FCutCert := []
-private def r29_k5_tr : BnbTree := br 0 (lf 2 [937857,675714,808836,22409,151440,939936,133634,133123,1156,134149,135430,133256,133384,135304,137224,135690,133132,136208,1736704,2801727]) (br 4 (lf 3 [3035008,3037056,1281,263681,133121,266753,267265,1154,526466,264706,268290,266243,264197,266246,264200,264456,266376,266504,133129,133130,659480,3457024,1474564,4243519]) (lf 3 [3035008,3037056,525057,2305,264705,266753,1442306,515,1027,4099,263300,263428,919556,264324,133380,3076,266372,266500,267268,268292,263173,263174,395270,266246,526856,266252,266260,135192,3457024,4243460,4243519]))
-private lemma r29_k5_ok : checkLayer (r := 6) (cd := 1) 5 (VTree.ofFun 6 (fun a => (maskWeightFast r29_ws a : ℤ) + (1 : ℤ) * (5 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 29) r29_fi r29_prev r29_k5_fc r29_k5_tr = true := by decide +kernel
-private def r29_k6_fc : List FCutCert := []
-private def r29_k6_tr : BnbTree := lf 1 [677760,282497,153474,282500,20360,151440,22432,5122,135176,5136,1491007]
-private lemma r29_k6_ok : checkLayer (r := 6) (cd := 1) 6 (VTree.ofFun 6 (fun a => (maskWeightFast r29_ws a : ℤ) + (1 : ℤ) * (6 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 29) r29_fi r29_prev r29_k6_fc r29_k6_tr = true := by decide +kernel
-private lemma solve_row29 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_29 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 29) (hprev : ∀ pr ∈ r29_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r29_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 29, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 29, g < 2 ^ r29_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 29).all (· < 2 ^ r29_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r29_fi, b < 2 ^ r29_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r29_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r29_ws.length - 1 ∈ r29_fi := by decide
-  apply weight_from_fibers (r := r29_ws.length) (by decide) F e full (fun i => r29_ws[i.val]'i.isLt) 1 12 (by decide) (by decide) (0 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 6 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 6 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (0 : ℤ) else 0) - (if K = ∅ then (0 : ℤ) else 0) =
-      (if K.card = 6 then (0 : ℤ) else 0) - (if K.card = 0 then (0 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r29_ws) hKsub hk hne hGens hFi hTop hprev r29_k0_fc r29_k0_tr r29_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 5) 1 closed minSize (ws := r29_ws) hKsub hk hne hGens hFi hTop hprev r29_k1_fc r29_k1_tr r29_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 7) 2 closed minSize (ws := r29_ws) hKsub hk hne hGens hFi hTop hprev r29_k2_fc r29_k2_tr r29_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 5) 3 closed minSize (ws := r29_ws) hKsub hk hne hGens hFi hTop hprev r29_k3_fc r29_k3_tr r29_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 4) 4 closed minSize (ws := r29_ws) hKsub hk hne hGens hFi hTop hprev r29_k4_fc r29_k4_tr r29_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r29_ws) hKsub hk hne hGens hFi hTop hprev r29_k5_fc r29_k5_tr r29_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r29_ws) hKsub hk hne hGens hFi hTop hprev r29_k6_fc r29_k6_tr r29_k6_ok
-    simpa [hk] using h
-  | _ + 7 => omega
+    (hno_27 : ¬ HasCopy 6 mi_27 F)
+    (hno_28 : ¬ HasCopy 5 mi_28 F)
+    (hcopy : HasCopy 6 mi_29 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 6 F closed empty full minSize mi_29 miExp_29 [(31,47)] 0x8000800080000001 wVec_29 fastW_29 1 12 0 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 6) ≤ 255 := by decide
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 6 kv bj F e K sub hk D hD v hv 0x8000800080000001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 6 0 hn255 (cFn_29 0) 0 0 0x8000800080000001 [] (rowZ_29 0) (rowO_29 0) bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_list (stable 0 hk_eq) (rowO_29 0) (by decide +kernel)) cert_29_0
+  · have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_29 0) ((unpackPerms 64 0x10527000415070003051700031507000205170002150700054327000514370005341700054317000214370005043700053407000543070002043700010437000514270005241700054217000314270003241700050427000524070005420700030427000324070001042700050417000514070005410700030417000314070002041700021407000513270005231700053217000413270004231700043217000503270005230700053207000403270004230700043207000103270005031700051307000531070004031700041307000431070002031700021307000502170005120700052107000402170004120700042107000302170003120700032107) ++ (unpackPerms 10 0x21547000205470001054700021537000405370002053700010537000315270003251700030527)) (by decide +kernel)
+    exact cert_step 6 7 hn255 (cFn_29 1) 0 0 0x8000800080000001 (rowFbs_29 1) (rowZ_29 1) [63] bit join hgens hfb_28 (exclude_list (exclude 1 hk_eq) (unpackBytes 22 0x31292523222119151312110d0b0a0907060504030201) (by decide +kernel)) (stable_top (stable 1 hk_eq 63 (Or.inl rfl))) cert_29_1
+  · have hfb_27 := fBat hk_eq mi_27 hno_27 (rowFl_29 1) (unpackPerms 40 0x315477002154770030547700215377004053770020537700315277004052770032517700405177004250770032507700415077003150770021507700524377002143770050437700204377001043770031427700504277003241770050417700324077005140770041327700503277005431770042317700503177005230770051307700542177004321770050217700432077005120770043107700521077) (by decide +kernel)
+    have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_29 2) (unpackPerms 60 0x435770004257700032577000415770003157700021577000405770003057700020577000105770005347700054377000524770005427700032477000514770005417700031477000214770005047700054077000304770002047700010477000523770005327700042377000432770005137700053177000413770004317700021377000503770005307700040377000430770002037700010377000512770005217700041277000421770003127700032177000502770005207700040277000420770003027700032077000102770005017700051077000401770004107700030177000310770002017700021077) (by decide +kernel)
+    exact cert_step 6 7 hn255 (cFn_29 2) 0 0 0x8000800080000001 (rowFbs_29 2) (rowZ_29 2) [63] bit join hgens (forbs_append hfb_27 hfb_28) (exclude_list (exclude 2 hk_eq) (unpackBytes 7 0x21110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 63 (Or.inl rfl))) cert_29_2
+  · have hfb_27 := fBat hk_eq mi_27 hno_27 (rowFl_29 3) (unpackPerms 56 0x43587700425877003258770041587700315877002158770040587700305877002058770010587700534877005248770032487700314877002148770020487700104877005438770052387700423877005138770041387700213877005038770040387700203877001038770054287700432877005128770041287700312877005028770040287700302877001028770054187700531877004318770052187700421877003218770050187700401877003018770020187700540877005308770043087700520877004208770032087700510877004108770031087700210877) (by decide +kernel)
+    have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_29 4) (unpackPerms 15 0x548770005387700043877000528770004287700032877000518770004187700031877000218770005087700040877000308770002087700010877) (by decide +kernel)
+    exact cert_step 6 7 hn255 (cFn_29 3) 0 0 0x8000800080000001 (rowFbs_29 3) (rowZ_29 3) [63] bit join hgens (forbs_append hfb_27 hfb_28) (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 63 (Or.inl rfl))) cert_29_3
+  · have hfb_27 := fBat hk_eq mi_27 hno_27 (rowFl_29 5) (unpackPerms 15 0x5498770053987700439877005298770042987700329877005198770041987700319877002198770050987700409877003098770020987700109877) (by decide +kernel)
+    exact cert_step 6 4 hn255 (cFn_29 4) 0 0 0x8000800080000001 (rowFbs_29 4) [] [63] bit join hgens hfb_27 (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 63 (Or.inl rfl))) cert_29_4
+  · exact cert_step 6 0 hn255 (cFn_29 5) 0 0 0x8000800080000001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 63 (Or.inl rfl))) cert_29_5
+  · exact cert_step 6 0 hn255 (cFn_29 6) 0 0 0x8000800080000001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 63 (Or.inl rfl))) cert_29_6
 
--- ==================== Row 30 (r=5) ====================
-private def r30_ws : List ℕ := [3,3,3,3,3]
-private def r30_fi : List ℕ := [0,15,31]
-private def r30_prev : List ℕ := [7,8,12,16,26,27,28,29]
-private def r30_k0_fc : List FCutCert := []
-private def r30_k0_tr : BnbTree := lf 1 [950273,950274,557059,950276,557061,557062,163847,950280,557065,557066,163851,557068,163853,163854,49167,950288,557073,557074,163859,557076,163861,163862,557080,163865,163866,163868,442399]
-private lemma r30_k0_ok : checkLayer (r := 5) (cd := 1) 0 (VTree.ofFun 5 (fun a => (maskWeightFast r30_ws a : ℤ) + (1 : ℤ) * (0 : ℤ) - (11 : ℤ))) (-6 : ℤ) (patGens 30) r30_fi r30_prev r30_k0_fc r30_k0_tr = true := by decide +kernel
-private def r30_k1_fc : List FCutCert := [d [7] 26 [0,1,2,3,5,4],d [11] 26 [0,1,3,2,5,4],d [13] 26 [0,2,3,1,5,4],d [14] 26 [1,2,3,0,5,4],q [19,25,26] [(19,25,28,[0,4,5,1,3]),(19,26,28,[1,4,5,0,3]),(25,26,28,[3,4,5,0,1])],q [19,21,22] [(19,21,28,[0,4,5,1,2]),(19,22,28,[1,4,5,0,2]),(21,22,28,[2,4,5,0,1])],q [21,25,28] [(21,25,28,[0,4,5,2,3]),(21,28,28,[2,4,5,0,3]),(25,28,28,[3,4,5,0,2])],q [22,26,28] [(22,26,28,[1,4,5,2,3]),(22,28,28,[2,4,5,1,3]),(26,28,28,[3,4,5,1,2])]]
-private def r30_k1_tr : BnbTree := lf 2 [65540,65541,65542,65543,2523136,1736705,1736706,950275,1736708,950277,950278,196608,1736712,950281,950282,196609,950284,196610,196611,1736720,950289,950290,950292,950296,1228831]
-private lemma r30_k1_ok : checkLayer (r := 5) (cd := 3) 1 (VTree.ofFun 5 (fun a => (maskWeightFast r30_ws a : ℤ) + (1 : ℤ) * (1 : ℤ) - (11 : ℤ))) (0 : ℤ) (patGens 30) r30_fi r30_prev r30_k1_fc r30_k1_tr = true := by decide +kernel
-private def r30_k2_fc : List FCutCert := [q [3,5,9,17] [(3,5,28,[0,5,6,1,2]),(3,9,28,[0,5,6,1,3]),(3,17,28,[0,5,6,1,4]),(5,9,28,[0,5,6,2,3]),(5,17,28,[0,5,6,2,4]),(9,17,28,[0,5,6,3,4])],q [3,6,10,18] [(3,6,28,[1,5,6,0,2]),(3,10,28,[1,5,6,0,3]),(3,18,28,[1,5,6,0,4]),(6,10,28,[1,5,6,2,3]),(6,18,28,[1,5,6,2,4]),(10,18,28,[1,5,6,3,4])],q [9,10,12,24] [(9,10,28,[3,5,6,0,1]),(9,12,28,[3,5,6,0,2]),(9,24,28,[3,5,6,0,4]),(10,12,28,[3,5,6,1,2]),(10,24,28,[3,5,6,1,4]),(12,24,28,[3,5,6,2,4])],q [5,6,12,20] [(5,6,28,[2,5,6,0,1]),(5,12,28,[2,5,6,0,3]),(5,20,28,[2,5,6,0,4]),(6,12,28,[2,5,6,1,3]),(6,20,28,[2,5,6,1,4]),(12,20,28,[2,5,6,3,4])],q [17,18,20,24] [(17,18,28,[4,5,6,0,1]),(17,20,28,[4,5,6,0,2]),(17,24,28,[4,5,6,0,3]),(18,20,28,[4,5,6,1,2]),(18,24,28,[4,5,6,1,3]),(20,24,28,[4,5,6,2,3])]]
-private def r30_k2_tr : BnbTree := lf 4 [149379,149381,149382,149385,149386,149388,589824,589825,589826,589827,851972,4620288,3047425,3047426,3047428,3047432,3047440,3063839]
-private lemma r30_k2_ok : checkLayer (r := 5) (cd := 3) 2 (VTree.ofFun 5 (fun a => (maskWeightFast r30_ws a : ℤ) + (1 : ℤ) * (2 : ℤ) - (11 : ℤ))) (0 : ℤ) (patGens 30) r30_fi r30_prev r30_k2_fc r30_k2_tr = true := by decide +kernel
-private def r30_k3_fc : List FCutCert := [d [3,5] 29 [0,5,6,7,1,2],d [3,6] 29 [1,5,6,7,0,2],d [3,9] 29 [0,5,6,7,1,3],d [3,10] 29 [1,5,6,7,0,3],d [3,17] 29 [0,5,6,7,1,4],d [3,18] 29 [1,5,6,7,0,4],d [5,6] 29 [2,5,6,7,0,1],d [5,9] 29 [0,5,6,7,2,3],d [5,12] 29 [2,5,6,7,0,3],d [5,20] 29 [2,5,6,7,0,4],d [6,20] 29 [2,5,6,7,1,4],d [9,17] 29 [0,5,6,7,3,4],d [10,18] 29 [1,5,6,7,3,4],d [17,18] 29 [4,5,6,7,0,1],d [17,24] 29 [4,5,6,7,0,3],d [18,24] 29 [4,5,6,7,1,3],q [1,2,4,8,16] [(1,2,28,[5,6,7,0,1]),(1,4,28,[5,6,7,0,2]),(1,8,28,[5,6,7,0,3]),(1,16,28,[5,6,7,0,4]),(2,4,28,[5,6,7,1,2]),(2,8,28,[5,6,7,1,3]),(2,16,28,[5,6,7,1,4]),(4,8,28,[5,6,7,2,3]),(4,16,28,[5,6,7,2,4]),(8,16,28,[5,6,7,3,4])],q [5,17,20] [(5,17,29,[0,5,6,7,2,4]),(5,20,29,[2,5,6,7,0,4]),(17,20,29,[4,5,6,7,0,2])],q [6,18,20] [(6,18,29,[1,5,6,7,2,4]),(6,20,29,[2,5,6,7,1,4]),(18,20,29,[4,5,6,7,1,2])],q [9,10,12,24] [(9,10,29,[3,5,6,7,0,1]),(9,12,29,[3,5,6,7,0,2]),(9,24,29,[3,5,6,7,0,4]),(10,12,29,[3,5,6,7,1,2]),(10,24,29,[3,5,6,7,1,4]),(12,24,29,[3,5,6,7,2,4])],q [12,20,24] [(12,20,29,[2,5,6,7,3,4]),(12,24,29,[3,5,6,7,2,4]),(20,24,29,[4,5,6,7,2,3])]]
-private def r30_k3_tr : BnbTree := br 3 (br 17 (br 5 (br 18 (lf 3 [411526,411529,411530,196618,1900560,196627,458772,3047424,688131,688133,688145,688146,2670623]) (lf 1 [149385,149388,196620,196623,589840,196626,950272,163843,163845,163857,442386,835615])) (lf 1 [411525,1281,642,1284,1029,2053,133381,134149,196614,196615,196616,196617,458768,950272,163843,2146309,163857,835615])) (lf 1 [149382,133258,133260,196619,196621,196622,589840,196625,950272,163843,1228817,835615])) (lf 1 [411523,1537,1538,515,1027,2051,133635,134147,196608,196609,196610,196611,196612,196613,458768,950272,2670595,835615])
-private lemma r30_k3_ok : checkLayer (r := 5) (cd := 5) 3 (VTree.ofFun 5 (fun a => (maskWeightFast r30_ws a : ℤ) + (1 : ℤ) * (3 : ℤ) - (11 : ℤ))) (0 : ℤ) (patGens 30) r30_fi r30_prev r30_k3_fc r30_k3_tr = true := by decide +kernel
-private def r30_k4_fc : List FCutCert := [q [1,2,4,8,16] [(1,2,29,[5,6,7,8,0,1]),(1,4,29,[5,6,7,8,0,2]),(1,8,29,[5,6,7,8,0,3]),(1,16,29,[5,6,7,8,0,4]),(2,4,29,[5,6,7,8,1,2]),(2,8,29,[5,6,7,8,1,3]),(2,16,29,[5,6,7,8,1,4]),(4,8,29,[5,6,7,8,2,3]),(4,16,29,[5,6,7,8,2,4]),(8,16,29,[5,6,7,8,3,4])]]
-private def r30_k4_tr : BnbTree := br 3 (br 5 (br 10 (br 12 (br 17 (lf 2 [1197952,134150,2313,2569,2578,983040,163843,163845,163850,163852,163857,2015263]) (lf 1 [542592,2182,2185,2321,2577,3089,458752,32771,32773,32778,32780,442385,966687])) (lf 1 [542604,1542,1545,2188,2316,2572,3084,458752,32771,32773,32778,1228812,966687])) (lf 1 [542602,1286,1289,1546,2186,2314,2570,3082,458752,32771,32773,1359882,966687])) (lf 4 [2508677,1281,642,1284,393989,1029,394373,263685,2053,264325,395525,395781,396293,1546,2186,1900544,425987,5816325,4112415])) (lf 5 [3164035,1537,1538,515,393859,525059,1027,394371,525571,2051,526467,395523,526851,527363,1541,1545,2316,2424832,7782403,5160991])
-private lemma r30_k4_ok : checkLayer (r := 5) (cd := 1) 4 (VTree.ofFun 5 (fun a => (maskWeightFast r30_ws a : ℤ) + (1 : ℤ) * (4 : ℤ) - (11 : ℤ))) (0 : ℤ) (patGens 30) r30_fi r30_prev r30_k4_fc r30_k4_tr = true := by decide +kernel
-private def r30_k5_fc : List FCutCert := []
-private def r30_k5_tr : BnbTree := br 4 (lf 1 [673664,131329,2049,3074,1027,2051,2056,2184,294916,1097759]) (lf 1 [673668,262657,262786,263172,264204,1097732,1097759])
-private lemma r30_k5_ok : checkLayer (r := 5) (cd := 1) 5 (VTree.ofFun 5 (fun a => (maskWeightFast r30_ws a : ℤ) + (1 : ℤ) * (5 : ℤ) - (11 : ℤ))) (0 : ℤ) (patGens 30) r30_fi r30_prev r30_k5_fc r30_k5_tr = true := by decide +kernel
-private def r30_k6_fc : List FCutCert := []
-private def r30_k6_tr : BnbTree := lf 1 [542592,18305,18306,2049,514,1028,2056,1228831]
-private lemma r30_k6_ok : checkLayer (r := 5) (cd := 1) 6 (VTree.ofFun 5 (fun a => (maskWeightFast r30_ws a : ℤ) + (1 : ℤ) * (6 : ℤ) - (11 : ℤ))) (0 : ℤ) (patGens 30) r30_fi r30_prev r30_k6_fc r30_k6_tr = true := by decide +kernel
-private def r30_k7_fc : List FCutCert := []
-private def r30_k7_tr : BnbTree := lf 1 [411520,18305,18308,18312,2050,1359903]
-private lemma r30_k7_ok : checkLayer (r := 5) (cd := 1) 7 (VTree.ofFun 5 (fun a => (maskWeightFast r30_ws a : ℤ) + (1 : ℤ) * (7 : ℤ) - (11 : ℤ))) (6 : ℤ) (patGens 30) r30_fi r30_prev r30_k7_fc r30_k7_tr = true := by decide +kernel
-private lemma solve_row30 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_30 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 30) (hprev : ∀ pr ∈ r30_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r30_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 30, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 30, g < 2 ^ r30_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 30).all (· < 2 ^ r30_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r30_fi, b < 2 ^ r30_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r30_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r30_ws.length - 1 ∈ r30_fi := by decide
-  apply weight_from_fibers (r := r30_ws.length) (by decide) F e full (fun i => r30_ws[i.val]'i.isLt) 1 11 (by decide) (by decide) (6 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 7 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 7 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (6 : ℤ) else 0) - (if K = ∅ then (6 : ℤ) else 0) =
-      (if K.card = 7 then (6 : ℤ) else 0) - (if K.card = 0 then (6 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r30_ws) hKsub hk hne hGens hFi hTop hprev r30_k0_fc r30_k0_tr r30_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 3) 1 closed minSize (ws := r30_ws) hKsub hk hne hGens hFi hTop hprev r30_k1_fc r30_k1_tr r30_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 3) 2 closed minSize (ws := r30_ws) hKsub hk hne hGens hFi hTop hprev r30_k2_fc r30_k2_tr r30_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 5) 3 closed minSize (ws := r30_ws) hKsub hk hne hGens hFi hTop hprev r30_k3_fc r30_k3_tr r30_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r30_ws) hKsub hk hne hGens hFi hTop hprev r30_k4_fc r30_k4_tr r30_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r30_ws) hKsub hk hne hGens hFi hTop hprev r30_k5_fc r30_k5_tr r30_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r30_ws) hKsub hk hne hGens hFi hTop hprev r30_k6_fc r30_k6_tr r30_k6_ok
-    simpa [hk] using h
-  | 7 =>
-    have h := checkLayer_sound (cd := 1) 7 closed minSize (ws := r30_ws) hKsub hk hne hGens hFi hTop hprev r30_k7_fc r30_k7_tr r30_k7_ok
-    simpa [hk] using h
-  | _ + 8 => omega
+    (hno_26 : ¬ HasCopy 6 mi_26 F)
+    (hno_28 : ¬ HasCopy 5 mi_28 F)
+    (hno_29 : ¬ HasCopy 6 mi_29 F)
+    (hcopy : HasCopy 5 mi_30 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 5 F closed empty full minSize mi_30 miExp_30 [] 0x80008001 wVec_30 fastW_30 1 11 6 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 5) ≤ 255 := by decide
+  have uBat {kv bj : ℕ} (hk : K.card = kv) := @unary_batch_list 5 kv bj F e K sub hk D hD v hv 0x80008001 hGenF
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 5 kv bj F e K sub hk D hD v hv 0x80008001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 5 0 hn255 (cFn_30 0) 0 6 0x80008001 [] (rowZ_30 0) (rowO_30 0) bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 25 0x1d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_list (stable 0 hk_eq) (rowO_30 0) (by decide +kernel)) cert_30_0
+  · have hz_u_26 := uBat hk_eq mi_26 hno_26 (unpackBytes 4 0xf0e0c08) (unpackPerms 4 0x450322004513210045231100453211) (by decide +kernel)
+    have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_30 0) [0x21405] (by decide +kernel)
+    exact cert_step 5 0 hn255 (cFn_30 1) 0 0 0x80008001 (rowFbs_30 1) (rowZ_30 1) [31] bit join hgens hfb_28 (zeros_append (exclude_list (exclude 1 hk_eq) (unpackBytes 16 0x19151312110d0b0a0907060504030201) (by decide +kernel)) hz_u_26) (stable_top (stable 1 hk_eq 31 (Or.inl rfl))) cert_30_1
+  · have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_30 1) (unpackPerms 25 0x21466000304660004326600041366000431660002136600040366000430660002036600010366000412660004216600031266000321660004026600042066000302660003206600010266000401660004106600030166000310660002016600021066) (by decide +kernel)
+    exact cert_step 5 5 hn255 (cFn_30 2) 0 0 0x80008001 (rowFbs_30 2) (rowZ_30 2) [31] bit join hgens hfb_28 (exclude_list (exclude 2 hk_eq) (unpackBytes 6 0x110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 31 (Or.inl rfl))) cert_30_2
+  · have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_30 2) (unpackPerms 10 0x43766000427660003276600041766000317660002176600040766000307660002076600010766) (by decide +kernel)
+    have hfb_29 := fBat hk_eq mi_29 hno_29 (rowFl_30 3) (unpackPerms 26 0x32476600314766002147660030476600204766001047660042376600432766004137660043176600213766004037660043076600203766001037660042176600312766004207660032076600102766004017660041076600301766003107660020176600210766) (by decide +kernel)
+    exact cert_step 5 6 hn255 (cFn_30 3) 0 0 0x80008001 (rowFbs_30 3) (rowZ_30 3) [31] bit join hgens (forbs_append hfb_28 hfb_29) (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 31 (Or.inl rfl))) cert_30_3
+  · have hfb_29 := fBat hk_eq mi_29 hno_29 (rowFl_30 4) (unpackPerms 10 0x438766004287660032876600418766003187660021876600408766003087660020876600108766) (by decide +kernel)
+    exact cert_step 5 4 hn255 (cFn_30 4) 0 0 0x80008001 (rowFbs_30 4) [] [31] bit join hgens hfb_29 (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 31 (Or.inl rfl))) cert_30_4
+  · exact cert_step 5 0 hn255 (cFn_30 5) 0 0 0x80008001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 31 (Or.inl rfl))) cert_30_5
+  · exact cert_step 5 0 hn255 (cFn_30 6) 0 0 0x80008001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 31 (Or.inl rfl))) cert_30_6
+  · exact cert_step 5 0 hn255 (cFn_30 7) 6 0 0x80008001 [] [] [31] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 7 hk_eq 31 (Or.inl rfl))) cert_30_7
 
--- ==================== Row 31 (r=6) ====================
-private def r31_ws : List ℕ := [3,3,3,3,3,3]
-private def r31_fi : List ℕ := [0,15,51,63]
-private def r31_prev : List ℕ := [7,8,12,16,26,27,28,29,30]
-private def r31_k0_fc : List FCutCert := []
-private def r31_k0_tr : BnbTree := lf 1 [1081345,1081346,688131,1081348,688133,688134,294919,1081352,688137,688138,294923,688140,294925,294926,1081360,688145,688146,294931,688148,294933,294934,688152,294937,294938,294940,1081376,688161,688162,294947,688164,294949,294950,688168,294953,294954,294956,688176,294961,294962,294964,294968,704575]
-private lemma r31_k0_ok : checkLayer (r := 6) (cd := 1) 0 (VTree.ofFun 6 (fun a => (maskWeightFast r31_ws a : ℤ) + (1 : ℤ) * (0 : ℤ) - (12 : ℤ))) (-6 : ℤ) (patGens 31) r31_fi r31_prev r31_k0_fc r31_k0_tr = true := by decide +kernel
-private def r31_k1_fc : List FCutCert := [d [7] 28 [0,1,2,6,3],d [11] 28 [0,1,3,6,2],d [13] 28 [0,2,3,1,6],d [14] 28 [1,2,3,6,0],d [19] 28 [0,1,4,5,6],d [35] 28 [0,1,5,6,4],d [49] 28 [0,4,5,6,1],d [50] 28 [1,4,5,6,0],q [28,44,52,56,60] [(28,44,28,[2,3,6,5,4]),(28,52,28,[2,4,6,5,3]),(28,56,28,[3,4,6,5,2]),(28,60,30,[2,3,4,6,5]),(44,52,28,[2,5,6,3,4]),(44,56,28,[3,5,6,2,4]),(44,60,30,[2,3,5,6,4]),(52,56,28,[4,5,6,2,3]),(52,60,30,[2,4,5,6,3]),(56,60,30,[3,4,5,6,2])]]
-private def r31_k1_tr : BnbTree := lf 1 [149397,149398,154009,154010,154021,154022,149417,149418,196616,1343488,950273,950274,557059,950276,557061,557062,196608,950280,557065,557066,196609,557068,196610,196611,950288,557073,557074,196612,557076,557080,950304,557089,557090,196613,557092,557096,557104,196614,196615,835647]
-private lemma r31_k1_ok : checkLayer (r := 6) (cd := 4) 1 (VTree.ofFun 6 (fun a => (maskWeightFast r31_ws a : ℤ) + (1 : ℤ) * (1 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 31) r31_fi r31_prev r31_k1_fc r31_k1_tr = true := by decide +kernel
-private def r31_k2_fc : List FCutCert := [d [3,10] 28 [1,6,7,0,3],d [3,18] 28 [1,6,7,0,4],d [6,10] 28 [1,6,7,2,3],d [6,18] 28 [1,6,7,2,4],d [9,10] 28 [3,6,7,0,1],d [9,24] 28 [3,6,7,0,4],d [10,12] 28 [3,6,7,1,2],d [10,18] 28 [1,6,7,3,4],d [10,24] 28 [3,6,7,1,4],d [10,34] 28 [1,6,7,5,3],d [10,40] 28 [3,6,7,5,1],d [10,11] 30 [1,3,6,7,0],d [10,14] 30 [1,3,6,7,2],d [10,26] 30 [1,3,6,7,4],d [10,42] 30 [1,3,6,7,5],d [12,24] 28 [3,6,7,2,4],d [17,18] 28 [4,6,7,0,1],d [17,24] 28 [4,6,7,0,3],d [18,20] 28 [4,6,7,1,2],d [18,24] 28 [4,6,7,1,3],d [18,34] 28 [1,6,7,5,4],d [18,48] 28 [4,6,7,5,1],d [18,19] 30 [1,4,6,7,0],d [18,22] 30 [1,4,6,7,2],d [18,26] 30 [1,4,6,7,3],d [18,50] 30 [1,4,6,7,5],d [20,24] 28 [4,6,7,2,3],d [24,40] 28 [3,6,7,5,4],d [24,48] 28 [4,6,7,5,3],d [24,25] 30 [3,4,6,7,0],d [24,26] 30 [3,4,6,7,1],d [24,28] 30 [3,4,6,7,2],d [24,56] 30 [3,4,6,7,5],q [3,5,9,17,33] [(3,5,28,[0,6,7,1,2]),(3,9,28,[0,6,7,1,3]),(3,17,28,[0,6,7,1,4]),(3,33,28,[0,6,7,5,1]),(5,9,28,[0,6,7,2,3]),(5,17,28,[0,6,7,2,4]),(5,33,28,[0,6,7,5,2]),(9,17,28,[0,6,7,3,4]),(9,33,28,[0,6,7,5,3]),(17,33,28,[0,6,7,5,4])],q [3,33,34,35] [(3,33,28,[0,6,7,5,1]),(3,34,28,[1,6,7,5,0]),(3,35,30,[0,1,6,7,5]),(33,34,28,[5,6,7,0,1]),(33,35,30,[0,5,6,7,1]),(34,35,30,[1,5,6,7,0])],q [3,7,11,19,35] [(3,7,30,[0,1,6,7,2]),(3,11,30,[0,1,6,7,3]),(3,19,30,[0,1,6,7,4]),(3,35,30,[0,1,6,7,5]),(7,11,29,[0,1,6,7,2,3]),(7,19,29,[0,1,6,7,2,4]),(7,35,29,[0,1,6,7,5,2]),(11,19,29,[0,1,6,7,3,4]),(11,35,29,[0,1,6,7,5,3]),(19,35,29,[0,1,6,7,5,4])],q [12,36,40,44] [(12,36,28,[2,6,7,5,3]),(12,40,28,[3,6,7,5,2]),(12,44,30,[2,3,6,7,5]),(36,40,28,[5,6,7,2,3]),(36,44,30,[2,5,6,7,3]),(40,44,30,[3,5,6,7,2])],q [5,6,12,20,36] [(5,6,28,[2,6,7,0,1]),(5,12,28,[2,6,7,0,3]),(5,20,28,[2,6,7,0,4]),(5,36,28,[2,6,7,5,0]),(6,12,28,[2,6,7,1,3]),(6,20,28,[2,6,7,1,4]),(6,36,28,[2,6,7,5,1]),(12,20,28,[2,6,7,3,4]),(12,36,28,[2,6,7,5,3]),(20,36,28,[2,6,7,5,4])],q [12,13,14,28,44] [(12,13,30,[2,3,6,7,0]),(12,14,30,[2,3,6,7,1]),(12,28,30,[2,3,6,7,4]),(12,44,30,[2,3,6,7,5]),(13,14,29,[2,3,6,7,0,1]),(13,28,29,[2,3,6,7,0,4]),(13,44,29,[2,3,6,7,5,0]),(14,28,29,[2,3,6,7,1,4]),(14,44,29,[2,3,6,7,5,1]),(28,44,29,[2,3,6,7,5,4])],q [5,7,13,21,37] [(5,7,30,[0,2,6,7,1]),(5,13,30,[0,2,6,7,3]),(5,21,30,[0,2,6,7,4]),(5,37,30,[0,2,6,7,5]),(7,13,29,[0,2,6,7,1,3]),(7,21,29,[0,2,6,7,1,4]),(7,37,29,[0,2,6,7,5,1]),(13,21,29,[0,2,6,7,3,4]),(13,37,29,[0,2,6,7,5,3]),(21,37,29,[0,2,6,7,5,4])],q [9,11,13,25,41] [(9,11,30,[0,3,6,7,1]),(9,13,30,[0,3,6,7,2]),(9,25,30,[0,3,6,7,4]),(9,41,30,[0,3,6,7,5]),(11,13,29,[0,3,6,7,1,2]),(11,25,29,[0,3,6,7,1,4]),(11,41,29,[0,3,6,7,5,1]),(13,25,29,[0,3,6,7,2,4]),(13,41,29,[0,3,6,7,5,2]),(25,41,29,[0,3,6,7,5,4])],q [6,7,14,22,38] [(6,7,30,[1,2,6,7,0]),(6,14,30,[1,2,6,7,3]),(6,22,30,[1,2,6,7,4]),(6,38,30,[1,2,6,7,5]),(7,14,29,[1,2,6,7,0,3]),(7,22,29,[1,2,6,7,0,4]),(7,38,29,[1,2,6,7,5,0]),(14,22,29,[1,2,6,7,3,4]),(14,38,29,[1,2,6,7,5,3]),(22,38,29,[1,2,6,7,5,4])],q [20,21,22,28,52] [(20,21,30,[2,4,6,7,0]),(20,22,30,[2,4,6,7,1]),(20,28,30,[2,4,6,7,3]),(20,52,30,[2,4,6,7,5]),(21,22,29,[2,4,6,7,0,1]),(21,28,29,[2,4,6,7,0,3]),(21,52,29,[2,4,6,7,5,0]),(22,28,29,[2,4,6,7,1,3]),(22,52,29,[2,4,6,7,5,1]),(28,52,29,[2,4,6,7,5,3])],q [17,19,21,25,49] [(17,19,30,[0,4,6,7,1]),(17,21,30,[0,4,6,7,2]),(17,25,30,[0,4,6,7,3]),(17,49,30,[0,4,6,7,5]),(19,21,29,[0,4,6,7,1,2]),(19,25,29,[0,4,6,7,1,3]),(19,49,29,[0,4,6,7,5,1]),(21,25,29,[0,4,6,7,2,3]),(21,49,29,[0,4,6,7,5,2]),(25,49,29,[0,4,6,7,5,3])],q [33,34,36,40,48] [(33,34,28,[5,6,7,0,1]),(33,36,28,[5,6,7,0,2]),(33,40,28,[5,6,7,0,3]),(33,48,28,[5,6,7,0,4]),(34,36,28,[5,6,7,1,2]),(34,40,28,[5,6,7,1,3]),(34,48,28,[5,6,7,1,4]),(36,40,28,[5,6,7,2,3]),(36,48,28,[5,6,7,2,4]),(40,48,28,[5,6,7,3,4])],q [36,37,38,44,52] [(36,37,30,[2,5,6,7,0]),(36,38,30,[2,5,6,7,1]),(36,44,30,[2,5,6,7,3]),(36,52,30,[2,5,6,7,4]),(37,38,29,[2,5,6,7,0,1]),(37,44,29,[2,5,6,7,0,3]),(37,52,29,[2,5,6,7,0,4]),(38,44,29,[2,5,6,7,1,3]),(38,52,29,[2,5,6,7,1,4]),(44,52,29,[2,5,6,7,3,4])],q [33,35,37,41,49] [(33,35,30,[0,5,6,7,1]),(33,37,30,[0,5,6,7,2]),(33,41,30,[0,5,6,7,3]),(33,49,30,[0,5,6,7,4]),(35,37,29,[0,5,6,7,1,2]),(35,41,29,[0,5,6,7,1,3]),(35,49,29,[0,5,6,7,1,4]),(37,41,29,[0,5,6,7,2,3]),(37,49,29,[0,5,6,7,2,4]),(41,49,29,[0,5,6,7,3,4])],q [7,35,37,38] [(7,35,29,[0,1,6,7,5,2]),(7,37,29,[0,2,6,7,5,1]),(7,38,29,[1,2,6,7,5,0]),(35,37,29,[0,5,6,7,1,2]),(35,38,29,[1,5,6,7,0,2]),(37,38,29,[2,5,6,7,0,1])],q [34,35,38,42,50] [(34,35,30,[1,5,6,7,0]),(34,38,30,[1,5,6,7,2]),(34,42,30,[1,5,6,7,3]),(34,50,30,[1,5,6,7,4]),(35,38,29,[1,5,6,7,0,2]),(35,42,29,[1,5,6,7,0,3]),(35,50,29,[1,5,6,7,0,4]),(38,42,29,[1,5,6,7,2,3]),(38,50,29,[1,5,6,7,2,4]),(42,50,29,[1,5,6,7,3,4])],q [40,41,42,44,56] [(40,41,30,[3,5,6,7,0]),(40,42,30,[3,5,6,7,1]),(40,44,30,[3,5,6,7,2]),(40,56,30,[3,5,6,7,4]),(41,42,29,[3,5,6,7,0,1]),(41,44,29,[3,5,6,7,0,2]),(41,56,29,[3,5,6,7,0,4]),(42,44,29,[3,5,6,7,1,2]),(42,56,29,[3,5,6,7,1,4]),(44,56,29,[3,5,6,7,2,4])],q [48,49,50,52,56] [(48,49,30,[4,5,6,7,0]),(48,50,30,[4,5,6,7,1]),(48,52,30,[4,5,6,7,2]),(48,56,30,[4,5,6,7,3]),(49,50,29,[4,5,6,7,0,1]),(49,52,29,[4,5,6,7,0,2]),(49,56,29,[4,5,6,7,0,3]),(50,52,29,[4,5,6,7,1,2]),(50,56,29,[4,5,6,7,1,3]),(52,56,29,[4,5,6,7,2,3])]]
-private def r31_k2_tr : BnbTree := br 10 (br 24 (br 18 (lf 45 [1722243,8280451,6576517,14178694,22919,14309769,22923,9848716,14436241,149395,10110868,3955092,4343701,4217238,4348313,5790106,7620514,5654437,4212646,7358376,154024,4081577,4217258,3299760,8323105,4915235,8454181,5046310,720936,720937,720938,589867,15007788,65582,720944,720945,5046322,58884096,41189377,41189378,41189380,41189384,23494666,41189392,23494674,23494680,41189408,47104063]) (lf 3 [280453,678277,285063,547209,153995,149388,18318,1853330,678290,154009,1066913,280484,285094,285096,280490,285108,285112,264453,657673,526604,264850,3602,659986,660498,1507329,1507331,1507344,1507346,1507348,1507349,327702,327703,327704,327705,327716,196646,65576,327726,3833856,2654209,2654210,2654212,2654216,1474570,2654224,16039954,1474584,2654240,3063871])) (lf 3 [280451,285059,678277,285062,280461,285075,285077,1853336,1857944,673698,411556,285092,280490,149420,265219,658437,658438,265227,659608,266520,397848,268568,137752,1507333,1507343,1507345,1507347,1507354,1507355,1507356,327709,327710,327711,327712,327714,327721,65581,327726,3833856,2654209,2654210,2654212,2654216,1474570,2654224,19578904,2654240,3063871])) (lf 3 [1333637,673674,1857930,411537,18323,673684,22932,280470,18329,673697,18339,542628,154020,22950,280489,678320,657546,526858,3594,659594,528906,5642,399370,6410,6666,7178,1507328,1507330,1507332,1245190,1507335,1507336,1507337,1507338,327691,65548,327693,327694,196646,65575,196651,196655,196658,3833856,2654209,2654210,2654212,2654216,18792458,2654224,2654240,3063871])
-set_option maxRecDepth 8192 in
-private lemma r31_k2_ok : checkLayer (r := 6) (cd := 6) 2 (VTree.ofFun 6 (fun a => (maskWeightFast r31_ws a : ℤ) + (1 : ℤ) * (2 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 31) r31_fi r31_prev r31_k2_fc r31_k2_tr = true := by decide +kernel
-private def r31_k3_fc : List FCutCert := [q [1,2,4,8,16,32] [(1,2,28,[6,7,8,0,1]),(1,4,28,[6,7,8,0,2]),(1,8,28,[6,7,8,0,3]),(1,16,28,[6,7,8,0,4]),(1,32,28,[6,7,8,0,5]),(2,4,28,[6,7,8,1,2]),(2,8,28,[6,7,8,1,3]),(2,16,28,[6,7,8,1,4]),(2,32,28,[6,7,8,5,1]),(4,8,28,[6,7,8,2,3]),(4,16,28,[6,7,8,2,4]),(4,32,28,[6,7,8,5,2]),(8,16,28,[6,7,8,3,4]),(8,32,28,[6,7,8,5,3]),(16,32,28,[6,7,8,5,4])],q [1,3,5,9,17,33] [(1,3,30,[0,6,7,8,1]),(1,5,30,[0,6,7,8,2]),(1,9,30,[0,6,7,8,3]),(1,17,30,[0,6,7,8,4]),(1,33,30,[0,6,7,8,5]),(3,5,29,[0,6,7,8,1,2]),(3,9,29,[0,6,7,8,1,3]),(3,17,29,[0,6,7,8,1,4]),(3,33,29,[0,6,7,8,5,1]),(5,9,29,[0,6,7,8,2,3]),(5,17,29,[0,6,7,8,2,4]),(5,33,29,[0,6,7,8,5,2]),(9,17,29,[0,6,7,8,3,4]),(9,33,29,[0,6,7,8,5,3]),(17,33,29,[0,6,7,8,5,4])],q [2,3,6,10,18,34] [(2,3,30,[1,6,7,8,0]),(2,6,30,[1,6,7,8,2]),(2,10,30,[1,6,7,8,3]),(2,18,30,[1,6,7,8,4]),(2,34,30,[1,6,7,8,5]),(3,6,29,[1,6,7,8,0,2]),(3,10,29,[1,6,7,8,0,3]),(3,18,29,[1,6,7,8,0,4]),(3,34,29,[1,6,7,8,5,0]),(6,10,29,[1,6,7,8,2,3]),(6,18,29,[1,6,7,8,2,4]),(6,34,29,[1,6,7,8,5,2]),(10,18,29,[1,6,7,8,3,4]),(10,34,29,[1,6,7,8,5,3]),(18,34,29,[1,6,7,8,5,4])],q [4,5,6,12,20,36] [(4,5,30,[2,6,7,8,0]),(4,6,30,[2,6,7,8,1]),(4,12,30,[2,6,7,8,3]),(4,20,30,[2,6,7,8,4]),(4,36,30,[2,6,7,8,5]),(5,6,29,[2,6,7,8,0,1]),(5,12,29,[2,6,7,8,0,3]),(5,20,29,[2,6,7,8,0,4]),(5,36,29,[2,6,7,8,5,0]),(6,12,29,[2,6,7,8,1,3]),(6,20,29,[2,6,7,8,1,4]),(6,36,29,[2,6,7,8,5,1]),(12,20,29,[2,6,7,8,3,4]),(12,36,29,[2,6,7,8,5,3]),(20,36,29,[2,6,7,8,5,4])],q [8,9,10,12,24,40] [(8,9,30,[3,6,7,8,0]),(8,10,30,[3,6,7,8,1]),(8,12,30,[3,6,7,8,2]),(8,24,30,[3,6,7,8,4]),(8,40,30,[3,6,7,8,5]),(9,10,29,[3,6,7,8,0,1]),(9,12,29,[3,6,7,8,0,2]),(9,24,29,[3,6,7,8,0,4]),(9,40,29,[3,6,7,8,5,0]),(10,12,29,[3,6,7,8,1,2]),(10,24,29,[3,6,7,8,1,4]),(10,40,29,[3,6,7,8,5,1]),(12,24,29,[3,6,7,8,2,4]),(12,40,29,[3,6,7,8,5,2]),(24,40,29,[3,6,7,8,5,4])],q [16,17,18,20,24,48] [(16,17,30,[4,6,7,8,0]),(16,18,30,[4,6,7,8,1]),(16,20,30,[4,6,7,8,2]),(16,24,30,[4,6,7,8,3]),(16,48,30,[4,6,7,8,5]),(17,18,29,[4,6,7,8,0,1]),(17,20,29,[4,6,7,8,0,2]),(17,24,29,[4,6,7,8,0,3]),(17,48,29,[4,6,7,8,5,0]),(18,20,29,[4,6,7,8,1,2]),(18,24,29,[4,6,7,8,1,3]),(18,48,29,[4,6,7,8,5,1]),(20,24,29,[4,6,7,8,2,3]),(20,48,29,[4,6,7,8,5,2]),(24,48,29,[4,6,7,8,5,3])]]
-private def r31_k3_tr : BnbTree := lf 8 [673666,809346,280451,1595780,285061,1988998,1464712,153993,1857930,1853324,1197968,1591186,1591188,1460120,2115488,804769,2508706,411556,1989028,2382248,2120112,3997696,2162689,458754,458755,589828,851973,9338880,9355327]
-private lemma r31_k3_ok : checkLayer (r := 6) (cd := 3) 3 (VTree.ofFun 6 (fun a => (maskWeightFast r31_ws a : ℤ) + (1 : ℤ) * (3 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 31) r31_fi r31_prev r31_k3_fc r31_k3_tr = true := by decide +kernel
-private def r31_k4_fc : List FCutCert := [q [0,1,2,4,8,16,32] [(0,1,30,[6,7,8,9,0]),(0,2,30,[6,7,8,9,1]),(0,4,30,[6,7,8,9,2]),(0,8,30,[6,7,8,9,3]),(0,16,30,[6,7,8,9,4]),(0,32,30,[6,7,8,9,5]),(1,2,29,[6,7,8,9,0,1]),(1,4,29,[6,7,8,9,0,2]),(1,8,29,[6,7,8,9,0,3]),(1,16,29,[6,7,8,9,0,4]),(1,32,29,[6,7,8,9,0,5]),(2,4,29,[6,7,8,9,1,2]),(2,8,29,[6,7,8,9,1,3]),(2,16,29,[6,7,8,9,1,4]),(2,32,29,[6,7,8,9,5,1]),(4,8,29,[6,7,8,9,2,3]),(4,16,29,[6,7,8,9,2,4]),(4,32,29,[6,7,8,9,5,2]),(8,16,29,[6,7,8,9,3,4]),(8,32,29,[6,7,8,9,5,3]),(16,32,29,[6,7,8,9,5,4])]]
-private def r31_k4_tr : BnbTree := lf 2 [18304,547200,411523,416133,416134,416137,416138,280460,411537,411538,149396,154004,411544,411553,411554,149412,154020,411560,285104,6156,1245184,2539583]
-private lemma r31_k4_ok : checkLayer (r := 6) (cd := 1) 4 (VTree.ofFun 6 (fun a => (maskWeightFast r31_ws a : ℤ) + (1 : ℤ) * (4 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 31) r31_fi r31_prev r31_k4_fc r31_k4_tr = true := by decide +kernel
-private def r31_k5_fc : List FCutCert := []
-private def r31_k5_tr : BnbTree := lf 1 [149376,547200,280449,416132,22917,22918,416136,22921,22922,411536,18322,18324,18328,280480,18338,18340,18344,1537,2178,4226,6146,4099,1359935]
-private lemma r31_k5_ok : checkLayer (r := 6) (cd := 1) 5 (VTree.ofFun 6 (fun a => (maskWeightFast r31_ws a : ℤ) + (1 : ℤ) * (5 : ℤ) - (12 : ℤ))) (0 : ℤ) (patGens 31) r31_fi r31_prev r31_k5_fc r31_k5_tr = true := by decide +kernel
-private def r31_k6_fc : List FCutCert := []
-private def r31_k6_tr : BnbTree := lf 1 [673664,285057,285058,285060,285064,280464,280480,1491007]
-private lemma r31_k6_ok : checkLayer (r := 6) (cd := 1) 6 (VTree.ofFun 6 (fun a => (maskWeightFast r31_ws a : ℤ) + (1 : ℤ) * (6 : ℤ) - (12 : ℤ))) (6 : ℤ) (patGens 31) r31_fi r31_prev r31_k6_fc r31_k6_tr = true := by decide +kernel
-private lemma solve_row31 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_31 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 31) (hprev : ∀ pr ∈ r31_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r31_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 31, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 31, g < 2 ^ r31_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 31).all (· < 2 ^ r31_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r31_fi, b < 2 ^ r31_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r31_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r31_ws.length - 1 ∈ r31_fi := by decide
-  apply weight_from_fibers (r := r31_ws.length) (by decide) F e full (fun i => r31_ws[i.val]'i.isLt) 1 12 (by decide) (by decide) (6 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 6 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 6 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (6 : ℤ) else 0) - (if K = ∅ then (6 : ℤ) else 0) =
-      (if K.card = 6 then (6 : ℤ) else 0) - (if K.card = 0 then (6 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r31_ws) hKsub hk hne hGens hFi hTop hprev r31_k0_fc r31_k0_tr r31_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 4) 1 closed minSize (ws := r31_ws) hKsub hk hne hGens hFi hTop hprev r31_k1_fc r31_k1_tr r31_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 6) 2 closed minSize (ws := r31_ws) hKsub hk hne hGens hFi hTop hprev r31_k2_fc r31_k2_tr r31_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 3) 3 closed minSize (ws := r31_ws) hKsub hk hne hGens hFi hTop hprev r31_k3_fc r31_k3_tr r31_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r31_ws) hKsub hk hne hGens hFi hTop hprev r31_k4_fc r31_k4_tr r31_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r31_ws) hKsub hk hne hGens hFi hTop hprev r31_k5_fc r31_k5_tr r31_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r31_ws) hKsub hk hne hGens hFi hTop hprev r31_k6_fc r31_k6_tr r31_k6_ok
-    simpa [hk] using h
-  | _ + 7 => omega
+    (hno_28 : ¬ HasCopy 5 mi_28 F)
+    (hno_29 : ¬ HasCopy 6 mi_29 F)
+    (hno_30 : ¬ HasCopy 5 mi_30 F)
+    (hcopy : HasCopy 6 mi_31 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 6 F closed empty full minSize mi_31 miExp_31 [(15,51)] 0x8008000000008001 wVec_31 fastW_31 1 12 6 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 6) ≤ 255 := by decide
+  have uBat {kv bj : ℕ} (hk : K.card = kv) := @unary_batch_list 6 kv bj F e K sub hk D hD v hv 0x8008000000008001 hGenF
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 6 kv bj F e K sub hk D hD v hv 0x8008000000008001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 6 0 hn255 (cFn_31 0) 0 6 0x8008000000008001 [] (rowZ_31 0) [63] bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 41 0x39353332312d2b2a29272625242322211d1b1a19171615141312110f0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_top (stable 0 hk_eq 63 (Or.inl rfl))) cert_31_0
+  · have hz_u_28 := uBat hk_eq mi_28 hno_28 (unpackBytes 8 0x333224140f0e0c08) (unpackPerms 8 0x654200016541000465110005641100006322000163210002631100036211) (by decide +kernel)
+    have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_31 0) [0x10426] (by decide +kernel)
+    exact cert_step 6 0 hn255 (cFn_31 1) 0 0 0x8008000000008001 (rowFbs_31 1) (rowZ_31 1) [63] bit join hgens hfb_28 (zeros_append (exclude_list (exclude 1 hk_eq) (unpackBytes 22 0x31292523222119151312110d0b0a0907060504030201) (by decide +kernel)) hz_u_28) (stable_top (stable 1 hk_eq 63 (Or.inl rfl))) cert_31_1
+  · have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_31 1) (unpackPerms 53 0x4257700040577000105770005347700054377000524770005427700032477000514770005417700031477000214770005047700054077000304770002047700010477000523770005327700042377000432770005137700053177000413770004317700021377000503770005307700040377000430770002037700010377000512770005217700041277000421770003127700032177000502770005207700040277000420770003027700032077000102770005017700051077000401770004107700030177000310770002017700021077) (by decide +kernel)
+    have hfb_29 := fBat hk_eq mi_29 hno_29 (rowFl_31 2) (unpackPerms 28 0x215477001054770021537700415277004052770010527700415077005142770052417700524077001042770050417700514077002041770021407700532177004321770050327700523077004032770042307700432077005310770040317700502177005120770052107700402177) (by decide +kernel)
+    have hfb_30 := fBat hk_eq mi_30 hno_30 (rowFl_31 3) (unpackPerms 39 0x154770000547700045077000243770001437700054277000342770000427700054177000341770002417700004177000540770002407700014077000532770004327700013277000032770005317700043177000231770000317700053077000430770002307700013077000521770004217700032177000021770005207700042077000320770001207700051077000410770003107700021077) (by decide +kernel)
+    exact cert_step 6 7 hn255 (cFn_31 2) 0 0 0x8008000000008001 (rowFbs_31 2) (rowZ_31 2) [63] bit join hgens (forbs_append (forbs_append hfb_28 hfb_29) hfb_30) (exclude_list (exclude 2 hk_eq) (unpackBytes 7 0x21110905030201) (by decide +kernel)) (stable_top (stable 2 hk_eq 63 (Or.inl rfl))) cert_31_2
+  · have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_31 4) (unpackPerms 14 0x5487700053877000528770004287700032877000518770004187700031877000218770005087700040877000308770002087700010877) (by decide +kernel)
+    have hfb_29 := fBat hk_eq mi_29 hno_29 (rowFl_31 5) (unpackPerms 9 0x5048770010487700521877004218770052087700102877003108770020187700210877) (by decide +kernel)
+    have hfb_30 := fBat hk_eq mi_30 hno_30 (rowFl_31 6) (unpackPerms 19 0x34877000148770000487700043877000238770001387700003877000428770003287700012877000028770004187700031877000218770000187700050877000308770002087700010877) (by decide +kernel)
+    exact cert_step 6 6 hn255 (cFn_31 3) 0 0 0x8008000000008001 (rowFbs_31 3) (rowZ_31 3) [63] bit join hgens (forbs_append (forbs_append hfb_28 hfb_29) hfb_30) (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 63 (Or.inl rfl))) cert_31_3
+  · have hfb_29 := fBat hk_eq mi_29 hno_29 (rowFl_31 7) (unpackPerms 6 0x4398770021987700409877003098770020987700109877) (by decide +kernel)
+    have hfb_30 := fBat hk_eq mi_30 hno_30 (rowFl_31 8) (unpackPerms 6 0x598770004987700039877000298770001987700009877) (by decide +kernel)
+    exact cert_step 6 4 hn255 (cFn_31 4) 0 0 0x8008000000008001 (rowFbs_31 4) [] [63] bit join hgens (forbs_append hfb_29 hfb_30) (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 63 (Or.inl rfl))) cert_31_4
+  · exact cert_step 6 0 hn255 (cFn_31 5) 0 0 0x8008000000008001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 63 (Or.inl rfl))) cert_31_5
+  · exact cert_step 6 0 hn255 (cFn_31 6) 6 0 0x8008000000008001 [] [] [63] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 63 (Or.inl rfl))) cert_31_6
 
--- ==================== Row 32 (r=4) ====================
-private def r32_ws : List ℕ := [5,5,5,5]
-private def r32_fi : List ℕ := [0,15]
-private def r32_prev : List ℕ := [7,8,12,16,26,27,28,29,30,31]
-private def r32_k0_fc : List FCutCert := []
-private def r32_k0_tr : BnbTree := lf 1 [1605633,1605634,950275,1605636,950277,950278,294919,1605640,950281,950282,294923,950284,294925,294926,180239]
-private lemma r32_k0_ok : checkLayer (r := 4) (cd := 1) 0 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (0 : ℤ) - (18 : ℤ))) (-16 : ℤ) (patGens 32) r32_fi r32_prev r32_k0_fc r32_k0_tr = true := by decide +kernel
-private def r32_k1_fc : List FCutCert := [d [7] 28 [0,1,2,4,3],d [11] 28 [0,1,3,4,2],d [13] 28 [0,2,3,4,1],d [14] 28 [1,2,3,4,0]]
-private def r32_k1_tr : BnbTree := lf 1 [1998848,1343489,1343490,688131,1343492,688133,688134,65536,1343496,688137,688138,65537,688140,65538,65539,442383]
-private lemma r32_k1_ok : checkLayer (r := 4) (cd := 2) 1 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (1 : ℤ) - (18 : ℤ))) (0 : ℤ) (patGens 32) r32_fi r32_prev r32_k1_fc r32_k1_tr = true := by decide +kernel
-private def r32_k2_fc : List FCutCert := [d [3] 31 [0,1,4,5,2,3],d [5] 31 [0,2,4,5,1,3],d [6] 31 [1,2,4,5,0,3],d [9] 31 [0,3,4,5,1,2],d [10] 31 [1,3,4,5,0,2],d [12] 31 [2,3,4,5,0,1]]
-private def r32_k2_tr : BnbTree := lf 1 [1736704,1081345,1081346,458752,1081348,458753,458754,1081352,458755,458756,458757,704527]
-private lemma r32_k2_ok : checkLayer (r := 4) (cd := 3) 2 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (2 : ℤ) - (18 : ℤ))) (0 : ℤ) (patGens 32) r32_fi r32_prev r32_k2_fc r32_k2_tr = true := by decide +kernel
-private def r32_k3_fc : List FCutCert := [d [3,5] 29 [0,4,5,6,1,2],d [3,6] 29 [1,4,5,6,0,2],d [3,9] 29 [0,4,5,6,1,3],d [3,10] 29 [1,4,5,6,0,3],d [5,6] 29 [2,4,5,6,0,1],d [5,9] 29 [0,4,5,6,2,3],d [5,12] 29 [2,4,5,6,3,0],d [6,10] 29 [1,4,5,6,2,3],d [6,12] 29 [2,4,5,6,3,1],d [9,10] 29 [3,4,5,6,0,1],d [9,12] 29 [3,4,5,6,2,0],d [10,12] 29 [3,4,5,6,2,1],q [1,8,9] [(1,8,28,[4,5,6,0,3]),(1,9,30,[0,4,5,6,3]),(8,9,30,[3,4,5,6,0])],q [1,2,4,8] [(1,2,28,[4,5,6,0,1]),(1,4,28,[4,5,6,0,2]),(1,8,28,[4,5,6,0,3]),(2,4,28,[4,5,6,1,2]),(2,8,28,[4,5,6,1,3]),(4,8,28,[4,5,6,2,3])],q [1,2,3] [(1,2,28,[4,5,6,0,1]),(1,3,30,[0,4,5,6,1]),(2,3,30,[1,4,5,6,0])],q [1,4,5] [(1,4,28,[4,5,6,0,2]),(1,5,30,[0,4,5,6,2]),(4,5,30,[2,4,5,6,0])],q [2,8,10] [(2,8,28,[4,5,6,1,3]),(2,10,30,[1,4,5,6,3]),(8,10,30,[3,4,5,6,1])],q [4,8,12] [(4,8,28,[4,5,6,2,3]),(4,12,30,[2,4,5,6,3]),(8,12,30,[3,4,5,6,2])],q [2,4,6] [(2,4,28,[4,5,6,1,2]),(2,6,30,[1,4,5,6,2]),(4,6,30,[2,4,5,6,1])]]
-private def r32_k3_tr : BnbTree := br 5 (br 6 (br 3 (br 9 (br 10 (lf 3 [132609,132610,2424845,196625,4620288,688131,688133,688134,688137,688138,3063823]) (lf 1 [263425,263428,196619,458767,851984,1474560,163843,163846,163849,1622026,966671])) (lf 1 [263298,263300,196617,196618,851980,458770,1474560,163843,163845,1884169,966671])) (lf 1 [262659,263171,196610,196611,851982,458769,1474560,1884163,163845,163846,966671])) (lf 1 [262913,263174,196609,196615,196616,458764,851986,1474560,163845,2146310,966671])) (lf 1 [262786,263173,196608,196612,196613,196614,851983,458768,1474560,2408453,966671])
-private lemma r32_k3_ok : checkLayer (r := 4) (cd := 5) 3 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (3 : ℤ) - (18 : ℤ))) (0 : ℤ) (patGens 32) r32_fi r32_prev r32_k3_fc r32_k3_tr = true := by decide +kernel
-private def r32_k4_fc : List FCutCert := [q [0,1,2,4,8] [(0,1,30,[4,5,6,7,0]),(0,2,30,[4,5,6,7,1]),(0,4,30,[4,5,6,7,2]),(0,8,30,[4,5,6,7,3]),(1,2,29,[4,5,6,7,0,1]),(1,4,29,[4,5,6,7,0,2]),(1,8,29,[4,5,6,7,0,3]),(2,4,29,[4,5,6,7,1,2]),(2,8,29,[4,5,6,7,1,3]),(4,8,29,[4,5,6,7,2,3])]]
-private def r32_k4_tr : BnbTree := lf 1 [589824,1228815]
-private lemma r32_k4_ok : checkLayer (r := 4) (cd := 1) 4 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (4 : ℤ) - (18 : ℤ))) (0 : ℤ) (patGens 32) r32_fi r32_prev r32_k4_fc r32_k4_tr = true := by decide +kernel
-private def r32_k5_fc : List FCutCert := []
-private def r32_k5_tr : BnbTree := br 1 (lf 2 [262658,263170,263172,688129,3063823]) (lf 2 [393473,393729,394241,514,1026,1028,704513,3063823])
-private lemma r32_k5_ok : checkLayer (r := 4) (cd := 1) 5 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (5 : ℤ) - (18 : ℤ))) (0 : ℤ) (patGens 32) r32_fi r32_prev r32_k5_fc r32_k5_tr = true := by decide +kernel
-private def r32_k6_fc : List FCutCert := []
-private def r32_k6_tr : BnbTree := lf 1 [1025,514,1753103]
-private lemma r32_k6_ok : checkLayer (r := 4) (cd := 1) 6 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (6 : ℤ) - (18 : ℤ))) (0 : ℤ) (patGens 32) r32_fi r32_prev r32_k6_fc r32_k6_tr = true := by decide +kernel
-private def r32_k7_fc : List FCutCert := []
-private def r32_k7_tr : BnbTree := lf 1 [2015247]
-private lemma r32_k7_ok : checkLayer (r := 4) (cd := 1) 7 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (7 : ℤ) - (18 : ℤ))) (0 : ℤ) (patGens 32) r32_fi r32_prev r32_k7_fc r32_k7_tr = true := by decide +kernel
-private def r32_k8_fc : List FCutCert := []
-private def r32_k8_tr : BnbTree := lf 1 [2277391]
-private lemma r32_k8_ok : checkLayer (r := 4) (cd := 1) 8 (VTree.ofFun 4 (fun a => (maskWeightFast r32_ws a : ℤ) + (2 : ℤ) * (8 : ℤ) - (18 : ℤ))) (16 : ℤ) (patGens 32) r32_fi r32_prev r32_k8_fc r32_k8_tr = true := by decide +kernel
-private lemma solve_row32 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
+theorem solve_32 (F : Finset (Finset (Fin 12))) (closed : IsUnionClosed F)
     (empty : ∅ ∈ F) (full : univ ∈ F) (minSize : ∀ X ∈ F, X.Nonempty → 4 ≤ X.card)
-    (hpat : HasPattern F 32) (hprev : ∀ pr ∈ r32_prev, ¬ HasPattern F pr) :
-    ∃ W : Fin 12 → ℕ, 0 < ∑ i, W i ∧ F.card * (∑ i, W i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, W i) := by
-  dsimp only [HasPattern, patR] at hpat
-  obtain ⟨e0, he⟩ := hpat
-  let e : Fin r32_ws.length ↪ Fin 12 := e0
-  have he' : ∀ g ∈ patGens 32, decode e g ∈ F := he
-  have hGens : ∀ g ∈ patGens 32, g < 2 ^ r32_ws.length ∧ decode e g ∈ F := by
-    intro g hg
-    refine ⟨?_, he' g hg⟩
-    have hall : (patGens 32).all (· < 2 ^ r32_ws.length) = true := by decide
-    simp only [List.all_eq_true, decide_eq_true_eq] at hall
-    exact hall g hg
-  have hFi : ∀ b ∈ r32_fi, b < 2 ^ r32_ws.length ∧ decode e b ∈ F :=
-    checkClosureAux_sound closed empty he' [] r32_fi (fun _ h => by cases h) (by decide)
-  have hTop : 2 ^ r32_ws.length - 1 ∈ r32_fi := by decide
-  apply weight_from_fibers (r := r32_ws.length) (by decide) F e full (fun i => r32_ws[i.val]'i.isLt) 2 18 (by decide) (by decide) (16 : ℤ) (by decide)
-  intro K hKsub hne
-  have hkle : K.card ≤ 8 := K_card_le e hKsub
-  have htop_iff : K = univ \ univ.map e ↔ K.card = 8 := K_eq_top_iff e hKsub
-  have hlo_iff : K = ∅ ↔ K.card = 0 := card_eq_zero.symm
-  have hoff : (if K = univ \ univ.map e then (16 : ℤ) else 0) - (if K = ∅ then (16 : ℤ) else 0) =
-      (if K.card = 8 then (16 : ℤ) else 0) - (if K.card = 0 then (16 : ℤ) else 0) := by
-    simp only [htop_iff, hlo_iff]
-  rw [hoff]
-  match hk : K.card with
-  | 0 =>
-    have h := checkLayer_sound (cd := 1) 0 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k0_fc r32_k0_tr r32_k0_ok
-    simpa [hk] using h
-  | 1 =>
-    have h := checkLayer_sound (cd := 2) 1 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k1_fc r32_k1_tr r32_k1_ok
-    simpa [hk] using h
-  | 2 =>
-    have h := checkLayer_sound (cd := 3) 2 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k2_fc r32_k2_tr r32_k2_ok
-    simpa [hk] using h
-  | 3 =>
-    have h := checkLayer_sound (cd := 5) 3 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k3_fc r32_k3_tr r32_k3_ok
-    simpa [hk] using h
-  | 4 =>
-    have h := checkLayer_sound (cd := 1) 4 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k4_fc r32_k4_tr r32_k4_ok
-    simpa [hk] using h
-  | 5 =>
-    have h := checkLayer_sound (cd := 1) 5 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k5_fc r32_k5_tr r32_k5_ok
-    simpa [hk] using h
-  | 6 =>
-    have h := checkLayer_sound (cd := 1) 6 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k6_fc r32_k6_tr r32_k6_ok
-    simpa [hk] using h
-  | 7 =>
-    have h := checkLayer_sound (cd := 1) 7 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k7_fc r32_k7_tr r32_k7_ok
-    simpa [hk] using h
-  | 8 =>
-    have h := checkLayer_sound (cd := 1) 8 closed minSize (ws := r32_ws) hKsub hk hne hGens hFi hTop hprev r32_k8_fc r32_k8_tr r32_k8_ok
-    simpa [hk] using h
-  | _ + 9 => omega
+    (hno_28 : ¬ HasCopy 5 mi_28 F)
+    (hno_29 : ¬ HasCopy 6 mi_29 F)
+    (hno_30 : ¬ HasCopy 5 mi_30 F)
+    (hno_31 : ¬ HasCopy 6 mi_31 F)
+    (hcopy : HasCopy 4 mi_32 F) :
+    ∃ w : Fin 12 → ℕ, 0 < ∑ i, w i ∧ F.card * (∑ i, w i) ≤ 2 * (∑ X ∈ F, ∑ i ∈ X, w i) := by
+  apply solve_row 4 F closed empty full minSize mi_32 miExp_32 [] 0x8001 wVec_32 fastW_32 2 18 16 hcopy (by decide +kernel) (by decide +kernel) (by decide) (by decide) (by decide) (by decide +kernel) (by decide) (by decide +kernel)
+  intro e K sub D hD v hv hGenF bit join hgens exclude stable k hk_eq hk_le
+  have hn255 : (1 <<< 4) ≤ 255 := by decide
+  have uBat {kv bj : ℕ} (hk : K.card = kv) := @unary_batch_list 4 kv bj F e K sub hk D hD v hv 0x8001 hGenF
+  have fBat {kv bj : ℕ} (hk : K.card = kv) := @batch_witness_list 4 kv bj F e K sub hk D hD v hv 0x8001 hGenF
+  have hk_or : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨ k = 8 := by omega
+  rcases hk_or with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact cert_step 4 0 hn255 (cFn_32 0) 0 16 0x8001 [] (rowZ_32 0) [15] bit join hgens (fun _ h => nomatch h) (exclude_list (exclude 0 hk_eq) (unpackBytes 14 0xf0e0d0c0b0a0908070605040302) (by decide +kernel)) (stable_top (stable 0 hk_eq 15 (Or.inl rfl))) cert_32_0
+  · have hv_top : 1 ≤ v 15 := stable 1 hk_eq 15 (Or.inl rfl)
+    have hdead : v 15 ≤ 0 := by
+      simpa using witness_sum_le_fast e K sub hk_eq D hD v hv 0x8001 hGenF mi_30 hno_30 [15] 274960 (by decide +kernel)
+    omega
+  · have hz_u_31 := uBat hk_eq mi_31 hno_31 (unpackBytes 6 0xd0b0a070604) (unpackPerms 6 0x1054330020543200215431003054220031542100325411) (by decide +kernel)
+    exact cert_step 4 0 hn255 (cFn_32 2) 0 0 0x8001 [] (rowZ_32 2) [15] bit join hgens (fun _ h => nomatch h) (zeros_append (exclude_list (exclude 2 hk_eq) (unpackBytes 5 0x905030201) (by decide +kernel)) hz_u_31) (stable_top (stable 2 hk_eq 15 (Or.inl rfl))) cert_32_2
+  · have hfb_28 := fBat hk_eq mi_28 hno_28 (rowFl_32 0) (unpackPerms 6 0x326550003165500021655000306550002065500010655) (by decide +kernel)
+    have hfb_29 := fBat hk_eq mi_29 hno_29 (rowFl_32 1) (unpackPerms 3 0x1036550010265500201655) (by decide +kernel)
+    have hfb_30 := fBat hk_eq mi_30 hno_30 (rowFl_32 2) (unpackPerms 12 0x236550001365500003655000326550001265500002655000316550002165500001655000306550002065500010655) (by decide +kernel)
+    exact cert_step 4 5 hn255 (cFn_32 3) 0 0 0x8001 (rowFbs_32 3) (rowZ_32 3) [15] bit join hgens (forbs_append (forbs_append hfb_28 hfb_29) hfb_30) (exclude_list (exclude 3 hk_eq) [0] (by decide +kernel)) (stable_top (stable 3 hk_eq 15 (Or.inl rfl))) cert_32_3
+  · have hfb_29 := fBat hk_eq mi_29 hno_29 (rowFl_32 3) (unpackPerms 2 0x21765500307655) (by decide +kernel)
+    have hfb_30 := fBat hk_eq mi_30 hno_30 (rowFl_32 4) (unpackPerms 4 0x37655000276550001765500007655) (by decide +kernel)
+    exact cert_step 4 3 hn255 (cFn_32 4) 0 0 0x8001 (rowFbs_32 4) [] [15] bit join hgens (forbs_append hfb_29 hfb_30) (fun _ h => nomatch h) (stable_top (stable 4 hk_eq 15 (Or.inl rfl))) cert_32_4
+  · exact cert_step 4 0 hn255 (cFn_32 5) 0 0 0x8001 [] [] [15] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 5 hk_eq 15 (Or.inl rfl))) cert_32_5
+  · exact cert_step 4 0 hn255 (cFn_32 6) 0 0 0x8001 [] [] [15] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 6 hk_eq 15 (Or.inl rfl))) cert_32_6
+  · exact cert_step 4 0 hn255 (cFn_32 7) 0 0 0x8001 [] [] [15] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 7 hk_eq 15 (Or.inl rfl))) cert_32_7
+  · exact cert_step 4 0 hn255 (cFn_32 8) 16 0 0x8001 [] [] [15] bit join hgens (fun _ h => nomatch h) (fun _ h => nomatch h) (stable_top (stable 8 hk_eq 15 (Or.inl rfl))) cert_32_8
 
-theorem solve_H2 : OMA.R_UnionClosed_union_closed_variants_univ_card_R1.H2 := by
+end FranklFour
+
+theorem OMA.solution : OMA.R_UnionClosed_union_closed_variants_univ_card_R1.H2 := by
   intro F closed empty full hex4 minSize
-  by_cases h7 : HasPattern F 7
-  · exact solve_row7 F closed empty full minSize h7 (by intro pr h; cases h)
-  by_cases h8 : HasPattern F 8
-  · exact solve_row8 F closed empty full minSize h8 (by intro pr h; simp [r8_prev] at h; subst h; exact h7)
-  by_cases h12 : HasPattern F 12
-  · exact solve_row12 F closed empty full minSize h12 (by intro pr h; simp [r12_prev] at h; rcases h with rfl | rfl; exact h7; exact h8)
-  by_cases h16 : HasPattern F 16
-  · exact solve_row16 F closed empty full minSize h16 (by intro pr h; simp [r16_prev] at h; rcases h with rfl | rfl | rfl; exact h7; exact h8; exact h12)
-  by_cases h26 : HasPattern F 26
-  · exact solve_row26 F closed empty full minSize h26 (by intro pr h; simp [r26_prev] at h; rcases h with rfl | rfl | rfl | rfl; exact h7; exact h8; exact h12; exact h16)
-  by_cases h27 : HasPattern F 27
-  · exact solve_row27 F closed empty full minSize h27 (by intro pr h; simp [r27_prev] at h; rcases h with rfl | rfl | rfl | rfl | rfl; exact h7; exact h8; exact h12; exact h16; exact h26)
-  by_cases h28 : HasPattern F 28
-  · exact solve_row28 F closed empty full minSize h28 (by intro pr h; simp [r28_prev] at h; rcases h with rfl | rfl | rfl | rfl | rfl | rfl; exact h7; exact h8; exact h12; exact h16; exact h26; exact h27)
-  by_cases h29 : HasPattern F 29
-  · exact solve_row29 F closed empty full minSize h29 (by intro pr h; simp [r29_prev] at h; rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl; exact h7; exact h8; exact h12; exact h16; exact h26; exact h27; exact h28)
-  by_cases h30 : HasPattern F 30
-  · exact solve_row30 F closed empty full minSize h30 (by intro pr h; simp [r30_prev] at h; rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl; exact h7; exact h8; exact h12; exact h16; exact h26; exact h27; exact h28; exact h29)
-  by_cases h31 : HasPattern F 31
-  · exact solve_row31 F closed empty full minSize h31 (by intro pr h; simp [r31_prev] at h; rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl; exact h7; exact h8; exact h12; exact h16; exact h26; exact h27; exact h28; exact h29; exact h30)
-  exact solve_row32 F closed empty full minSize (hasPattern_32_of_exists_four hex4) (by intro pr h; simp [r32_prev] at h; rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl; exact h7; exact h8; exact h12; exact h16; exact h26; exact h27; exact h28; exact h29; exact h30; exact h31)
-
-end H2Proof
-
-theorem OMA.solution : OMA.R_UnionClosed_union_closed_variants_univ_card_R1.H2 :=
-  H2Proof.solve_H2
+  by_cases h7 : FranklFour.HasCopy 6 FranklFour.mi_7 F
+  · exact FranklFour.solve_7 F closed empty full minSize h7
+  by_cases h8 : FranklFour.HasCopy 7 FranklFour.mi_8 F
+  · exact FranklFour.solve_8 F closed empty full minSize h7 h8
+  by_cases h12 : FranklFour.HasCopy 6 FranklFour.mi_12 F
+  · exact FranklFour.solve_12 F closed empty full minSize h7 h8 h12
+  by_cases h16 : FranklFour.HasCopy 5 FranklFour.mi_16 F
+  · exact FranklFour.solve_16 F closed empty full minSize h12 h16
+  by_cases h26 : FranklFour.HasCopy 6 FranklFour.mi_26 F
+  · exact FranklFour.solve_26 F closed empty full minSize h12 h16 h26
+  by_cases h27 : FranklFour.HasCopy 6 FranklFour.mi_27 F
+  · exact FranklFour.solve_27 F closed empty full minSize h12 h16 h26 h27
+  by_cases h28 : FranklFour.HasCopy 5 FranklFour.mi_28 F
+  · exact FranklFour.solve_28 F closed empty full minSize h12 h16 h26 h27 h28
+  by_cases h29 : FranklFour.HasCopy 6 FranklFour.mi_29 F
+  · exact FranklFour.solve_29 F closed empty full minSize h27 h28 h29
+  by_cases h30 : FranklFour.HasCopy 5 FranklFour.mi_30 F
+  · exact FranklFour.solve_30 F closed empty full minSize h26 h28 h29 h30
+  by_cases h31 : FranklFour.HasCopy 6 FranklFour.mi_31 F
+  · exact FranklFour.solve_31 F closed empty full minSize h28 h29 h30 h31
+  have h32 : FranklFour.HasCopy 4 FranklFour.mi_32 F := by
+    obtain ⟨S, hS, hcard⟩ := hex4
+    obtain ⟨e, eqS⟩ := FranklGlobal.coordinates S hcard
+    refine ⟨e, ?_⟩
+    intro m hm
+    have hm15 : m = 15 := by simp only [FranklFour.mi_32, List.mem_singleton] at hm; exact hm
+    have hd15 : FranklFour.decode 4 15 = Finset.univ := by decide +kernel
+    rw [hm15, hd15, eqS]
+    exact hS
+  exact FranklFour.solve_32 F closed empty full minSize h28 h29 h30 h31 h32
