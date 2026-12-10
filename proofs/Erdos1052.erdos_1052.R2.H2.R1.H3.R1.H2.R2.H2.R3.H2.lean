@@ -1,47 +1,23 @@
 import OMAReductions.R_Erdos1052_erdos_1052_R2_H2_R1_H3_R1_H2_R2_H2_R3
-import Mathlib.Data.Nat.Factorization.Basic
+import Mathlib
 
-open Finset
-
-private theorem pow_mod_three {p k : ℕ} (h : p % 3 = 2) : p ^ (2 * k + 1) % 3 = 2 := by
-  induction k with
-  | zero => simpa using h
-  | succ k ih =>
-    have hk : 2 * (k + 1) + 1 = 2 * k + 1 + 2 := by omega
-    have hsq : p ^ 2 % 3 = 1 := by
-      rw [pow_two, Nat.mul_mod, h]
-    rw [hk, pow_add, Nat.mul_mod, ih, hsq]
-
-private theorem one_le_factorization_three {p e : ℕ} (hmod : p % 3 = 2) (hodd : Odd e) :
-    1 ≤ (1 + p ^ e).factorization 3 := by
-  obtain ⟨k, rfl⟩ := hodd
-  have hpow : p ^ (2 * k + 1) % 3 = 2 := pow_mod_three hmod
-  have hdvd : 3 ∣ 1 + p ^ (2 * k + 1) := by
-    rw [Nat.dvd_iff_mod_eq_zero, Nat.add_mod, hpow]
-  exact (Nat.Prime.dvd_iff_one_le_factorization Nat.prime_three (by omega)).mp hdvd
+-- Step Erdos1052.erdos_1052.R2.H2.R3.H1.R2.H1.R1.H2.R3.H2
+-- Credit: @dogaozden
 
 theorem OMA.solution : OMA.R_Erdos1052_erdos_1052_R2_H2_R1_H3_R1_H2_R2_H2_R3.H2 := by
   intro P e
-  classical
-  let pred : ℕ → Prop := fun p => p % 3 = 2 ∧ Odd (e p)
-  have hcard :
-      (P.filter pred).card ≤ ∑ p ∈ P.filter pred, (1 + p ^ e p).factorization 3 := by
-    rw [card_eq_sum_ones]
-    refine sum_le_sum ?_
+  have hne : ∀ p ∈ P, (1 + p ^ e p) ≠ 0 := fun p _ => by positivity
+  have key : (∏ p ∈ P, (1 + p ^ e p)).factorization 3 = ∑ p ∈ P, (1 + p ^ e p).factorization 3 := by
+    rw [Nat.factorization_prod hne, Finsupp.finsetSum_apply]
+  rw [key]
+  have one_le : ∀ p ∈ P.filter (fun p => p % 3 = 2 ∧ Odd (e p)), 1 ≤ (1 + p ^ e p).factorization 3 := by
     intro p hp
-    rcases mem_filter.mp hp with ⟨_, hpred⟩
-    simpa using one_le_factorization_three hpred.1 hpred.2
-  have hsum :
-      ∑ p ∈ P.filter pred, (1 + p ^ e p).factorization 3 ≤
-        ∑ p ∈ P, (1 + p ^ e p).factorization 3 :=
-    sum_le_sum_of_subset (filter_subset _ _)
-  have hprod :
-      (∑ p ∈ P, (1 + p ^ e p).factorization 3) =
-        (∏ p ∈ P, (1 + p ^ e p)).factorization 3 := by
-    have hfac :=
-      Nat.factorization_prod (fun p (_ : p ∈ P) => by positivity : ∀ p ∈ P, 1 + p ^ e p ≠ 0)
-    simpa [Finsupp.finsetSum_apply] using (congrArg (fun f : ℕ →₀ ℕ => f 3) hfac).symm
-  calc
-    (P.filter pred).card ≤ ∑ p ∈ P.filter pred, (1 + p ^ e p).factorization 3 := hcard
-    _ ≤ ∑ p ∈ P, (1 + p ^ e p).factorization 3 := hsum
-    _ = (∏ p ∈ P, (1 + p ^ e p)).factorization 3 := hprod
+    rw [Finset.mem_filter] at hp
+    obtain ⟨-, hp3, k, hk⟩ := hp
+    have hp2 : p ^ 2 % 3 = 1 := by rw [Nat.pow_mod, hp3] <;> norm_num
+    have h2 : p ^ (2 * k) % 3 = 1 := by rw [pow_mul, Nat.pow_mod, hp2, one_pow] <;> norm_num
+    have h3 : p ^ (2 * k + 1) % 3 = 2 := by rw [pow_succ, Nat.mul_mod, h2, hp3] <;> norm_num
+    rw [hk]
+    exact Nat.prime_three.factorization_pos_of_dvd (by positivity) (Nat.dvd_of_mod_eq_zero (by omega))
+  rw [Finset.card_eq_sum_ones]
+  exact (Finset.sum_le_sum one_le).trans (Finset.sum_le_sum_of_subset (Finset.filter_subset _ _))

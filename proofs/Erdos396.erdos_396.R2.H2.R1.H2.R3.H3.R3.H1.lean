@@ -1,43 +1,36 @@
 import OMAReductions.R_Erdos396_erdos_396_R2_H2_R1_H2_R3_H3_R3
+import Mathlib
 
--- Step Erdos396.erdos_396.R2.H2.R1.H2.R3.H3.R3.H1: hypothesis H1 of reduction Erdos396.erdos_396.R2.H2.R1.H2.R3.H3.R3
--- Credit: @dogaozden
+/-!
+# Step Erdos396.erdos_396.R3.H2.R2.H2.R2.H3.R3.H1
 
-namespace ODStep_Erdos396_erdos_396_R2_H2_R1_H2_R3_H3_R3_H1
+Write `n = p ^ j * q + r` with `r = n % p ^ j`. Then `(2 * n) / p ^ j = 2 * q + (2 * r) / p ^ j`, so the
+hypothesis `2 * (n / p ^ j) < (2 * n) / p ^ j` says `p ^ j ≤ r + r`: adding `n` to itself carries at
+digit position `j` in base `p`. By Kummer (`Nat.factorization_choose'`), that carry makes the
+`p`-adic valuation of `centralBinom n = (n + n).choose n` positive.
+-/
 
-open EuclideanGeometry 
-open scoped BigOperators Classical
-
-theorem leaf : OMA.R_Erdos396_erdos_396_R2_H2_R1_H2_R3_H3_R3.H1 := by
-  have kum : ∀ n p j : ℕ, p.Prime → 1 ≤ j → p ^ j ≤ 2 * (n % p ^ j) → p ∣ n.centralBinom := by
-    intro n p j hp hj hle
-    have hn2 : p ^ j ≤ 2 * n := hle.trans (Nat.mul_le_mul_left 2 (Nat.mod_le n _))
-    have hjlog : j ≤ Nat.log p (2 * n) := Nat.le_log_of_pow_le hp.one_lt hn2
-    have hf := @Nat.factorization_choose' p n n (Nat.log p (2 * n) + 1) hp
-      (by rw [← two_mul]; exact Nat.lt_succ_self _)
-    have hmem : j ∈ (Finset.Ico 1 (Nat.log p (2 * n) + 1)).filter
-        (fun i => p ^ i ≤ n % p ^ i + n % p ^ i) :=
-      Finset.mem_filter.mpr ⟨Finset.mem_Ico.mpr ⟨hj, Nat.lt_succ_of_le hjlog⟩,
-        by rw [← two_mul]; exact hle⟩
-    exact Nat.dvd_of_factorization_pos (Nat.pos_iff_ne_zero.mp (by
-      rw [Nat.centralBinom_eq_two_mul_choose, two_mul, hf]
-      exact Finset.card_pos.mpr ⟨j, hmem⟩))
-  intro n p j hp hj hlt
-  apply kum n p j hp hj
-  by_contra hc
-  push_neg at hc
-  have hpj : 0 < p ^ j := pow_pos hp.pos j
-  have hdm := Nat.div_add_mod n (p ^ j)
-  have h2 : 2 * n / p ^ j = 2 * (n / p ^ j) := by
-    apply Nat.div_eq_of_lt_le
-    · have e : 2 * (n / p ^ j) * p ^ j = 2 * (p ^ j * (n / p ^ j)) := by ring
-      rw [e]; omega
-    · have e : (2 * (n / p ^ j) + 1) * p ^ j = 2 * (p ^ j * (n / p ^ j)) + p ^ j := by ring
-      rw [e]; omega
-  rw [h2] at hlt
-  exact lt_irrefl _ hlt
-
-end ODStep_Erdos396_erdos_396_R2_H2_R1_H2_R3_H3_R3_H1
-
-theorem OMA.solution : OMA.R_Erdos396_erdos_396_R2_H2_R1_H2_R3_H3_R3.H1 := ODStep_Erdos396_erdos_396_R2_H2_R1_H2_R3_H3_R3_H1.leaf
-
+-- Body from the fleet's accepted proof of the same statement (desk-3, PR #62651).
+-- The Kummer step below follows Isaac Martinez's merged proof
+-- `proofs/Erdos396.erdos_396.R2.H2.R2.H1.lean`.
+theorem OMA.solution : OMA.R_Erdos396_erdos_396_R2_H2_R1_H2_R3_H3_R3.H1 := by
+  intro n p j hp hj hc
+  have hP : 0 < p ^ j := pow_pos hp.pos j
+  have hcarry : p ^ j ≤ n % p ^ j + n % p ^ j := by
+    by_contra hle
+    have hlt := Nat.lt_of_not_le hle
+    have h2n : 2 * n = 2 * (n % p ^ j) + p ^ j * (2 * (n / p ^ j)) := by
+      have := Nat.mod_add_div n (p ^ j)
+      linarith
+    have hdiv : (2 * n) / p ^ j = 2 * (n / p ^ j) := by
+      rw [h2n, Nat.add_mul_div_left _ _ hP, Nat.div_eq_of_lt (by omega), zero_add]
+    omega
+  have hne : n.centralBinom ≠ 0 := (Nat.centralBinom_pos n).ne'
+  have hcb : n.centralBinom = (n + n).choose n := by
+    rw [Nat.centralBinom_eq_two_mul_choose, two_mul]
+  rw [hp.dvd_iff_one_le_factorization hne, hcb,
+    Nat.factorization_choose' hp (by omega : Nat.log p (n + n) < j + 1 + Nat.log p (n + n))]
+  apply Finset.card_pos.mpr
+  refine ⟨j, ?_⟩
+  rw [Finset.mem_filter, Finset.mem_Ico]
+  exact ⟨⟨hj, by omega⟩, hcarry⟩
