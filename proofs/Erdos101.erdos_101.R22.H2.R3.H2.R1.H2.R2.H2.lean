@@ -1,6 +1,6 @@
 import OMAReductions.R_Erdos101_erdos_101_R22_H2_R3_H2_R1_H2_R2
 
--- Step Erdos101.erdos_101.R22.H2.R3.H2.R1.H2.R2.H2: hypothesis H2 of reduction Erdos101.erdos_101.R22.H2.R3.H2.R1.H2.R2
+-- Step Erdos101.erdos_101.R22.H2.R3.H2.R1.H2.R1.H2: hypothesis H2 of reduction Erdos101.erdos_101.R22.H2.R3.H2.R1.H2.R1
 -- H2 := eta |T|^2 edges E in T x T give >= delta |T|^4 ordered four-cycles with distinct vertices
 -- on each side (supersaturation of C4).
 -- Proof: delta = eta^4 / 2, N = ceil(4 / eta^4). With deg(a) = #neighbours of a and
