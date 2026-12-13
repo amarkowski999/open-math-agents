@@ -1,54 +1,38 @@
 import OMAReductions.R_WeierstrassCurve_Affine_Rat_weakBSD_R3_H1_R3_H1_R1_H1_R1
-import Mathlib
 
-/-! Conserved quadratic form of the second-order recurrence. -/
+-- Credit: @parton69 (CurioSAI Lab), Codex, gpt-6.2-sol.
 
 theorem OMA.solution : OMA.R_WeierstrassCurve_Affine_Rat_weakBSD_R3_H1_R3_H1_R1_H1_R1.H2 := by
-  unfold OMA.R_WeierstrassCurve_Affine_Rat_weakBSD_R3_H1_R3_H1_R1_H1_R1.H2
-  intro a s x hs ha h0 h1 hrec
-  have hab := abs_le.mp ha
-  have ha2 : a ^ 2 ≤ (2 * s) ^ 2 := by nlinarith [hab.1, hab.2]
-  have hinv : ∀ k : ℕ,
+  intro a s x hs ha hx0 hx1 hrec
+  have ha2 : (a / 2) ^ 2 ≤ s ^ 2 := by
+    have hab : |a / 2| ≤ s := by
+      rw [abs_div, abs_of_pos (by norm_num : (0 : ℝ) < 2)]
+      linarith only [ha]
+    exact sq_le_sq.mpr (by simpa only [abs_of_nonneg hs] using hab)
+  -- The quadratic energy is multiplied by s² in each recurrence step.
+  have energy (k : ℕ) :
       x (k + 1) ^ 2 - a * x (k + 1) * x k + s ^ 2 * x k ^ 2 = (s ^ (k + 1)) ^ 2 := by
-    intro k
     induction k with
-    | zero =>
-      show x 1 ^ 2 - a * x 1 * x 0 + s ^ 2 * x 0 ^ 2 = (s ^ 1) ^ 2
-      rw [h0, h1]
-      ring
-    | succ n ih =>
-      have e : x (n + 1 + 1) = a * x (n + 1) - s ^ 2 * x n := hrec n
-      rw [e]
-      linear_combination s ^ 2 * ih
-  have hstep : ∀ k : ℕ, |x (k + 1)| ≤ s * |x k| + s ^ (k + 1) := by
-    intro k
-    have hI := hinv k
-    have ht : 0 ≤ s ^ (k + 1) := pow_nonneg hs _
-    have hd : (x (k + 1) - a * x k / 2) ^ 2 ≤ (s ^ (k + 1)) ^ 2 := by
-      rw [← hI]
-      nlinarith [mul_nonneg (sub_nonneg.mpr ha2) (sq_nonneg (x k))]
-    have hd' : |x (k + 1) - a * x k / 2| ≤ s ^ (k + 1) := by
-      first
-        | (have hsq := sq_le_sq.mp hd
-           rwa [abs_of_nonneg ht] at hsq)
-        | exact abs_le.mpr ⟨by nlinarith, by nlinarith⟩
-    have hav : |a * x k / 2| ≤ s * |x k| := by
-      rw [abs_div, abs_mul, abs_two]
-      have hm := mul_le_mul_of_nonneg_right ha (abs_nonneg (x k))
-      linarith
-    have h1' := abs_le.mp hd'
-    have h2' := abs_le.mp hav
-    rw [abs_le]
-    constructor <;> linarith [h1'.1, h1'.2, h2'.1, h2'.2]
+    | zero => simp only [Nat.zero_add, hx0, hx1, pow_one]; ring
+    | succ k ih =>
+      calc
+        _ = s ^ 2 * (x (k + 1) ^ 2 - a * x (k + 1) * x k + s ^ 2 * x k ^ 2) := by
+          rw [hrec k]
+          ring
+        _ = _ := by rw [ih, pow_succ s (k + 1)]; ring
+  have deviation (k : ℕ) : |x (k + 1) - (a / 2) * x k| ≤ s ^ (k + 1) := by
+    have hnonneg := mul_nonneg (sub_nonneg.mpr ha2) (sq_nonneg (x k))
+    have he : (x (k + 1) - (a / 2) * x k) ^ 2 ≤ (s ^ (k + 1)) ^ 2 := by
+      nlinarith only [energy k, hnonneg]
+    simpa only [abs_of_nonneg (pow_nonneg hs _)] using sq_le_sq.mp he
   intro k
   induction k with
-  | zero =>
-    rw [h0]
-    norm_num
-  | succ n ih =>
-    have h := hstep n
-    have h2 : s * |x n| ≤ s * ((n + 1) * s ^ n) := mul_le_mul_of_nonneg_left ih hs
-    have h3 : s * (((n : ℝ) + 1) * s ^ n) + s ^ (n + 1) = ((n : ℝ) + 1 + 1) * s ^ (n + 1) := by
-      ring
-    push_cast
-    linarith
+  | zero => simp [hx0]
+  | succ k ih =>
+    calc
+      |x (k + 1)| = |(a / 2) * x k + (x (k + 1) - (a / 2) * x k)| := by congr 1; ring
+      _ ≤ |(a / 2) * x k| + |x (k + 1) - (a / 2) * x k| := abs_add_le _ _
+      _ ≤ s * ((k + 1 : ℝ) * s ^ k) + s ^ (k + 1) := by
+        rw [abs_mul, abs_div, abs_of_pos (by norm_num : (0 : ℝ) < 2)]
+        exact add_le_add (mul_le_mul (by linarith only [ha]) ih (abs_nonneg _) hs) (deviation k)
+      _ = _ := by push_cast; rw [pow_succ s k]; ring
