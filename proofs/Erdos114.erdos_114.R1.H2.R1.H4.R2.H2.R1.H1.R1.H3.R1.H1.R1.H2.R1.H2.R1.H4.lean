@@ -1,6 +1,10 @@
 import OMAReductions.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H2_R1_H1_R1_H3_R1_H1_R1_H2_R1_H2_R1
 import Mathlib
 
+-- Reused by lts-wiki: OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H2_R1_H1_R1_H3_R1_H1_R1_H2_R1_H2_R1.H4 states the same proposition as OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H2_R1_H2_R1_H2_R1_H2_R1_H2_R1.H4,
+-- solved in proofs/Erdos114.erdos_114.R1.H2.R1.H4.R2.H2.R1.H2.R1.H2.R1.H2.R1.H2.R1.H4.lean (LTS 4ddae9a). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/4ddae9a7d9f578bacbcf0740d5028b0dbf0acdda/proofs/Erdos114.erdos_114.R1.H2.R1.H4.R2.H2.R1.H2.R1.H2.R1.H2.R1.H2.R1.H4.lean (via LTS Wiki)
+
 noncomputable section
 section ParametricCircleIntegralBackport
 open MeasureTheory Metric Set Filter
@@ -7757,8 +7761,7 @@ end
 
 open Polynomial Complex Metric Set MeasureTheory Filter Topology in
 /-- Zhang's mass balance before the boundary at `n = 4`, keeping the coefficients `k = 0, 1`. -/
-theorem OMA.solution :
-    OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H2_R1_H1_R1_H3_R1_H1_R1_H2_R1_H2_R1.H4 := by
+theorem OMA.solution : OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H2_R1_H1_R1_H3_R1_H1_R1_H2_R1_H2_R1.H4 := by
   intro hW F hF hder hcv μ a S D
   have hW' : ∀ (p B : ℂ[X]) (hp : p.Monic) (hn : 0 < p.natDegree)
       (hcv : ∀ ζ, EHP.IsCriticalPoint p ζ → ‖p.eval ζ‖ ≤ 1),
