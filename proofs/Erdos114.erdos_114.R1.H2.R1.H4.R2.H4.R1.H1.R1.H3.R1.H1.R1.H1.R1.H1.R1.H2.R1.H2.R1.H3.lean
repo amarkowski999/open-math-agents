@@ -1,6 +1,10 @@
 import OMAReductions.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H4_R1_H1_R1_H3_R1_H1_R1_H1_R1_H1_R1_H2_R1_H2_R1
 import Mathlib
 
+-- Reused by lts-wiki: OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H4_R1_H1_R1_H3_R1_H1_R1_H1_R1_H1_R1_H2_R1_H2_R1.H3 states the same proposition as OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H4_R1_H1_R1_H4_R1_H1_R1_H1_R1_H1_R1_H2_R1_H2_R1.H3,
+-- solved in proofs/Erdos114.erdos_114.R1.H2.R1.H4.R2.H4.R1.H1.R1.H4.R1.H1.R1.H1.R1.H1.R1.H2.R1.H2.R1.H3.lean (LTS 37194b6). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/37194b604ba4361ba083d190589400ab62690eba/proofs/Erdos114.erdos_114.R1.H2.R1.H4.R2.H4.R1.H1.R1.H4.R1.H1.R1.H1.R1.H1.R1.H2.R1.H2.R1.H3.lean (via LTS Wiki)
+
 noncomputable section
 
 namespace EHP
