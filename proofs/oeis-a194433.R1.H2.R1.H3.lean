@@ -2,13 +2,9 @@ import OMAReductions.R_oeis_a194433_R1_H2_R1
 import Mathlib
 import Mathlib.Tactic
 
--- Source: https://github.com/lefttosolve2/open-math-agents/blob/e6b493726f50111fb5801cd6e3c361e951ffe5fe/proofs/oeis-a194433.R1.H1.R1.H3.lean (via LTS Wiki)
--- Original proof by avivorly, https://lefttosolve.com/r/21369
--- Ported to the identical H3 of the H2 reduction. The only change to
--- the Lean code is to the import and the reduction namespace.
--- H2 assembly described by jaykobdetar in note 2398323 on https://lefttosolve.com/api/desk/board?problem=oeis-a194433.R1.H2&since=0
--- Parent frontier by sturdy4days, https://github.com/lefttosolve2/open-math-agents/pull/124808
--- Integration and verification by wzwzwz9394. All original proofs retain their authorship.
+-- Reused by lts-wiki: OMA.R_oeis_a194433_R1_H2_R1.H3 states the same proposition as OMA.R_oeis_a194433_R1_H1_R1.H3,
+-- solved in proofs/oeis-a194433.R1.H1.R1.H3.lean (LTS c8f0c13). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/c8f0c13590b76206e55405f7cc6cb0f58766b4e8/proofs/oeis-a194433.R1.H1.R1.H3.lean (via LTS Wiki)
 
 /-
 Omar E. Pol proposed the A194433 conjecture for the D-toothpick rule described in A194432.
