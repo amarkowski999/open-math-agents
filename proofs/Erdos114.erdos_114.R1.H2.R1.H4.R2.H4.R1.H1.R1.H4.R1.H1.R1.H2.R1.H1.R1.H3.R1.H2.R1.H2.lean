@@ -1,5 +1,9 @@
 import OMAReductions.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H4_R1_H1_R1_H4_R1_H1_R1_H2_R1_H1_R1_H3_R1_H2_R1
 import Mathlib
+-- Reused by lts-wiki: OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H4_R1_H1_R1_H4_R1_H1_R1_H2_R1_H1_R1_H3_R1_H2_R1.H2 states the same proposition as OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H3_R1_H3_R1_H2_R1_H1_R1_H2_R1.H2,
+-- solved in proofs/Erdos114.erdos_114.R1.H2.R1.H4.R2.H3.R1.H3.R1.H2.R1.H1.R1.H2.R1.H2.lean (LTS 4157555). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/415755519cf633c9f901f42fcf20977707cacbb4/proofs/Erdos114.erdos_114.R1.H2.R1.H4.R2.H3.R1.H3.R1.H2.R1.H1.R1.H2.R1.H2.lean (via LTS Wiki)
+
 namespace Erdos114H2Proof
 
 open MeasureTheory Filter Set Complex
