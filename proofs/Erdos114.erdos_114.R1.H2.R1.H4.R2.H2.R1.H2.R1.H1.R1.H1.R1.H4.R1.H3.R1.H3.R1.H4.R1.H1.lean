@@ -1,6 +1,10 @@
 import OMAReductions.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H2_R1_H2_R1_H1_R1_H1_R1_H4_R1_H3_R1_H3_R1_H4_R1
 import Mathlib
 
+-- Reused by lts-wiki: OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H2_R1_H2_R1_H1_R1_H1_R1_H4_R1_H3_R1_H3_R1_H4_R1.H1 states the same proposition as OMA.R_Erdos114_erdos_114_R1_H2_R1_H4_R2_H2_R1_H1_R1_H2_R1_H2_R1_H3_R1_H4_R1_H3_R1_H4_R1.H1,
+-- solved in proofs/Erdos114.erdos_114.R1.H2.R1.H4.R2.H2.R1.H1.R1.H2.R1.H2.R1.H3.R1.H4.R1.H3.R1.H4.R1.H1.lean (LTS 3f6bdb5). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/3f6bdb57f5bcca56ddfe6a2288cb6d0b1c290a15/proofs/Erdos114.erdos_114.R1.H2.R1.H4.R2.H2.R1.H1.R1.H2.R1.H2.R1.H3.R1.H4.R1.H3.R1.H4.R1.H1.lean (via LTS Wiki)
+
 noncomputable section
 def dP (m p : Int) : Dyadic := Dyadic.ofIntWithPrec m p
 instance : LinearOrder Dyadic where
