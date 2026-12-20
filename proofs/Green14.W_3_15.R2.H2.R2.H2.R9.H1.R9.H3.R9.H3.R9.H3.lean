@@ -1,9 +1,13 @@
 import OMAReductions.R_Green14_W_3_15_R2_H2_R2_H2_R9_H1_R9_H3_R9_H3_R9
 import Mathlib
 
-/-! # Certificate for `Green14.W_3_15.R2.H2.R2.H2.R9.H1.R9.H3.R9.H3.R9.H3` -/
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/3a2fa1ceb04884600ef7048eb69a9703c663a784/proofs/Green14.W_3_15.R2.H2.R2.H2.R9.H1.R9.H3.R9.H3.R9.H4.lean (via LTS Wiki)
+-- The bit-parallel checker is reused. The initial masks and search certificate solve this case.
+-- Store each independently proved block as a lifted proposition so Lean
+-- checks the definitions as it reaches them. The case tree projects the
+-- proofs with PLift.down. Every certificate still uses decide +kernel.
+namespace OMA.AP216
 
-namespace OMA.W315R2H2R2H2R9H1R9H3R9H3R9H3
 
 def Goal (N : Nat) (c : Nat → Bool) : Prop :=
   ∃ (b : Bool) (a d : Nat), 0 < d ∧ a + (if b then 2 else 14) * d < N ∧
@@ -26,14 +30,14 @@ private lemma bit_up {a k i} : Bit (Nat.shiftLeft a k) i ↔ k ≤ i ∧ Bit a (
 
 private lemma shl_eq (a b : Nat) : Nat.shiftLeft a b = a * 2 ^ b := Nat.shiftLeft_eq a b
 
-private lemma pow_dbl (n : Nat) : 2 ^ (512 * 2 ^ (n + 1)) = 2 ^ (512 * 2 ^ n) * 2 ^ (512 * 2 ^ n) := by
+private lemma pow_dbl (n : Nat) : 2 ^ (434 * 2 ^ (n + 1)) = 2 ^ (434 * 2 ^ n) * 2 ^ (434 * 2 ^ n) := by
   rw [Nat.pow_succ, Nat.mul_two, Nat.mul_add, Nat.pow_add]
 
 private lemma testBit_lor' (a b i : Nat) : (Nat.lor a b).testBit i = (a.testBit i || b.testBit i) := by
-  change (a ||| b).testBit i = _; rw [Nat.testBit_lor]
+  change (a ||| b).testBit i = _; simp
 
 private lemma testBit_land' (a b i : Nat) : (Nat.land a b).testBit i = (a.testBit i && b.testBit i) := by
-  change (a &&& b).testBit i = _; rw [Nat.testBit_land]
+  change (a &&& b).testBit i = _; simp
 
 private lemma testBit_xor' (a b i : Nat) : (Nat.xor a b).testBit i = (a.testBit i != b.testBit i) := by
   change (a ^^^ b).testBit i = _; simp [Nat.testBit_xor]
@@ -67,25 +71,25 @@ private def tiles : Nat → Nat → Nat
   | 0, m => m
   | n + 1, m =>
     let v := tiles n m
-    Nat.lor v (Nat.shiftLeft v (Nat.shiftLeft 512 n))
+    Nat.lor v (Nat.shiftLeft v (Nat.shiftLeft 434 n))
 
-private lemma tiles_shift_eq (n : Nat) : Nat.shiftLeft 512 n = 512 * 2 ^ n := by
-  change 512 <<< n = 512 * 2 ^ n
+private lemma tiles_shift_eq (n : Nat) : Nat.shiftLeft 434 n = 434 * 2 ^ n := by
+  change 434 <<< n = 434 * 2 ^ n
   rw [Nat.shiftLeft_eq]
 
-private lemma tiles_bound (n : Nat) {m : Nat} (hm : m < 2 ^ 512) : tiles n m < 2 ^ (512 * 2 ^ n) := by
+private lemma tiles_bound (n : Nat) {m : Nat} (hm : m < 2 ^ 434) : tiles n m < 2 ^ (434 * 2 ^ n) := by
   induction n with
   | zero => simpa [tiles] using hm
   | succ n ih =>
     rw [tiles, tiles_shift_eq]
-    change (tiles n m ||| (tiles n m <<< (512 * 2 ^ n))) < _
+    change (tiles n m ||| (tiles n m <<< (434 * 2 ^ n))) < _
     apply Nat.or_lt_two_pow
     · exact lt_of_lt_of_le ih (Nat.pow_le_pow_right (by decide) (by simp [Nat.pow_succ]))
-    · rw [Nat.shiftLeft_eq, Nat.pow_succ, show 512 * (2 ^ n * 2) = 512 * 2 ^ n + 512 * 2 ^ n by omega, Nat.pow_add]
+    · rw [Nat.shiftLeft_eq, Nat.pow_succ, show 434 * (2 ^ n * 2) = 434 * 2 ^ n + 434 * 2 ^ n by omega, Nat.pow_add]
       exact Nat.mul_lt_mul_of_pos_right ih (Nat.two_pow_pos _)
 
-private lemma tile_bit (n : Nat) {m j x : Nat} (hm : m < 2 ^ 512) (hj : j < 2 ^ n) (hx : x < 512) :
-    Bit (tiles n m) (512 * j + x) ↔ Bit m x := by
+private lemma tile_bit (n : Nat) {m j x : Nat} (hm : m < 2 ^ 434) (hj : j < 2 ^ n) (hx : x < 434) :
+    Bit (tiles n m) (434 * j + x) ↔ Bit m x := by
   induction n generalizing j with
   | zero =>
     have : j = 0 := by simpa using hj
@@ -94,22 +98,22 @@ private lemma tile_bit (n : Nat) {m j x : Nat} (hm : m < 2 ^ 512) (hj : j < 2 ^ 
     rw [tiles, tiles_shift_eq]
     rw [bit_or, bit_up]
     by_cases h : j < 2 ^ n
-    · have hlt : 512 * j + x < 512 * 2 ^ n := by omega
+    · have hlt : 434 * j + x < 434 * 2 ^ n := by omega
       simp [Nat.not_le_of_gt hlt, ih h]
     · have hh : j - 2 ^ n < 2 ^ n := by rw [Nat.pow_succ] at hj; omega
-      have hle : 512 * 2 ^ n ≤ 512 * j + x := by omega
-      have hzero : ¬ Bit (tiles n m) (512 * j + x) := by
+      have hle : 434 * 2 ^ n ≤ 434 * j + x := by omega
+      have hzero : ¬ Bit (tiles n m) (434 * j + x) := by
         have hbound := lt_of_lt_of_le (tiles_bound n hm) (Nat.pow_le_pow_right (by decide : 0 < 2) hle)
         simp [Bit, Nat.testBit_lt_two_pow hbound]
       simp only [hzero, false_or, hle, true_and]
-      rw [show 512 * j + x - 512 * 2 ^ n = 512 * (j - 2 ^ n) + x by omega]
+      rw [show 434 * j + x - 434 * 2 ^ n = 434 * (j - 2 ^ n) + x by omega]
       exact ih hh
 
 private lemma bit_xor {a b i} : Bit (Nat.xor a b) i ↔ (Bit a i ↔ ¬ Bit b i) := by
   change Bit (a ^^^ b) i ↔ _
   rcases ha : a.testBit i <;> rcases hb : b.testBit i <;> simp [Bit, ha, hb]
 
-def AtBit (j m x : Nat) : Prop := Bit m (512 * j + x)
+def AtBit (j m x : Nat) : Prop := Bit m (434 * j + x)
 
 def Fact (N : Nat) (c : Nat → Bool) (b : Bool) (j m : Nat) : Prop :=
   ∀ x, x < N → AtBit j m x → c x = b
@@ -122,18 +126,18 @@ lemma fact_and_left {N c b j a d} (fa : Fact N c b j a) : Fact N c b j (Nat.land
   fun x hx h => fa x hx (bit_and.mp h).1
 
 def Masked (N g m : Nat) : Prop :=
-  ∀ j x, j < 2 ^ g → N ≤ x → x < 512 → ¬ AtBit j m x
+  ∀ j x, j < 2 ^ g → N ≤ x → x < 434 → ¬ AtBit j m x
 
-lemma low_lt_512 {N : Nat} (hN : N ≤ 218) : low N < 2 ^ 512 := by
-  change (1 <<< N) - 1 < 2 ^ 512
+lemma low_lt_434 {N : Nat} (hN : N ≤ 218) : low N < 2 ^ 434 := by
+  change (1 <<< N) - 1 < 2 ^ 434
   rw [Nat.shiftLeft_eq, one_mul]
   have h1 : 2 ^ N ≤ 2 ^ 218 := Nat.pow_le_pow_right (by decide) hN
-  have h2 : 2 ^ 218 < 2 ^ 512 := Nat.pow_lt_pow_right (by decide) (by decide)
+  have h2 : 2 ^ 218 < 2 ^ 434 := Nat.pow_lt_pow_right (by decide) (by decide)
   omega
 
 lemma masked_M (N g : Nat) (hN : N ≤ 218) : Masked N g (tiles g (low N)) := by
   intro j x hj hlo hhi h
-  have := bit_low.mp ((tile_bit g (low_lt_512 hN) hj hhi).mp h)
+  have := bit_low.mp ((tile_bit g (low_lt_434 hN) hj hhi).mp h)
   omega
 
 lemma masked_and_M {N g m : Nat} (hN : N ≤ 218) :
@@ -156,51 +160,51 @@ lemma masked_shR1 {N g k m : Nat} (hN : N ≤ 218) :
 lemma masked_shL1 {N g k m : Nat} (hN : N ≤ 218) :
     Masked N g (shL1 (tiles g (low N)) k m) := masked_and_M hN
 
-lemma shR1_at {N g k m j x : Nat} (hN : N ≤ 218) (hj : j < 2 ^ g) (hx : x < N) (hk : k ≤ 294)
+lemma shR1_at {N g k m j x : Nat} (hN : N ≤ 218) (hj : j < 2 ^ g) (hx : x < N) (hk : k ≤ 216)
     (hm : Masked N g m) (h : AtBit j (shR1 (tiles g (low N)) k m) x) :
     x + k < N ∧ AtBit j m (x + k) := by
-  have h1 : Bit m (512 * j + (x + k)) := by
+  have h1 : Bit m (434 * j + (x + k)) := by
     simpa [Nat.add_assoc] using bit_down.mp (bit_and.mp h).1
   by_cases hlt : x + k < N
   · exact ⟨hlt, h1⟩
   · exact False.elim (hm j (x + k) hj (by omega) (by omega) h1)
 
-lemma shL1_at {N g k m j x : Nat} (hN : N ≤ 218) (hj : j < 2 ^ g) (hx : x < N) (hk : k ≤ 294)
+lemma shL1_at {N g k m j x : Nat} (hN : N ≤ 218) (hj : j < 2 ^ g) (hx : x < N) (hk : k ≤ 216)
     (hm : Masked N g m) (h : AtBit j (shL1 (tiles g (low N)) k m) x) :
     k ≤ x ∧ AtBit j m (x - k) := by
   obtain ⟨hle, hb⟩ := bit_up.mp (bit_and.mp h).1
   by_cases hkx : k ≤ x
   · refine ⟨hkx, ?_⟩
-    simpa [AtBit, show 512 * j + x - k = 512 * j + (x - k) by omega] using hb
+    simpa [AtBit, show 434 * j + x - k = 434 * j + (x - k) by omega] using hb
   · cases j with
     | zero => omega
     | succ j' =>
-      have hpos : 512 * (j' + 1) + x - k = 512 * j' + (512 + x - k) := by omega
+      have hpos : 434 * (j' + 1) + x - k = 434 * j' + (434 + x - k) := by omega
       rw [hpos] at hb
-      exact False.elim (hm j' (512 + x - k) (by omega) (by omega) (by omega) hb)
+      exact False.elim (hm j' (434 + x - k) (by omega) (by omega) (by omega) hb)
 
-lemma rawR_at {N g k m j x : Nat} (hN : N ≤ 218) (hj : j < 2 ^ g) (hx : x < N) (hk : k ≤ 294)
+lemma rawR_at {N g k m j x : Nat} (hN : N ≤ 218) (hj : j < 2 ^ g) (hx : x < N) (hk : k ≤ 216)
     (hm : Masked N g m) (h : AtBit j (Nat.shiftRight m k) x) :
     x + k < N ∧ AtBit j m (x + k) := by
-  have h1 : Bit m (512 * j + (x + k)) := by
+  have h1 : Bit m (434 * j + (x + k)) := by
     simpa [AtBit, Nat.add_assoc] using bit_down.mp h
   by_cases hlt : x + k < N
   · exact ⟨hlt, h1⟩
   · exact False.elim (hm j (x + k) hj (by omega) (by omega) h1)
 
-lemma rawL_at {N g k m j x : Nat} (hN : N ≤ 218) (hj : j < 2 ^ g) (hx : x < N) (hk : k ≤ 294)
+lemma rawL_at {N g k m j x : Nat} (hN : N ≤ 218) (hj : j < 2 ^ g) (hx : x < N) (hk : k ≤ 216)
     (hm : Masked N g m) (h : AtBit j (Nat.shiftLeft m k) x) :
     k ≤ x ∧ AtBit j m (x - k) := by
   obtain ⟨hle, hb⟩ := bit_up.mp h
   by_cases hkx : k ≤ x
   · refine ⟨hkx, ?_⟩
-    simpa [AtBit, show 512 * j + x - k = 512 * j + (x - k) by omega] using hb
+    simpa [AtBit, show 434 * j + x - k = 434 * j + (x - k) by omega] using hb
   · cases j with
     | zero => omega
     | succ j' =>
-      have hpos : 512 * (j' + 1) + x - k = 512 * j' + (512 + x - k) := by omega
+      have hpos : 434 * (j' + 1) + x - k = 434 * j' + (434 + x - k) := by omega
       rw [hpos] at hb
-      exact False.elim (hm j' (512 + x - k) (by omega) (by omega) (by omega) hb)
+      exact False.elim (hm j' (434 + x - k) (by omega) (by omega) (by omega) hb)
 
 def force3Fast (d r : Nat) : Nat :=
   let r1 := Nat.shiftRight r d
@@ -215,7 +219,7 @@ lemma force3Fast_sound {N : Nat} (hN : N ≤ 218) {c : Nat → Bool} {j g d r : 
   intro x hx hh
   change Bit (Nat.lor (Nat.lor (Nat.land (Nat.shiftRight r d) (Nat.shiftRight r (2 * d)))
     (Nat.shiftLeft (Nat.land r (Nat.shiftRight r (2 * d))) d))
-    (Nat.shiftLeft (Nat.land r (Nat.shiftRight r d)) (2 * d))) (512 * j + x) at hh
+    (Nat.shiftLeft (Nat.land r (Nat.shiftRight r d)) (2 * d))) (434 * j + x) at hh
   have no3 (a : Nat) (hb : a + 2 * d < N) (h0 : c a = true) (h1 : c (a + d) = true) (h2 : c (a + 2 * d) = true) : False := by
     apply hn
     refine ⟨true, a, d, hd, hb, ?_⟩
@@ -271,7 +275,7 @@ lemma run1_ok {N c j d b} (fb : Fact N c false j b) : Run N c j d 1 b := by
   simpa using fb a ha h
 
 lemma run_join {N : Nat} (hN : N ≤ 218) {c j g d p q m1 m2}
-    (hj : j < 2 ^ g) (hp : 0 < p) (hq : 0 < q) (hpd : p * d ≤ 294) (hm2 : Masked N g m2)
+    (hj : j < 2 ^ g) (hp : 0 < p) (hq : 0 < q) (hpd : p * d ≤ 216) (hm2 : Masked N g m2)
     (h1 : Run N c j d p m1) (h2 : Run N c j d q m2) :
     Run N c j d (p + q) (Nat.land m1 (Nat.shiftRight m2 (p * d))) := by
   intro a ha h
@@ -312,7 +316,7 @@ lemma need_or {N c j d n m1 m2} (h1 : Need N c j d n m1) (h2 : Need N c j d n m2
   fun a ha h => (bit_or.mp h).elim (h1 a ha) (h2 a ha)
 
 lemma need_left1 {N : Nat} (hN : N ≤ 218) {c j g d p q st r}
-    (hj : j < 2 ^ g) (hp : 0 < p) (_hq : 0 < q) (hpd : p * d ≤ 294) (hmr : Masked N g r)
+    (hj : j < 2 ^ g) (hp : 0 < p) (_hq : 0 < q) (hpd : p * d ≤ 216) (hmr : Masked N g r)
     (hs : Need N c j d (p + q) st) (hr : Run N c j d q r) :
     Need N c j d p (Nat.land st (Nat.shiftRight r (p * d))) := by
   intro a ha h
@@ -333,7 +337,7 @@ lemma need_left1 {N : Nat} (hN : N ≤ 218) {c j g d p q st r}
     exact Bool.noConfusion hf
 
 lemma need_right1 {N : Nat} (hN : N ≤ 218) {c j g d p q st r}
-    (hj : j < 2 ^ g) (_hp : 0 < p) (hq : 0 < q) (hpd : p * d ≤ 294) (hmst : Masked N g st)
+    (hj : j < 2 ^ g) (_hp : 0 < p) (hq : 0 < q) (hpd : p * d ≤ 216) (hmst : Masked N g st)
     (hs : Need N c j d (p + q) st) (hr : Run N c j d p r) :
     Need N c j d q (shL1 (tiles g (low N)) (p * d) (Nat.land st r)) := by
   intro a ha h
@@ -356,7 +360,7 @@ lemma need_right1 {N : Nat} (hN : N ≤ 218) {c j g d p q st r}
     rwa [heq]
 
 lemma force2_ok {N : Nat} (hN : N ≤ 218) {c j g d st b}
-    (hj : j < 2 ^ g) (hd : d ≤ 294) (hmst : Masked N g st) (hmb : Masked N g b)
+    (hj : j < 2 ^ g) (hd : d ≤ 216) (hmst : Masked N g st) (hmb : Masked N g b)
     (hs : Need N c j d 2 st) (fb : Fact N c false j b) :
     Fact N c true j
       (Nat.lor (Nat.land st (Nat.shiftRight b d)) (shL1 (tiles g (low N)) d (Nat.land st b))) := by
@@ -378,7 +382,7 @@ lemma force2_ok {N : Nat} (hN : N ≤ 218) {c j g d st b}
     · rw [Nat.one_mul, show x - d + d = x by omega] at hct; exact hct
 
 lemma force3_need_ok {N : Nat} (hN : N ≤ 218) {c j g d st b}
-    (hj : j < 2 ^ g) (hd : 2 * d ≤ 294) (hmst : Masked N g st) (hmb : Masked N g b)
+    (hj : j < 2 ^ g) (hd : 2 * d ≤ 216) (hmst : Masked N g st) (hmb : Masked N g b)
     (hs : Need N c j d 3 st) (fb : Fact N c false j b) :
     Fact N c true j
       (Nat.lor (Nat.lor (Nat.land (Nat.land st (Nat.shiftRight b d)) (Nat.shiftRight b (2 * d)))
@@ -575,46 +579,62 @@ lemma diffuse_shift_eq (n : Nat) : Nat.shiftLeft 1 n = 2 ^ n := by
   rw [Nat.shiftLeft_eq, one_mul]
 
 
-private def two15At (M u b d : Nat) : Nat :=
+private def make15 (which u b d : Nat) : Nat :=
   let d2 := 2 * d
   let d4 := 4 * d
   let d6 := 6 * d
   let _d7 := 7 * d
   let d8 := 8 * d
-  let b2 := Nat.land b (shR1 M d b)
-  let b3 := Nat.land b2 (shR1 M d2 b)
-  let b4 := Nat.land b2 (shR1 M d2 b2)
-  let b7 := Nat.land b4 (shR1 M d4 b3)
-  let b8 := Nat.land b4 (shR1 M d4 b4)
-  let u1 := Nat.lor (Nat.land u (shR1 M d b)) (Nat.land b (shR1 M d u))
-  let u2 := Nat.lor (Nat.land u1 (shR1 M d2 b2)) (Nat.land b2 (shR1 M d2 u1))
-  let u3 := Nat.lor (Nat.land u1 (shR1 M d2 b)) (Nat.land b2 (shR1 M d2 u))
-  let u4 := Nat.lor (Nat.land u2 (shR1 M d4 b4)) (Nat.land b4 (shR1 M d4 u2))
-  let u7 := Nat.lor (Nat.land u2 (shR1 M d4 b3)) (Nat.land b4 (shR1 M d4 u3))
-  let t1 := Nat.land u (shR1 M d u)
-  let t2 := Nat.lor (Nat.lor (Nat.land t1 (shR1 M d2 b2)) (Nat.land b2 (shR1 M d2 t1))) (Nat.land u1 (shR1 M d2 u1))
-  let t3 := Nat.lor (Nat.land t1 (shR1 M d2 b)) (Nat.land u1 (shR1 M d2 u))
-  let t4 := Nat.lor (Nat.lor (Nat.land t2 (shR1 M d4 b4)) (Nat.land b4 (shR1 M d4 t2))) (Nat.land u2 (shR1 M d4 u2))
-  let t7 := Nat.lor (Nat.lor (Nat.land t2 (shR1 M d4 b3)) (Nat.land b4 (shR1 M d4 t3))) (Nat.land u2 (shR1 M d4 u3))
-  let r2 := Nat.lor (Nat.lor (Nat.land t4 (shR1 M d8 b7)) (Nat.land b8 (shR1 M d8 t7))) (Nat.land u4 (shR1 M d8 u7))
-  let m1 := Nat.lor r2 (shL1 M d r2)
-  let m2 := Nat.lor m1 (shL1 M d2 m1)
-  let m4 := Nat.lor m2 (shL1 M d4 m2)
-  let m7 := Nat.lor (Nat.lor m2 (shL1 M d4 m1)) (shL1 M d6 r2)
-  let m8 := Nat.lor m4 (shL1 M d4 m4)
-  Nat.land u (Nat.lor m8 (shL1 M d8 m7))
+  let b2 := Nat.land b (Nat.shiftRight b d)
+  let b3 := Nat.land b2 (Nat.shiftRight b d2)
+  let b4 := Nat.land b2 (Nat.shiftRight b2 d2)
+  let b7 := Nat.land b4 (Nat.shiftRight b3 d4)
+  let b8 := Nat.land b4 (Nat.shiftRight b4 d4)
+  let u1 := Nat.lor (Nat.land u (Nat.shiftRight b d)) (Nat.land b (Nat.shiftRight u d))
+  let u2 := Nat.lor (Nat.land u1 (Nat.shiftRight b2 d2)) (Nat.land b2 (Nat.shiftRight u1 d2))
+  let u3 := Nat.lor (Nat.land u1 (Nat.shiftRight b d2)) (Nat.land b2 (Nat.shiftRight u d2))
+  let u4 := Nat.lor (Nat.land u2 (Nat.shiftRight b4 d4)) (Nat.land b4 (Nat.shiftRight u2 d4))
+  let u7 := Nat.lor (Nat.land u2 (Nat.shiftRight b3 d4)) (Nat.land b4 (Nat.shiftRight u3 d4))
+  let t1 := Nat.land u (Nat.shiftRight u d)
+  let t2 := Nat.lor (Nat.lor (Nat.land t1 (Nat.shiftRight b2 d2)) (Nat.land b2 (Nat.shiftRight t1 d2))) (Nat.land u1 (Nat.shiftRight u1 d2))
+  let t3 := Nat.lor (Nat.land t1 (Nat.shiftRight b d2)) (Nat.land u1 (Nat.shiftRight u d2))
+  let t4 := Nat.lor (Nat.lor (Nat.land t2 (Nat.shiftRight b4 d4)) (Nat.land b4 (Nat.shiftRight t2 d4))) (Nat.land u2 (Nat.shiftRight u2 d4))
+  let t7 := Nat.lor (Nat.lor (Nat.land t2 (Nat.shiftRight b3 d4)) (Nat.land b4 (Nat.shiftRight t3 d4))) (Nat.land u2 (Nat.shiftRight u3 d4))
+  let r2 := Nat.lor (Nat.lor (Nat.land t4 (Nat.shiftRight b7 d8)) (Nat.land b8 (Nat.shiftRight t7 d8))) (Nat.land u4 (Nat.shiftRight u7 d8))
+  let h3 := Nat.land t1 (Nat.shiftRight u d2)
+  let h4 := Nat.lor (Nat.land u1 (Nat.shiftRight t1 d2)) (Nat.land t1 (Nat.shiftRight u1 d2))
+  let h7 := Nat.lor (Nat.lor (Nat.land h4 (Nat.shiftRight b3 d4)) (Nat.land b4 (Nat.shiftRight h3 d4)))
+    (Nat.lor (Nat.land t2 (Nat.shiftRight u3 d4)) (Nat.land u2 (Nat.shiftRight t3 d4)))
+  let h8 := Nat.lor (Nat.lor (Nat.land h4 (Nat.shiftRight b4 d4)) (Nat.land b4 (Nat.shiftRight h4 d4)))
+    (Nat.lor (Nat.land t2 (Nat.shiftRight u2 d4)) (Nat.land u2 (Nat.shiftRight t2 d4)))
+  let r3 := Nat.lor (Nat.lor (Nat.land h8 (Nat.shiftRight b7 d8)) (Nat.land b8 (Nat.shiftRight h7 d8)))
+    (Nat.lor (Nat.land t4 (Nat.shiftRight u7 d8)) (Nat.land u4 (Nat.shiftRight t7 d8)))
+  let st := if which = 2 then r2 else r3
+  let m1 := Nat.lor st (Nat.shiftLeft st d)
+  let m2 := Nat.lor m1 (Nat.shiftLeft m1 d2)
+  let m4 := Nat.lor m2 (Nat.shiftLeft m2 d4)
+  let m7 := Nat.lor (Nat.lor m2 (Nat.shiftLeft m1 d4)) (Nat.shiftLeft st d6)
+  let m8 := Nat.lor m4 (Nat.shiftLeft m4 d4)
+  Nat.land u (Nat.lor m8 (Nat.shiftLeft m7 d8))
 
 
-private lemma two15At_sub {M u b d i} (h : Bit (two15At M u b d) i) : Bit u i :=
-  (bit_and.mp h).1
+private def narrow (g w p : Nat) : Nat :=
+  let center := tiles g (Nat.shiftLeft (low (Nat.mul 2 w)) (Nat.sub 108 w))
+  let inner := Nat.land p center
+  let has := Nat.land (diffuse 8 inner) (tiles g 1)
+  let full := Nat.sub (Nat.shiftLeft has 218) has
+  Nat.lor inner (Nat.xor p (Nat.land p full))
 
-private lemma gatherAcc_two15_sub {M u b n acc i} (hacc : Bit acc i → Bit u i)
-    (h : Bit (gatherAcc (fun d => two15At M u b d) n acc) i) : Bit u i := by
-  induction n generalizing acc with
-  | zero => exact hacc h
-  | succ n ih =>
-    apply ih (fun h' => (bit_or.mp h').elim hacc two15At_sub) h
-
+private def pool23 (g M u b : Nat) : Nat :=
+  let p2 := gatherAcc (make15 2 u b) 15 0
+  let p3 := gatherAcc (make15 3 u b) 15 0
+  let has := Nat.land (diffuse 8 p2) (tiles g 1)
+  let full := Nat.sub (Nat.shiftLeft has 218) has
+  let p := Nat.lor p2 (Nat.land p3 (Nat.xor M full))
+  let q := narrow g 80 (narrow g 96 p)
+  let t := narrow g 48 (narrow g 64 q)
+  let f := narrow g 32 t
+  Nat.land u (narrow g 16 f)
 
 private lemma diffuse_bit : ∀ n m i, Bit (diffuse n m) i ↔ ∃ y < 2 ^ n, Bit m (i + y)
   | 0, m, i => by
@@ -776,13 +796,13 @@ private lemma tiles_one_le_guard (n : Nat) : tiles n 1 ≤ tiles n (Nat.shiftLef
   | zero => decide
   | succ n ih =>
     rw [tiles, tiles, tiles_shift_eq]
-    have h1 : tiles n 1 < 2 ^ (512 * 2 ^ n) := tiles_bound n (Nat.one_lt_two_pow (by decide))
-    have h2 : tiles n (Nat.shiftLeft 1 218) < 2 ^ (512 * 2 ^ n) :=
+    have h1 : tiles n 1 < 2 ^ (434 * 2 ^ n) := tiles_bound n (Nat.one_lt_two_pow (by decide))
+    have h2 : tiles n (Nat.shiftLeft 1 218) < 2 ^ (434 * 2 ^ n) :=
       tiles_bound n (by rw [shl_eq, one_mul]; exact Nat.pow_lt_pow_right (by decide) (by decide))
-    rw [show Nat.lor (tiles n 1) (Nat.shiftLeft (tiles n 1) (512 * 2 ^ n)) =
-      tiles n 1 + tiles n 1 * 2 ^ (512 * 2 ^ n) from (eq_testBit_add_pow h1).symm]
-    rw [show Nat.lor (tiles n (Nat.shiftLeft 1 218)) (Nat.shiftLeft (tiles n (Nat.shiftLeft 1 218)) (512 * 2 ^ n)) =
-      tiles n (Nat.shiftLeft 1 218) + tiles n (Nat.shiftLeft 1 218) * 2 ^ (512 * 2 ^ n) from
+    rw [show Nat.lor (tiles n 1) (Nat.shiftLeft (tiles n 1) (434 * 2 ^ n)) =
+      tiles n 1 + tiles n 1 * 2 ^ (434 * 2 ^ n) from (eq_testBit_add_pow h1).symm]
+    rw [show Nat.lor (tiles n (Nat.shiftLeft 1 218)) (Nat.shiftLeft (tiles n (Nat.shiftLeft 1 218)) (434 * 2 ^ n)) =
+      tiles n (Nat.shiftLeft 1 218) + tiles n (Nat.shiftLeft 1 218) * 2 ^ (434 * 2 ^ n) from
         (eq_testBit_add_pow h2).symm]
     exact Nat.add_le_add ih (Nat.mul_le_mul_right _ ih)
 
@@ -794,11 +814,11 @@ private def firstPerLane (g _M x : Nat) : Nat :=
 private lemma firstPerLane_sub {g M x i} (h : Bit (firstPerLane g M x) i) : Bit x i :=
   (bit_and.mp h).1
 
-private lemma firstPerLane_split {n M1 M2 x : Nat} (hx : x < 2 ^ (512 * 2 ^ (n + 1))) :
+private lemma firstPerLane_split {n M1 M2 x : Nat} (hx : x < 2 ^ (434 * 2 ^ (n + 1))) :
     firstPerLane (n + 1) M1 x =
-      firstPerLane n M2 (x % 2 ^ (512 * 2 ^ n)) +
-      firstPerLane n M2 (x / 2 ^ (512 * 2 ^ n)) * 2 ^ (512 * 2 ^ n) := by
-  set S := 512 * 2 ^ n
+      firstPerLane n M2 (x % 2 ^ (434 * 2 ^ n)) +
+      firstPerLane n M2 (x / 2 ^ (434 * 2 ^ n)) * 2 ^ (434 * 2 ^ n) := by
+  set S := 434 * 2 ^ n
   let x1 := x % 2 ^ S
   let x2 := x / 2 ^ S
   have hx1 : x1 < 2 ^ S := Nat.mod_lt x (Nat.two_pow_pos S)
@@ -832,7 +852,7 @@ private lemma bit_lt_bound {a k i : Nat} (ha : a < 2 ^ k) (hb : Bit a i) : i < k
   rw [Bit, this] at hb
   exact Bool.noConfusion hb
 
-private lemma firstPerLane_uniq {N g M x j y z : Nat} (hN : N ≤ 512) (hx : x < 2 ^ (512 * 2 ^ g))
+private lemma firstPerLane_uniq {N g M x j y z : Nat} (hN : N ≤ 434) (hx : x < 2 ^ (434 * 2 ^ g))
     (hj : j < 2 ^ g) (hy : y < N) (hz : z < N)
     (hby : AtBit j (firstPerLane g M x) y) (hbz : AtBit j (firstPerLane g M x) z) : y = z := by
   induction g generalizing x j M with
@@ -853,7 +873,7 @@ private lemma firstPerLane_uniq {N g M x j y z : Nat} (hN : N ≤ 512) (hx : x <
   | succ n ih =>
     have hx' := hx
     rw [firstPerLane_split hx'] at hby hbz
-    set S := 512 * 2 ^ n
+    set S := 434 * 2 ^ n
     have hlt1 : firstPerLane n 0 (x % 2 ^ S) < 2 ^ S := by
       have hm : firstPerLane n 0 (x % 2 ^ S) ≤ x % 2 ^ S := Nat.and_le_left
       exact lt_of_le_of_lt hm (Nat.mod_lt _ (Nat.two_pow_pos S))
@@ -862,41 +882,41 @@ private lemma firstPerLane_uniq {N g M x j y z : Nat} (hN : N ≤ 512) (hx : x <
       exact hx
     rw [eq_testBit_add_pow hlt1] at hby hbz
     by_cases hjn : j < 2 ^ n
-    · have hby' : Bit (firstPerLane n 0 (x % 2 ^ S)) (512 * j + y) := by
+    · have hby' : Bit (firstPerLane n 0 (x % 2 ^ S)) (434 * j + y) := by
         rcases bit_or.mp hby with h1 | h2
         · exact h1
         · obtain ⟨hge, _⟩ := bit_up.mp h2
-          exfalso; have := Nat.mul_le_mul_left 512 hjn; omega
-      have hbz' : Bit (firstPerLane n 0 (x % 2 ^ S)) (512 * j + z) := by
+          exfalso; have := Nat.mul_le_mul_left 434 hjn; omega
+      have hbz' : Bit (firstPerLane n 0 (x % 2 ^ S)) (434 * j + z) := by
         rcases bit_or.mp hbz with h1 | h2
         · exact h1
         · obtain ⟨hge, _⟩ := bit_up.mp h2
-          exfalso; have := Nat.mul_le_mul_left 512 hjn; omega
+          exfalso; have := Nat.mul_le_mul_left 434 hjn; omega
       exact ih (Nat.mod_lt _ (Nat.two_pow_pos S)) hjn hby' hbz'
     · have hj2 : j - 2 ^ n < 2 ^ n := by rw [Nat.pow_succ] at hj; omega
-      have hSne : S ≤ 512 * j := Nat.mul_le_mul_left 512 (by omega)
-      have hle : S ≤ 512 * j + y := by omega
-      have hle2 : S ≤ 512 * j + z := by omega
+      have hSne : S ≤ 434 * j := Nat.mul_le_mul_left 434 (by omega)
+      have hle : S ≤ 434 * j + y := by omega
+      have hle2 : S ≤ 434 * j + z := by omega
       have hby' : AtBit (j - 2 ^ n) (firstPerLane n 0 (x / 2 ^ S)) y := by
         rcases bit_or.mp hby with h1 | h2
         · exact False.elim (Nat.not_lt_of_le hle (bit_lt_bound hlt1 h1))
         · obtain ⟨_, hb⟩ := bit_up.mp h2
-          simpa [AtBit, show 512 * j + y - S = 512 * (j - 2 ^ n) + y by rw [Nat.mul_sub_left_distrib]; omega] using hb
+          simpa [AtBit, show 434 * j + y - S = 434 * (j - 2 ^ n) + y by rw [Nat.mul_sub_left_distrib]; omega] using hb
       have hbz' : AtBit (j - 2 ^ n) (firstPerLane n 0 (x / 2 ^ S)) z := by
         rcases bit_or.mp hbz with h1 | h2
         · exact False.elim (Nat.not_lt_of_le hle2 (bit_lt_bound hlt1 h1))
         · obtain ⟨_, hb⟩ := bit_up.mp h2
-          simpa [AtBit, show 512 * j + z - S = 512 * (j - 2 ^ n) + z by rw [Nat.mul_sub_left_distrib]; omega] using hb
+          simpa [AtBit, show 434 * j + z - S = 434 * (j - 2 ^ n) + z by rw [Nat.mul_sub_left_distrib]; omega] using hb
       exact ih hdiv hj2 hby' hbz'
 
 private lemma tiles_one_shl218_lt (n : Nat) :
-    Nat.shiftLeft (tiles n 1) 218 < 2 ^ (512 * 2 ^ n) := by
+    Nat.shiftLeft (tiles n 1) 218 < 2 ^ (434 * 2 ^ n) := by
   induction n with
   | zero =>
     rw [tiles, shl_eq, one_mul, Nat.pow_zero, Nat.mul_one]
     exact Nat.pow_lt_pow_right (by decide) (by decide)
   | succ n ih =>
-    set S := 512 * 2 ^ n
+    set S := 434 * 2 ^ n
     have h1 : tiles n 1 < 2 ^ S := tiles_bound n (Nat.one_lt_two_pow (by decide))
     rw [tiles, tiles_shift_eq]
     rw [show Nat.lor (tiles n 1) (Nat.shiftLeft (tiles n 1) S) = tiles n 1 + tiles n 1 * 2 ^ S from
@@ -943,7 +963,7 @@ private lemma le_of_sub_bits {a b : Nat} (h : ∀ i, Bit a i → Bit b i) : a �
 
 private lemma bit_shl_sub_self : ∀ (g h j x : Nat),
     (∀ i, Bit h i → Bit (tiles g 1) i) → j < 2 ^ g → x < 218 →
-    (Bit (Nat.sub (Nat.shiftLeft h 218) h) (512 * j + x) ↔ Bit h (512 * j))
+    (Bit (Nat.sub (Nat.shiftLeft h 218) h) (434 * j + x) ↔ Bit h (434 * j))
   | 0, h, j, x, hh, hj, hx => by
     have hj0 : j = 0 := by simpa using hj
     subst hj0
@@ -954,11 +974,11 @@ private lemma bit_shl_sub_self : ∀ (g h j x : Nat),
       rw [hsub, bit_low]
       exact ⟨fun _ => by change Nat.testBit 1 0 = true; decide, fun _ => by simpa using hx⟩
   | n + 1, h, j, x, hh, hj, hx => by
-    set S := 512 * 2 ^ n
+    set S := 434 * 2 ^ n
     have ht1lt : tiles n 1 < 2 ^ S := tiles_bound n (Nat.one_lt_two_pow (by decide))
     have hle_tiles : h ≤ tiles (n + 1) 1 := le_of_sub_bits hh
-    have ht1_lt2 : tiles (n + 1) 1 < 2 ^ (512 * 2 ^ (n + 1)) := tiles_bound (n + 1) (Nat.one_lt_two_pow (by decide))
-    have hhlt : h < 2 ^ (512 * 2 ^ (n + 1)) := lt_of_le_of_lt hle_tiles ht1_lt2
+    have ht1_lt2 : tiles (n + 1) 1 < 2 ^ (434 * 2 ^ (n + 1)) := tiles_bound (n + 1) (Nat.one_lt_two_pow (by decide))
+    have hhlt : h < 2 ^ (434 * 2 ^ (n + 1)) := lt_of_le_of_lt hle_tiles ht1_lt2
     let h1 := h % 2 ^ S
     let h2 := h / 2 ^ S
     have hheq : h = h1 + h2 * 2 ^ S := by rw [Nat.add_comm, Nat.mul_comm, Nat.div_add_mod]
@@ -982,7 +1002,7 @@ private lemma bit_shl_sub_self : ∀ (g h j x : Nat),
       rcases bit_or.mp htile with hL | hR
       · exact False.elim (Nat.not_lt_of_le (by omega : S ≤ i + S) (bit_lt_bound ht1lt hL))
       · obtain ⟨_, hb⟩ := bit_up.mp hR
-        simpa [S, show i + 512 * 2 ^ n - 512 * 2 ^ n = i by omega] using hb
+        simpa [S, show i + 434 * 2 ^ n - 434 * 2 ^ n = i by omega] using hb
     have h1le_sh : h1 ≤ Nat.shiftLeft h1 218 := by rw [shl_eq]; exact Nat.le_mul_of_pos_right _ (by decide)
     have h2le_sh : h2 ≤ Nat.shiftLeft h2 218 := by rw [shl_eq]; exact Nat.le_mul_of_pos_right _ (by decide)
     have h1sh_lt : Nat.shiftLeft h1 218 < 2 ^ S := by
@@ -1000,41 +1020,41 @@ private lemma bit_shl_sub_self : ∀ (g h j x : Nat),
     have h1sub_lt : Nat.sub (Nat.shiftLeft h1 218) h1 < 2 ^ S := lt_of_le_of_lt (Nat.sub_le _ _) h1sh_lt
     rw [hsub_eq, eq_testBit_add_pow h1sub_lt]
     by_cases hjn : j < 2 ^ n
-    · have hltS : 512 * j + x < S := by omega
-      have h0ltS : 512 * j < S := by omega
+    · have hltS : 434 * j + x < S := by omega
+      have h0ltS : 434 * j < S := by omega
       have lhs_iff : Bit (Nat.lor (Nat.sub (Nat.shiftLeft h1 218) h1)
-          (Nat.shiftLeft (Nat.sub (Nat.shiftLeft h2 218) h2) S)) (512 * j + x) ↔
-          Bit (Nat.sub (Nat.shiftLeft h1 218) h1) (512 * j + x) := by
+          (Nat.shiftLeft (Nat.sub (Nat.shiftLeft h2 218) h2) S)) (434 * j + x) ↔
+          Bit (Nat.sub (Nat.shiftLeft h1 218) h1) (434 * j + x) := by
         rw [bit_or, bit_up]; simp [Nat.not_le_of_gt hltS]
-      have rhs_iff : Bit h (512 * j) ↔ Bit h1 (512 * j) := by
+      have rhs_iff : Bit h (434 * j) ↔ Bit h1 (434 * j) := by
         have h1lt : h1 < 2 ^ S := Nat.mod_lt _ (Nat.two_pow_pos S)
         rw [hheq, eq_testBit_add_pow h1lt, bit_or, bit_up]; simp [Nat.not_le_of_gt h0ltS]
       rw [lhs_iff, rhs_iff]
       exact bit_shl_sub_self n h1 j x hh1_sub hjn hx
     · have hj2 : j - 2 ^ n < 2 ^ n := by rw [Nat.pow_succ] at hj; omega
-      have hSne : S ≤ 512 * j := Nat.mul_le_mul_left 512 (by omega)
-      have hleS : S ≤ 512 * j + x := by omega
-      have h0leS : S ≤ 512 * j := hSne
+      have hSne : S ≤ 434 * j := Nat.mul_le_mul_left 434 (by omega)
+      have hleS : S ≤ 434 * j + x := by omega
+      have h0leS : S ≤ 434 * j := hSne
       have lhs_iff : Bit (Nat.lor (Nat.sub (Nat.shiftLeft h1 218) h1)
-          (Nat.shiftLeft (Nat.sub (Nat.shiftLeft h2 218) h2) S)) (512 * j + x) ↔
-          Bit (Nat.sub (Nat.shiftLeft h2 218) h2) (512 * (j - 2 ^ n) + x) := by
+          (Nat.shiftLeft (Nat.sub (Nat.shiftLeft h2 218) h2) S)) (434 * j + x) ↔
+          Bit (Nat.sub (Nat.shiftLeft h2 218) h2) (434 * (j - 2 ^ n) + x) := by
         rw [bit_or, bit_up]
-        have hnone : ¬ Bit (Nat.sub (Nat.shiftLeft h1 218) h1) (512 * j + x) :=
+        have hnone : ¬ Bit (Nat.sub (Nat.shiftLeft h1 218) h1) (434 * j + x) :=
           fun hb => Nat.not_lt_of_le hleS (bit_lt_bound h1sub_lt hb)
         simp only [hnone, false_or, hleS, true_and]
-        rw [show 512 * j + x - S = 512 * (j - 2 ^ n) + x by rw [Nat.mul_sub_left_distrib]; omega]
-      have rhs_iff : Bit h (512 * j) ↔ Bit h2 (512 * (j - 2 ^ n)) := by
+        rw [show 434 * j + x - S = 434 * (j - 2 ^ n) + x by rw [Nat.mul_sub_left_distrib]; omega]
+      have rhs_iff : Bit h (434 * j) ↔ Bit h2 (434 * (j - 2 ^ n)) := by
         have h1lt : h1 < 2 ^ S := Nat.mod_lt _ (Nat.two_pow_pos S)
         rw [hheq, eq_testBit_add_pow h1lt, bit_or, bit_up]
-        have hnone : ¬ Bit h1 (512 * j) := fun hb => Nat.not_lt_of_le h0leS (bit_lt_bound h1lt hb)
+        have hnone : ¬ Bit h1 (434 * j) := fun hb => Nat.not_lt_of_le h0leS (bit_lt_bound h1lt hb)
         simp only [hnone, false_or, h0leS, true_and]
-        rw [show 512 * j - S = 512 * (j - 2 ^ n) by rw [Nat.mul_sub_left_distrib]]
+        rw [show 434 * j - S = 434 * (j - 2 ^ n) by rw [Nat.mul_sub_left_distrib]]
       rw [lhs_iff, rhs_iff]
       exact bit_shl_sub_self n h2 (j - 2 ^ n) x hh2_sub hj2 hx
 
 private def pickMask (g M : Nat) (s : Nat × Nat) : Nat :=
   let u := Nat.land M (Nat.land (Nat.xor M s.1) (Nat.xor M s.2))
-  let pool2 := gatherAcc (fun d => two15At M u s.2 d) 15 0
+  let pool2 := pool23 g M u s.2
   let m2 := firstPerLane g M pool2
   let mu := firstPerLane g M u
   let has2 := Nat.land (diffuse 8 m2) (tiles g 1)
@@ -1045,10 +1065,10 @@ private lemma pickMask_sub_M {N g : Nat} (s : Nat × Nat) {i : Nat}
     (h : Bit (pickMask g (tiles g (low N)) s) i) : Bit (tiles g (low N)) i := by
   let M := tiles g (low N)
   let u := Nat.land M (Nat.land (Nat.xor M s.1) (Nat.xor M s.2))
-  let pool2 := gatherAcc (fun d => two15At M u s.2 d) 15 0
+  let pool2 := pool23 g M u s.2
   have hu_sub : ∀ k, Bit u k → Bit M k := fun _ hk => (bit_and.mp hk).1
   have hp_sub : ∀ k, Bit pool2 k → Bit M k := fun k hk =>
-    hu_sub k (gatherAcc_two15_sub (fun h0 => by simp [Bit] at h0) hk)
+    hu_sub k (bit_and.mp hk |>.1)
   rcases bit_or.mp h with hm2 | hmu
   · exact hp_sub i (firstPerLane_sub hm2)
   · exact hu_sub i (firstPerLane_sub (bit_and.mp hmu).1)
@@ -1056,50 +1076,50 @@ private lemma pickMask_sub_M {N g : Nat} (s : Nat × Nat) {i : Nat}
 private lemma pickMask_props {N g : Nat} (hN : N ≤ 218) (s : Nat × Nat) :
     let M := tiles g (low N)
     let mask := pickMask g M s
-    Masked N g mask ∧ mask < 2 ^ (512 * 2 ^ g) ∧
+    Masked N g mask ∧ mask < 2 ^ (434 * 2 ^ g) ∧
     ∀ j y z, j < 2 ^ g → y < N → z < N → AtBit j mask y → AtBit j mask z → y = z := by
   dsimp only
   let M := tiles g (low N)
   let u := Nat.land M (Nat.land (Nat.xor M s.1) (Nat.xor M s.2))
-  let pool2 := gatherAcc (fun d => two15At M u s.2 d) 15 0
+  let pool2 := pool23 g M u s.2
   let m2 := firstPerLane g M pool2
   let mu := firstPerLane g M u
   let has2 := Nat.land (diffuse 8 m2) (tiles g 1)
   let full2 := Nat.sub (Nat.shiftLeft has2 218) has2
-  have hMlt : M < 2 ^ (512 * 2 ^ g) := tiles_bound g (low_lt_512 hN)
-  have hu_lt : u < 2 ^ (512 * 2 ^ g) := lt_of_le_of_lt Nat.and_le_left hMlt
-  have hp_le : pool2 ≤ u := le_of_sub_bits (fun _ h => gatherAcc_two15_sub (fun h0 => by simp [Bit] at h0) h)
-  have hp_lt : pool2 < 2 ^ (512 * 2 ^ g) := lt_of_le_of_lt hp_le hu_lt
+  have hMlt : M < 2 ^ (434 * 2 ^ g) := tiles_bound g (low_lt_434 hN)
+  have hu_lt : u < 2 ^ (434 * 2 ^ g) := lt_of_le_of_lt Nat.and_le_left hMlt
+  have hp_le : pool2 ≤ u := le_of_sub_bits (fun _ h => (bit_and.mp h).1)
+  have hp_lt : pool2 < 2 ^ (434 * 2 ^ g) := lt_of_le_of_lt hp_le hu_lt
   have hmask_le : pickMask g M s ≤ M := le_of_sub_bits (fun _ h => pickMask_sub_M s h)
-  have hmask_lt : pickMask g M s < 2 ^ (512 * 2 ^ g) := lt_of_le_of_lt hmask_le hMlt
+  have hmask_lt : pickMask g M s < 2 ^ (434 * 2 ^ g) := lt_of_le_of_lt hmask_le hMlt
   have hmasked : Masked N g (pickMask g M s) :=
     fun j x hj hxlo hxhi h => masked_M N g hN j x hj hxlo hxhi (pickMask_sub_M s h)
   refine ⟨hmasked, hmask_lt, fun j y z hj hy hz hby hbz => ?_⟩
   have has2_sub : ∀ i, Bit has2 i → Bit (tiles g 1) i := fun _ hi => (bit_and.mp hi).2
-  by_cases hhas : Bit has2 (512 * j)
-  · have hf_y : Bit full2 (512 * j + y) :=
+  by_cases hhas : Bit has2 (434 * j)
+  · have hf_y : Bit full2 (434 * j + y) :=
       (bit_shl_sub_self g has2 j y has2_sub hj (by omega)).mpr hhas
-    have hf_z : Bit full2 (512 * j + z) :=
+    have hf_z : Bit full2 (434 * j + z) :=
       (bit_shl_sub_self g has2 j z has2_sub hj (by omega)).mpr hhas
-    have hmy : AtBit j M y := (tile_bit g (low_lt_512 hN) hj (by omega)).mpr (bit_low.mpr hy)
-    have hmz : AtBit j M z := (tile_bit g (low_lt_512 hN) hj (by omega)).mpr (bit_low.mpr hz)
-    have hxory : ¬ Bit (Nat.xor M full2) (512 * j + y) := by
+    have hmy : AtBit j M y := (tile_bit g (low_lt_434 hN) hj (by omega)).mpr (bit_low.mpr hy)
+    have hmz : AtBit j M z := (tile_bit g (low_lt_434 hN) hj (by omega)).mpr (bit_low.mpr hz)
+    have hxory : ¬ Bit (Nat.xor M full2) (434 * j + y) := by
       rw [Bit, testBit_xor']
-      rw [show M.testBit (512 * j + y) = true from hmy, show full2.testBit (512 * j + y) = true from hf_y]
+      rw [show M.testBit (434 * j + y) = true from hmy, show full2.testBit (434 * j + y) = true from hf_y]
       decide
-    have hxorz : ¬ Bit (Nat.xor M full2) (512 * j + z) := by
+    have hxorz : ¬ Bit (Nat.xor M full2) (434 * j + z) := by
       rw [Bit, testBit_xor']
-      rw [show M.testBit (512 * j + z) = true from hmz, show full2.testBit (512 * j + z) = true from hf_z]
+      rw [show M.testBit (434 * j + z) = true from hmz, show full2.testBit (434 * j + z) = true from hf_z]
       decide
     have hm2y : AtBit j m2 y := (bit_or.mp hby).elim id (fun h => False.elim (hxory (bit_and.mp h).2))
     have hm2z : AtBit j m2 z := (bit_or.mp hbz).elim id (fun h => False.elim (hxorz (bit_and.mp h).2))
     exact firstPerLane_uniq (by omega) hp_lt hj hy hz hm2y hm2z
-  · have hno_m2 : ∀ w < 256, ¬ Bit m2 (512 * j + w) := by
+  · have hno_m2 : ∀ w < 256, ¬ Bit m2 (434 * j + w) := by
       intro w hw hm2w
       apply hhas
       apply bit_and.mpr
-      refine ⟨(diffuse_bit 8 m2 (512 * j)).mpr ⟨w, by simpa using hw, hm2w⟩, ?_⟩
-      exact (tile_bit g (Nat.one_lt_two_pow (by decide)) hj (by decide : 0 < 512)).mpr (by simp [Bit] : Bit 1 0)
+      refine ⟨(diffuse_bit 8 m2 (434 * j)).mpr ⟨w, by simpa using hw, hm2w⟩, ?_⟩
+      exact (tile_bit g (Nat.one_lt_two_pow (by decide)) hj (by decide : 0 < 434)).mpr (by simp [Bit] : Bit 1 0)
     have hmuy : AtBit j mu y :=
       (bit_or.mp hby).elim (fun h => False.elim (hno_m2 y (by omega) h)) (fun h => (bit_and.mp h).1)
     have hmuz : AtBit j mu z :=
@@ -1110,7 +1130,7 @@ private lemma pickMask_props {N g : Nat} (hN : N ≤ 218) (s : Nat × Nat) :
 private lemma pickMask_spec {g j : Nat} (hj : j < 2 ^ g) (s : State) :
     let pm := pickMask g (tiles g (low 216)) s
     Masked 216 g pm ∧
-    ((∃ p < 216, ∀ x < 512, AtBit j pm x ↔ x = p) ∨ (∀ x < 512, ¬ AtBit j pm x)) := by
+    ((∃ p < 216, ∀ x < 434, AtBit j pm x ↔ x = p) ∨ (∀ x < 434, ¬ AtBit j pm x)) := by
   obtain ⟨hm, _, huniq⟩ := pickMask_props (N := 216) (g := g) (by decide) s
   refine ⟨hm, ?_⟩
   by_cases hex : ∃ p < 216, AtBit j (pickMask g (tiles g (low 216)) s) p
@@ -1128,54 +1148,54 @@ private lemma pickMask_spec {g j : Nat} (hj : j < 2 ^ g) (s : State) :
       exact hm j x hj (by omega) hx hbx
     exact hex ⟨x, hx218, hbx⟩
 
-private lemma one_lt_512 : (1 : Nat) < 2 ^ 512 := Nat.one_lt_two_pow (by decide)
+private lemma one_lt_434 : (1 : Nat) < 2 ^ 434 := Nat.one_lt_two_pow (by decide)
 
 def closed (g size M : Nat) (s : State) : Bool :=
   let clashes := Nat.land (Nat.land s.1 s.2) M
-  let roots := Nat.land (tiles g 1) (low (Nat.mul 512 size))
-  Nat.beq (Nat.land (diffuse 9 clashes) roots) roots
+  let roots := Nat.land (tiles g 1) (low (Nat.mul 434 size))
+  Nat.beq (Nat.land (diffuse 8 clashes) roots) roots
 
 lemma closed_false {N : Nat} (hN : N ≤ 218) {c j g n s}
     (hj : j < 2 ^ g) (hj' : j < n) (hs : Valid N c j s) :
     closed g n (tiles g (low N)) s ≠ true := by
   intro h
   have hh := Nat.eq_of_beq_eq_true h
-  have hroot : Bit (Nat.land (tiles g 1) (low (Nat.mul 512 n))) (512 * j) := by
+  have hroot : Bit (Nat.land (tiles g 1) (low (Nat.mul 434 n))) (434 * j) := by
     apply bit_and.mpr
-    refine ⟨?_, bit_low.mpr (by change 512 * j < 512 * n; omega)⟩
-    exact (tile_bit g (m := 1) (x := 0) one_lt_512 hj (by decide)).mpr (by rfl)
+    refine ⟨?_, bit_low.mpr (by change 434 * j < 434 * n; omega)⟩
+    exact (tile_bit g (m := 1) (x := 0) one_lt_434 hj (by decide)).mpr (by rfl)
   rw [← hh] at hroot
-  obtain ⟨x, hx, hc⟩ := (diffuse_bit 9 _ _).mp (bit_and.mp hroot).1
+  obtain ⟨x, hx, hc⟩ := (diffuse_bit 8 _ _).mp (bit_and.mp hroot).1
   obtain ⟨colors, mask⟩ := bit_and.mp hc
-  have hx' := bit_low.mp ((tile_bit g (low_lt_512 hN) hj hx).mp mask)
+  have hx' := bit_low.mp ((tile_bit g (low_lt_434 hN) hj (show x < 434 by omega)).mp mask)
   obtain ⟨hr, hb⟩ := bit_and.mp colors
   exact Bool.noConfusion ((hs.1 x hx' hr).symm.trans (hs.2 x hx' hb))
 
 
-lemma join_left512 {N c b j n a d} (hN : N ≤ 218) (hj : j < n) (h : Fact N c b j a) :
-    Fact N c b j (joinBits (Nat.mul 512 n) a d) :=
-  fun x hx hb => h x hx ((join_lo (by change 512 * j + x < 512 * n; omega : 512 * j + x < Nat.mul 512 n)).mp hb)
+lemma join_left434 {N c b j n a d} (hN : N ≤ 218) (hj : j < n) (h : Fact N c b j a) :
+    Fact N c b j (joinBits (Nat.mul 434 n) a d) :=
+  fun x hx hb => h x hx ((join_lo (by change 434 * j + x < 434 * n; omega : 434 * j + x < Nat.mul 434 n)).mp hb)
 
-lemma join_right512 {N c b j n a d} (h : Fact N c b j d) :
-    Fact N c b (n + j) (joinBits (Nat.mul 512 n) a d) := by
+lemma join_right434 {N c b j n a d} (h : Fact N c b j d) :
+    Fact N c b (n + j) (joinBits (Nat.mul 434 n) a d) := by
   intro x hx hb
-  have he := (join_hi (by change 512 * n ≤ 512 * (n + j) + x; omega : Nat.mul 512 n ≤ 512 * (n + j) + x)).mp hb
-  change Bit d (512 * (n + j) + x - 512 * n) at he
-  exact h x hx (by simpa [AtBit, show 512 * (n + j) + x - 512 * n = 512 * j + x by omega] using he)
+  have he := (join_hi (by change 434 * n ≤ 434 * (n + j) + x; omega : Nat.mul 434 n ≤ 434 * (n + j) + x)).mp hb
+  change Bit d (434 * (n + j) + x - 434 * n) at he
+  exact h x hx (by simpa [AtBit, show 434 * (n + j) + x - 434 * n = 434 * j + x by omega] using he)
 
 lemma masked_join_sz {N g sz a b : Nat} (hsz : sz ≤ 2 ^ g) (ha : Masked N g a) (hb : Masked N g b) :
-    Masked N (g + 1) (joinBits (Nat.mul 512 sz) a (Nat.land b (low (Nat.mul 512 sz)))) := by
+    Masked N (g + 1) (joinBits (Nat.mul 434 sz) a (Nat.land b (low (Nat.mul 434 sz)))) := by
   intro j x _hj hlo hhi h
   by_cases hj0 : j < sz
-  · exact ha j x (lt_of_lt_of_le hj0 hsz) hlo hhi ((join_lo (by change 512 * j + x < 512 * sz; omega)).mp h)
-  · have he := (join_hi (by change 512 * sz ≤ 512 * j + x; omega)).mp h
-    change Bit (Nat.land b (low (Nat.mul 512 sz))) (512 * j + x - 512 * sz) at he
+  · exact ha j x (lt_of_lt_of_le hj0 hsz) hlo hhi ((join_lo (by change 434 * j + x < 434 * sz; omega)).mp h)
+  · have he := (join_hi (by change 434 * sz ≤ 434 * j + x; omega)).mp h
+    change Bit (Nat.land b (low (Nat.mul 434 sz))) (434 * j + x - 434 * sz) at he
     obtain ⟨hb1, hlow⟩ := bit_and.mp he
-    have hlt_cut : 512 * j + x - 512 * sz < 512 * sz := by
+    have hlt_cut : 434 * j + x - 434 * sz < 434 * sz := by
       have := bit_low.mp hlow
       simpa using this
     have hj1 : j - sz < sz := by omega
-    rw [show 512 * j + x - 512 * sz = 512 * (j - sz) + x by omega] at hb1
+    rw [show 434 * j + x - 434 * sz = 434 * (j - sz) + x by omega] at hb1
     exact hb (j - sz) x (lt_of_lt_of_le hj1 hsz) hlo hhi hb1
 
 structure Block where
@@ -1205,10 +1225,10 @@ def compact : Nat → Nat → State → Block
     match Nat.ble n half with
     | true => compact g n s
     | false =>
-      let cut := Nat.shiftLeft 512 g
+      let cut := Nat.shiftLeft 434 g
       let l := compact g half (Nat.land s.1 (low cut), Nat.land s.2 (low cut))
       let r := compact g (Nat.sub n half) (Nat.shiftRight s.1 cut, Nat.shiftRight s.2 cut)
-      let off := Nat.mul 512 l.size
+      let off := Nat.mul 434 l.size
       ⟨Nat.add l.size r.size, joinBits off l.red r.red, joinBits off l.blue r.blue, 0⟩
 
 lemma compact_cover {c : Nat → Bool} :
@@ -1271,11 +1291,11 @@ lemma compact_cover {c : Nat → Bool} :
           exact Bool.noConfusion hle
         by_cases hjh : j < 2 ^ g
         · obtain ⟨j', hj', hv'⟩ := ih (Nat.shiftLeft 1 g) j
-            (Nat.land s.1 (low (Nat.shiftLeft 512 g)), Nat.land s.2 (low (Nat.shiftLeft 512 g)))
+            (Nat.land s.1 (low (Nat.shiftLeft 434 g)), Nat.land s.2 (low (Nat.shiftLeft 434 g)))
             (by rwa [diffuse_shift_eq]) (by rw [diffuse_shift_eq])
             ⟨fact_and_left hs.1, fact_and_left hs.2⟩
           exact ⟨j', lt_of_lt_of_le hj' (Nat.le_add_right ..),
-            join_left512 hN hj' hv'.1, join_left512 hN hj' hv'.2⟩
+            join_left434 hN hj' hv'.1, join_left434 hN hj' hv'.2⟩
         · let j2 := j - 2 ^ g
           have hj2 : j2 < Nat.sub (sz' + 1) (Nat.shiftLeft 1 g) := by
             rw [diffuse_shift_eq]
@@ -1286,19 +1306,19 @@ lemma compact_cover {c : Nat → Bool} :
             change sz' + 1 - 2 ^ g ≤ 2 ^ g
             rw [Nat.pow_succ] at hsz
             omega
-          have hv2 : Valid 216 c j2 (Nat.shiftRight s.1 (Nat.shiftLeft 512 g), Nat.shiftRight s.2 (Nat.shiftLeft 512 g)) := by
+          have hv2 : Valid 216 c j2 (Nat.shiftRight s.1 (Nat.shiftLeft 434 g), Nat.shiftRight s.2 (Nat.shiftLeft 434 g)) := by
             constructor
             · intro x hx hb
-              have hb' : Bit s.1 (512 * j2 + x + Nat.shiftLeft 512 g) := bit_down.mp hb
-              rw [tiles_shift_eq, show 512 * j2 + x + 512 * 2 ^ g = 512 * j + x by omega] at hb'
+              have hb' : Bit s.1 (434 * j2 + x + Nat.shiftLeft 434 g) := bit_down.mp hb
+              rw [tiles_shift_eq, show 434 * j2 + x + 434 * 2 ^ g = 434 * j + x by omega] at hb'
               exact hs.1 x hx hb'
             · intro x hx hb
-              have hb' : Bit s.2 (512 * j2 + x + Nat.shiftLeft 512 g) := bit_down.mp hb
-              rw [tiles_shift_eq, show 512 * j2 + x + 512 * 2 ^ g = 512 * j + x by omega] at hb'
+              have hb' : Bit s.2 (434 * j2 + x + Nat.shiftLeft 434 g) := bit_down.mp hb
+              rw [tiles_shift_eq, show 434 * j2 + x + 434 * 2 ^ g = 434 * j + x by omega] at hb'
               exact hs.2 x hx hb'
           obtain ⟨j', hj', hv'⟩ := ih (Nat.sub (sz' + 1) (Nat.shiftLeft 1 g)) j2 _ hj2 hsub_le hv2
           exact ⟨_ + j', Nat.add_lt_add_left hj' _,
-            join_right512 hv'.1, join_right512 hv'.2⟩
+            join_right434 hv'.1, join_right434 hv'.2⟩
       · dsimp only
         have hn : sz' + 1 ≤ 2 ^ g := by
           have := Nat.le_of_ble_eq_true hle
@@ -1323,7 +1343,7 @@ def probeClose (r2 : Nat) : Nat → Nat → Nat → Nat → State → Bool
       | true =>
         let sf : State := (Nat.land f.red Mf, Nat.land f.blue Mf)
         let pm := pickMask gf Mf sf
-        let cut := Nat.mul 512 f.size
+        let cut := Nat.mul 434 f.size
         probeClose r2 d (Nat.add gf 1) (Nat.mul 2 f.size) r2
           (joinBits cut (Nat.lor sf.1 pm) (Nat.land sf.1 (low cut)),
            joinBits cut sf.2 (Nat.land (Nat.lor sf.2 pm) (low cut)))
@@ -1364,7 +1384,7 @@ lemma probeClose_false {c : Nat → Bool} (hn : ¬ Goal 216 c) (r2 : Nat) :
           ⟨⟨fact_and_left hvf.1, fact_and_left hvf.2⟩, masked_and_M hN, masked_and_M hN⟩
         obtain ⟨hmpm, hcases⟩ := pickMask_spec (g := gf) (j := jf) (lt_of_lt_of_le hjf hfsz) sf
         let pm := pickMask gf Mf sf
-        let cut := Nat.mul 512 f.size
+        let cut := Nat.mul 434 f.size
         have hmL : Masked 216 (gf + 1) (joinBits cut (Nat.lor sf.1 pm) (Nat.land sf.1 (low cut))) :=
           masked_join_sz hfsz (masked_or hsf.2.1 hmpm) hsf.2.1
         have hmR : Masked 216 (gf + 1) (joinBits cut sf.2 (Nat.land (Nat.lor sf.2 pm) (low cut))) :=
@@ -1380,7 +1400,7 @@ lemma probeClose_false {c : Nat → Bool} (hn : ¬ Goal 216 c) (r2 : Nat) :
               exact hxp ▸ hcp
             have hvL : Valid 216 c jf (joinBits cut (Nat.lor sf.1 pm) (Nat.land sf.1 (low cut)),
                                        joinBits cut sf.2 (Nat.land (Nat.lor sf.2 pm) (low cut))) :=
-              ⟨join_left512 hN hjf (fact_or hsf.1.1 hfpm), join_left512 hN hjf hsf.1.2⟩
+              ⟨join_left434 hN hjf (fact_or hsf.1.1 hfpm), join_left434 hN hjf hsf.1.2⟩
             exact ih (gf + 1) (Nat.mul 2 f.size) r2 jf _ (by change jf < 2 * f.size; omega) hsz' ⟨hvL, hmL, hmR⟩ h
           | false =>
             have hfpm : Fact 216 c false jf pm := fun x hx hbx => by
@@ -1389,12 +1409,12 @@ lemma probeClose_false {c : Nat → Bool} (hn : ¬ Goal 216 c) (r2 : Nat) :
             let j2 := f.size + jf
             have hvR : Valid 216 c j2 (joinBits cut (Nat.lor sf.1 pm) (Nat.land sf.1 (low cut)),
                                         joinBits cut sf.2 (Nat.land (Nat.lor sf.2 pm) (low cut))) :=
-              ⟨join_right512 (fact_and_left hsf.1.1), join_right512 (fact_and_left (fact_or hsf.1.2 hfpm))⟩
+              ⟨join_right434 (fact_and_left hsf.1.1), join_right434 (fact_and_left (fact_or hsf.1.2 hfpm))⟩
             exact ih (gf + 1) (Nat.mul 2 f.size) r2 j2 _ (by change f.size + jf < 2 * f.size; omega) hsz' ⟨hvR, hmL, hmR⟩ h
         · have hfpm : Fact 216 c true jf pm := fun x hx hbx => False.elim (hemp x (by omega) hbx)
           have hvL : Valid 216 c jf (joinBits cut (Nat.lor sf.1 pm) (Nat.land sf.1 (low cut)),
                                      joinBits cut sf.2 (Nat.land (Nat.lor sf.2 pm) (low cut))) :=
-            ⟨join_left512 hN hjf (fact_or hsf.1.1 hfpm), join_left512 hN hjf hsf.1.2⟩
+            ⟨join_left434 hN hjf (fact_or hsf.1.1 hfpm), join_left434 hN hjf hsf.1.2⟩
           exact ih (gf + 1) (Nat.mul 2 f.size) r2 jf _ (by change jf < 2 * f.size; omega) hsz' ⟨hvL, hmL, hmR⟩ h
     · have hf0 : f.size = 0 := Nat.eq_of_beq_eq_true hz
       change jf < f.size at hjf
@@ -1437,13 +1457,13 @@ def collect4 (palCh palNc : Nat) : Nat → Nat → State → Block
       let ps := decNcPt palNc (Nat.shiftRight code 1)
       let bit := Nat.shiftLeft 1 ps.1
       let r := collect4 palCh palNc h (Nat.shiftRight code (Nat.add 1 ps.2)) (s.1, Nat.lor s.2 bit)
-      ⟨Nat.add 1 r.size, joinBits 512 (Nat.lor s.1 bit) r.red, joinBits 512 s.2 r.blue, r.tailCode⟩
+      ⟨Nat.add 1 r.size, joinBits 434 (Nat.lor s.1 bit) r.red, joinBits 434 s.2 r.blue, r.tailCode⟩
     | false =>
       match Nat.beq (Nat.land (Nat.shiftRight code 1) 1) 0 with
       | true =>
         let ps := decChPt palCh (Nat.shiftRight code 2)
         let bit := Nat.shiftLeft 1 ps.1
-        ⟨2, joinBits 512 (Nat.lor s.1 bit) s.1, joinBits 512 s.2 (Nat.lor s.2 bit),
+        ⟨2, joinBits 434 (Nat.lor s.1 bit) s.1, joinBits 434 s.2 (Nat.lor s.2 bit),
          Nat.shiftRight code (Nat.add 2 ps.2)⟩
       | false =>
         let ps := decNcPt palNc (Nat.shiftRight code 3)
@@ -1453,11 +1473,11 @@ def collect4 (palCh palNc : Nat) : Nat → Nat → State → Block
         | true =>
           let l := collect4 palCh palNc h nextCode (Nat.lor s.1 bit, s.2)
           let r := collect4 palCh palNc h l.tailCode (s.1, Nat.lor s.2 bit)
-          let off := Nat.mul 512 l.size
+          let off := Nat.mul 434 l.size
           ⟨Nat.add l.size r.size, joinBits off l.red r.red, joinBits off l.blue r.blue, r.tailCode⟩
         | false =>
           let l := collect4 palCh palNc h nextCode (Nat.lor s.1 bit, s.2)
-          let off := Nat.mul 512 l.size
+          let off := Nat.mul 434 l.size
           ⟨Nat.add l.size 1, joinBits off l.red s.1, joinBits off l.blue (Nat.lor s.2 bit), l.tailCode⟩
 
 lemma set_color {N c b p m} (h : Fact N c b 0 m) (hp : c p = b) :
@@ -1466,7 +1486,7 @@ lemma set_color {N c b p m} (h : Fact N c b 0 m) (hp : c p = b) :
   rcases bit_or.mp he with h1 | h2
   · exact h x hx h1
   · have e : p = x := by
-      change (1 <<< p).testBit (512 * 0 + x) = true at h2
+      change (1 <<< p).testBit (434 * 0 + x) = true at h2
       simpa [Nat.shiftLeft_eq, Nat.testBit_two_pow] using h2
     exact e ▸ hp
 
@@ -1490,20 +1510,20 @@ lemma collect4_cover {palCh palNc c} (h code : Nat) (s : State) (hs : Valid 216 
           cases hp : c ps.1 with
           | true =>
             obtain ⟨j, hj, hv⟩ := ih nextCode (Nat.lor s.1 (Nat.shiftLeft 1 ps.1), s.2) ⟨set_color hs.1 hp, hs.2⟩
-            exact ⟨j, lt_of_lt_of_le hj (Nat.le_add_right ..), join_left512 hN hj hv.1, join_left512 hN hj hv.2⟩
+            exact ⟨j, lt_of_lt_of_le hj (Nat.le_add_right ..), join_left434 hN hj hv.1, join_left434 hN hj hv.2⟩
           | false =>
             exact ⟨l.size + 0, Nat.add_lt_add_left (Nat.zero_lt_succ _) l.size,
-              join_right512 hs.1, join_right512 (set_color hs.2 hp)⟩
+              join_right434 hs.1, join_right434 (set_color hs.2 hp)⟩
         · -- BOTH_INT
           dsimp only
           let l := collect4 palCh palNc h nextCode (Nat.lor s.1 (Nat.shiftLeft 1 ps.1), s.2)
           cases hp : c ps.1 with
           | true =>
             obtain ⟨j, hj, hv⟩ := ih nextCode (Nat.lor s.1 (Nat.shiftLeft 1 ps.1), s.2) ⟨set_color hs.1 hp, hs.2⟩
-            exact ⟨j, lt_of_lt_of_le hj (Nat.le_add_right ..), join_left512 hN hj hv.1, join_left512 hN hj hv.2⟩
+            exact ⟨j, lt_of_lt_of_le hj (Nat.le_add_right ..), join_left434 hN hj hv.1, join_left434 hN hj hv.2⟩
           | false =>
             obtain ⟨j, hj, hv⟩ := ih l.tailCode (s.1, Nat.lor s.2 (Nat.shiftLeft 1 ps.1)) ⟨hs.1, set_color hs.2 hp⟩
-            exact ⟨l.size + j, Nat.add_lt_add_left hj l.size, join_right512 hv.1, join_right512 hv.2⟩
+            exact ⟨l.size + j, Nat.add_lt_add_left hj l.size, join_right434 hv.1, join_right434 hv.2⟩
       · -- CHERRY
         dsimp only
         let ps := decChPt palCh (Nat.shiftRight code 2)
@@ -1511,12 +1531,12 @@ lemma collect4_cover {palCh palNc c} (h code : Nat) (s : State) (hs : Valid 216 
         | true =>
           have h0 : 0 < 1 := Nat.zero_lt_succ 0
           exact ⟨0, by decide,
-            join_left512 (n := 1) hN h0 (set_color hs.1 hp),
-            join_left512 (n := 1) hN h0 hs.2⟩
+            join_left434 (n := 1) hN h0 (set_color hs.1 hp),
+            join_left434 (n := 1) hN h0 hs.2⟩
         | false =>
           exact ⟨1 + 0, by decide,
-            join_right512 (n := 1) hs.1,
-            join_right512 (n := 1) (set_color hs.2 hp)⟩
+            join_right434 (n := 1) hs.1,
+            join_right434 (n := 1) (set_color hs.2 hp)⟩
     · -- LEFT_LEAF
       dsimp only
       let ps := decNcPt palNc (Nat.shiftRight code 1)
@@ -1524,13 +1544,13 @@ lemma collect4_cover {palCh palNc c} (h code : Nat) (s : State) (hs : Valid 216 
       | true =>
         have h0 : 0 < 1 := Nat.zero_lt_succ 0
         exact ⟨0, by change 0 < 1 + _; omega,
-          join_left512 (n := 1) hN h0 (set_color hs.1 hp),
-          join_left512 (n := 1) hN h0 hs.2⟩
+          join_left434 (n := 1) hN h0 (set_color hs.1 hp),
+          join_left434 (n := 1) hN h0 hs.2⟩
       | false =>
         obtain ⟨j, hj, hv⟩ := ih (Nat.shiftRight code (Nat.add 1 ps.2)) (s.1, Nat.lor s.2 (Nat.shiftLeft 1 ps.1)) ⟨hs.1, set_color hs.2 hp⟩
         exact ⟨1 + j, Nat.add_lt_add_left hj 1,
-          join_right512 (n := 1) hv.1,
-          join_right512 (n := 1) hv.2⟩
+          join_right434 (n := 1) hv.1,
+          join_right434 (n := 1) hv.2⟩
 
 def Impossible (s : State) : Prop :=
   ∀ c, ¬ Goal 216 c → Valid 216 c 0 s → False
@@ -1583,22 +1603,21 @@ lemma splitAt (p : Nat) {r b : Nat}
 
 
 
-def initR : Nat := 0x8002100000200000000000000000000
-def initB : Nat := 0x228242208000000000000000000000
 
-def palCh0 : Nat := 0xa9b3b9b199284526a3afaa25ab1e1f33a8adaca7642d2e24802c905e2aa2a49e7031657aa6322b3d37986c779c8b495a607350a036a167769d9b79834a6e3c7e626a585348842f3b4d5939525b565493477c30448d9a924f4b38974c958578868c41914e46409687817d3494883e828a8f423f43
-def palNc0 : Nat := 0xacab9f2422aa4526a9af1f28ada4a3a72ca8333d702e312d6c2b9e2aa05a8b9060377665329c399d367aa1a29a809ba65e67305b8d62732f7e798398775864389350594a6a85493c56534f34963b7c47954d4b97924081944c4841526e448c84783e889154467d3f424e878682438f8a
-
+def initR : Nat := 0x8002100000000000000000000000000
+def initB : Nat := 0x228242200000000000000000000000
+def palCh0 : Nat := 0x33252a27bfb12ca8262823a39ca0aba7afa9219f99299032512ba536302d31359a3c346c4538985983a1629d5c2f8b373e964a94806776587f5b538f92956b60933a919b3b658539816479734c433d978d5e498c4f3f7c444088845a77706a4d527a54508778417d4e42564b477e4882868a6e46
+def palNc0 : Nat := 0x192ea0af511fa227259a36322c8ba7a523b130a32196a99c2b3134299d9833a13c949992354a6c452f2d973a3e388576378362813b8c677c93443960918d9b5880954c79595c8440657f70495b888a3d4f7a42646b778f73503f43535a5e877854485682466a477e4e7d6e41864d4b52
 private theorem s (p : Nat) {r b : Nat}
     (hl : Impossible (Nat.lor r (Nat.shiftLeft 1 p), b))
     (hr : Impossible (r, Nat.lor b (Nat.shiftLeft 1 p))) : Impossible (r, b) :=
   splitAt p hl hr
 
-private theorem l0 (d : Nat) {st : State} (h : reject0 d 6 4 st = true) : Impossible st :=
+private theorem l0 (d : Nat) {st : State} (h : reject0 d 7 5 st = true) : Impossible st :=
   of_leaf0 h
 
 private theorem k (d g height code : Nat) {st : State}
-    (h : reject4 palCh0 palNc0 d g 6 4 height code st = true) : Impossible st :=
+    (h : reject4 palCh0 palNc0 d g 7 5 height code st = true := by decide +kernel) : Impossible st :=
   of_check4 h
 
 private lemma not_goal216 {c : Nat → Bool}
@@ -1614,40 +1633,249 @@ private lemma not_goal216 {c : Nat → Bool}
     simp only [Bool.false_eq_true, ↓reduceIte] at hlt hall
     exact noBlue a d hd hlt (fun t ht => hall ⟨t, by omega⟩ (by dsimp; omega))
 
-private lemma closed_to_case (hclosed : Impossible (initR, initB)) :
-    OMA.R_Green14_W_3_15_R2_H2_R2_H2_R9_H1_R9_H3_R9_H3_R9.H3 := by
-  intro c h102 h113 h104 h117 h105 h93 h111 h123 h97 h109 h87 h81 noRed noBlue
-  apply hclosed c (not_goal216 noRed noBlue)
+private lemma finish (h : Impossible (initR, initB)) : OMA.R_Green14_W_3_15_R2_H2_R2_H2_R9_H1_R9_H3_R9.H3 := by
+  intro c h102 h113 h104 h117 h105 h93 h111 h123 h97 h109 noRed noBlue
+  apply h c (not_goal216 noRed noBlue)
   constructor
-  · intro x hx hrx
+  · intro x hx hb
     have bits : ∀ i : Fin 216, initR.testBit i.val = true →
-        i.val = 81 ∨ i.val = 104 ∨ i.val = 109 ∨ i.val = 123 := by decide +kernel
-    rcases bits ⟨x, hx⟩ (by simpa [Bit, AtBit] using hrx) with rfl | rfl | rfl | rfl
-    · exact h81
+        i.val = 104 ∨ i.val = 123 ∨ i.val = 109 := by decide +kernel
+    rcases bits ⟨x, hx⟩ (by simpa [Bit, AtBit] using hb) with rfl | rfl | rfl
     · exact h104
-    · exact h109
     · exact h123
-  · intro x hx hbx
+    · exact h109
+  · intro x hx hb
     have bits : ∀ i : Fin 216, initB.testBit i.val = true →
-        i.val = 87 ∨ i.val = 93 ∨ i.val = 97 ∨ i.val = 102 ∨ i.val = 105 ∨
-        i.val = 111 ∨ i.val = 113 ∨ i.val = 117 := by decide +kernel
-    rcases bits ⟨x, hx⟩ (by simpa [Bit, AtBit] using hbx) with
-      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-    · exact h87
-    · exact h93
-    · exact h97
+        i.val = 102 ∨ i.val = 113 ∨ i.val = 117 ∨ i.val = 105 ∨ i.val = 93 ∨ i.val = 111 ∨ i.val = 97 := by decide +kernel
+    rcases bits ⟨x, hx⟩ (by simpa [Bit, AtBit] using hb) with rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact h102
-    · exact h105
-    · exact h111
     · exact h113
     · exact h117
-
+    · exact h105
+    · exact h93
+    · exact h111
+    · exact h97
+def b0:PLift (Impossible (0x48002100068000000000000000000000,0x228242200000000000000000000000)):=⟨k 9 6 10 0x2964c503764c5057b911d968963d3324a4d144b31a66886917f2b56b91185344ea447cb148acb2d5e16b9a23cd261a1122b10e3⟩
+def b1:PLift (Impossible (0x48006100028000000000000000000000,0x228242240000000000000000000000)):=⟨k 9 6 11 0x32e93c683a52365eaab6cd9fb96a71c856f0e97c4a936a82d958fe1f5ecc76bd7d5f648b15e2b05d1757b1eb06d9d3b2f56f90a71913⟩
+def b2:PLift (Impossible (0x48002100028100000000000000000000,0x22c242240000000000000000000000)):=⟨k 9 5 7 0x3550bc6712af86168c9692d32c897234d322dd3385a936afd2e3⟩
+def b3:PLift (Impossible (0x48002110028000000000000000000000,0x22c242240100000000000000000000)):=⟨k 9 6 8 0x3cc86c8d349f26cbebab35f1b5e8b0fd75634e4a538689fa6ac4b2daddd49d7a654b88e432d17a3⟩
+def b4:PLift (Impossible (0x48002100028000000000000000000000,0x22c252240100000000000000000000)):=⟨k 9 6 12 0xcbe96a6565b15f871c225856ab6aa471b64ab8fa9d185328377af49b0db254e975c2e88abd9ba5b3a39e6cb3489adc9a57216b57d5bab561744acdb3a77044de6e9dc353d623⟩
+def b5:PLift (Impossible (0x801210002c000000000000000000000,0x40228242200000000000000000000000)):=⟨k 9 4 5 0x7a7ce0bc3712905c2c6b⟩
+def b6:PLift (Impossible (0x800210002d000000000000000000000,0x40238242200000000000000000000000)):=⟨k 9 4 5 0xb4a924a3347a930684⟩
+def b7:PLift (Impossible (0x800210002c000000000000000000000,0x40238242201000000000000000000000)):=⟨k 9 7 11 0x27695fd52911c6d919e5d6b574586d94ddea229ad2cd450a765c25c867220f32adc3821726d95ae53443cec919a2a654855be559458ad17a68846b5b6458d9be75b50b94857b911d9694e9704e7828e7384759e701ae12937e7e9a3c6b1043⟩
+def b8:PLift (Impossible (0x8002120028000000000000000000000,0x40228242204000000000000000000000)):=⟨k 9 7 12 0x3d3c7f02133c73af05b78053772252756a39da75e9221cdc2f86206b156a156a33d0de3a8ca9926cf4a62a3cf163f831c2919a3e30196d10c0082919d7e16aa9c6806e345e3a13⟩
+def b9:PLift (Impossible (0x8002101028000000000000000000000,0x40228262204000000000000000000000)):=⟨k 9 6 9 0x562bebeb1388b45c30f319678eb4a42cb932cfd625fa70ec9b3c7995c712c57ea8949d5a8d96a13⟩
+def b10:PLift (Impossible (0x10008002100028000000000000000000000,0x40228263204000000000000000000000)):=⟨k 9 5 8 0x5a7e86138849cb1e204b2da1474e3b5c21ed625a0a8ad72d5b2bdfdcc6b⟩
+def b11:PLift (Impossible (0x4000008002100028200000000000000000000,0x10040228263204000000000000000000000)):=⟨k 9 4 7 0x14a0b15f282bfa9cad6ebd495ccaa9eb⟩
+def b12:PLift (Impossible (0x8002100028200000000000000000000,0x4010040228263204000000000000000000000)):=⟨k 9 7 12 0x112c7a17d19c0e5b5cb9c8a4a8640351a284f94c31efb72f0afe84bb4891e645bef944f440744d1422e7e989cb6ae92c079b2b1eb90a1ae72a3428ad59f2b5ec7e2c170d6852e5f5925ebc51ada1511815853⟩
+def b13:PLift (Impossible (0x200008002100028000800000000000000000,0x10040228263204200000000000000000000)):=⟨k 9 5 8 0x8787d29c57e80b15f58ac0bc72b56c5b2519e02b75f023⟩
+def b14:PLift (Impossible (0x200008002100028000000000000000000000,0x10040228263204200800000000000000000)):=⟨k 9 7 13 0xdda5dcf265a5117233d8bd271e32c4a425b859d68b8ed3e3fbda6f98328b3c8908de85415c81596d7a5a6fcc489f897a72d8b14a173af94474be9be153151e7f94a62b55daf0f1a8fab⟩
+def b15:PLift (Impossible (0x8002100028000000000000000000000,0x210040228263204200000000000000000000)):=⟨k 9 6 9 0x332ca0365fa12de6b86af0a3456af084f14639769155a55ee628c2a2b91a840025aa8c71ae7542b51a2dc139518852f3900e3c057cb542713feb91b93⟩
+def b16:PLift (Impossible (0x28002100008002000000000000000000,0x228242220000000000000000000000)):=⟨k 9 7 11 0x1468f22f2a0e729c28cd162d144c12672a7d23dcc96a8d1ab37587e84bd0eb14c58e74e35c965344450111d38d2298bc5c0d722069b6461fd468c609f0a3d5427e9c0d41a81893⟩
+def b17:PLift (Impossible (0x8002100008002800000000000000000,0x20228242220000000000000000000000)):=⟨k 9 6 11 0x16ad703f937c52ff4a3c6283484a545644804ae1329515812d359a95c37cbc274b40bc6ac0d7bead54082c19b160354be8e4a304f97cb62d0b⟩
+def b18:PLift (Impossible (0x8002100008022000000000000000000,0x20228242220000800000000000000000)):=⟨k 9 6 8 0x54d82656a693f301afc02d468b0c87def8a3157e350a893655268c269f7f4c903382c6b4cc347921ad0b⟩
+def b19:PLift (Impossible (0x8002900008002000000000000000000,0x20228242220020800000000000000000)):=⟨k 9 6 10 0x6e2d01a4c827047ccd3aba4e1394385a9c78d1aac5f0362d5682a89302cd3735d907f1345660356bcd20984d3241623⟩
+def b20:PLift (Impossible (0x8802100008002000000000000000000,0x20228a42220020800000000000000000)):=⟨k 9 6 9 0x8b54f05c93995a317e4f96a52ac9139af16bda6f9dcee76cedae6f9ee2f382066194a75689ce88270423⟩
+def b21:PLift (Impossible (0x8002100008002000000000000000000,0x20a28a42220020800000000000000000)):=⟨k 9 7 9 0x44684463efbb2512248274c321f314ad38224d0451be06495268a3a5e660266ab1af474ba5f5a2fc85b5435f0e76c952f8d19e646a534623e3a1f2d1c182a0dc560b88cc70362c8b⟩
+def b22:PLift (Impossible (0x8002900008200000000000000000000,0x228242220002000000000000000000)):=⟨k 9 6 9 0x3d43385d5a5810eb16012d0f1903401e88cc1dc6c5dab033d125cc00246804d52f58241bad097c958c354b5e402b4487382c6b⟩
+def b23:PLift (Impossible (0x8002110008a00000000000000000000,0x228a42220002000000000000000000)):=⟨k 9 5 7 0x57aa7279e1d0e97af12cf2544a34c6bd09933cfba270b14c16e3⟩
+def b24:PLift (Impossible (0x8002110008200000000000000000000,0x228a42220802000000000000000000)):=⟨k 9 7 13 0x92012bca589a3657075ca469b4d15d6465ab004a35b81a6ea75bae8d86ea643474e850f5c58893231a270b0225fa50e361fe51021538532d2b2e6294a01f461220732c6829039538dd795af710302723⟩
+def b25:PLift (Impossible (0x8002100008280000000000000000000,0x228a52220002000000000000000000)):=⟨k 9 5 7 0x44682424af3c4ad31324d78a5f2a57324486b8321ad4bf5846b61973⟩
+def b26:PLift (Impossible (0x8002100008201000000000000000000,0x228a52220082000000000000000000)):=⟨k 9 5 10 0x4650a16a52680b3566131c0d089f9ee7afc29ad26334eb3cdb723c6d705cee8f374459f3⟩
+def b27:PLift (Impossible (0x800210000c200000000000000000000,0x228a52220083000000000000000000)):=⟨k 9 5 9 0x654e1acb3875844121330bd4b31c265184cd32a08b2ac1314aa82c06dd3309803⟩
+def b28:PLift (Impossible (0x108002100008200000000000000000000,0x228a52224083000000000000000000)):=⟨k 9 6 10 0x1d68f1973c4f75a18002c32fc35a9c3e783c48f208a730b90130175a8d66f2718434da45a17089ed4440603706c3⟩
+def b29:PLift (Impossible (0x8008002100008200000000000000000000,0x100228a52224083000000000000000000)):=⟨k 9 7 13 0x2162f02baf0b007205ad329b8019b8e6fc925c04791e5a20186951cc92880d3261c714c958f55bad1c0517f5260d1c3570b0a951cc320229d5456190cc509605e73449ad1a5d64935ae0f990dd2881391ef3⟩
+def b30:PLift (Impossible (0x8002100008200000000000000000000,0x8100228a52224083000000000000000000)):=⟨k 9 5 7 0x65844fa005e3473ad06ddf2922d46e98a120050c3⟩
+def b31:PLift (Impossible (0x208002120008000000200000000000000,0x228242220202000000000000000000)):=⟨k 9 5 8 0xb4fe799a244d3b258b85fadd9c2ddfaf719962cc6fd721b7563fe8cb⟩
+def b32:PLift (Impossible (0x2000000000008002120008000000200000000000000,0x200228242220202000000000000000000)):=⟨k 9 6 10 0x8b2b4f80c1144b2293c501ab0adcfab255388d61b5345c70c102f9623d19a528643dcb325e35235708cd13e24725c7888e064a54d8b⟩
+def b33:PLift (Impossible (0x200000008002120008000000200000000000000,0x2000000000200228242220202000000000000000000)):=⟨k 9 7 11 0x45aa72a3064d9345aa7c1e5ce53275e20caa150479961a6547a3f5a06729a0306637698088a30ac869114fca2361f5e64a9446bf190da29d65701f3259483a31c60b0283978d8b⟩
+def b34:PLift (Impossible (0x8002120008000000200000000000000,0x2000200000200228242220202000000000000000000)):=⟨k 9 6 12 0xcb7cbe37b20302bf2639da479fe6019cc6c568988054fcbfcb0e1519cad065911818cdd607334cc0f3ecba5aa7c9a44a1251598811cc2b⟩
+def b35:PLift (Impossible (0x8002100088000000200000000000000,0x228262220202000000000000000000)):=⟨k 9 6 10 0xc555b5de28846df61ddd8156aaa270a7678cc86b92a0ef6be9d01ce478a434add3a30e3404e87a518640096802cd48264699edd188d73a2dbb260f4cd564b3ad4b⟩
+def b36:PLift (Impossible (0x8002100008000800200000000000000,0x2282622a0202000000000000000000)):=⟨k 9 6 11 0x5240912fcf921de0f544116a96235551865122780fac96c050a4f42d09389afc89a55e969909a0c520a60a61ca4bcc9114b990d3b307a3088e30240f56079e8b51924a5d0d8b⟩
+def b37:PLift (Impossible (0x8002100008000002200000000000000,0x2282622a0202800000000000000000)):=⟨k 9 5 7 0x2a89006af33da343a52dd5d7464a243ac68b59ed13ba877321f313cf69d355012643⟩
+def b38:PLift (Impossible (0x200008002100008000000200000000000000,0x2282622a0202802000000000000000)):=⟨k 9 5 11 0x112c79d10d11da569723bb7487763de82843735cc9352c16852274eccc895a2d53d6bcb⟩
+def b39:PLift (Impossible (0x8002100008000000200000000000000,0x2000002282622a0202802000000000000000)):=⟨k 9 7 11 0x28d63c28330cf960b7cf4aa66aac729a345ac39da80d76664c576f693a0e757bbcaa892af6c3b9aa5f53ec904a5a5293dd6bd1134699020904d5a52a661348290738182debca8d6bd624fb2b7da4294ba1c93⟩
+def b40:PLift (Impossible (0x208002900008000000000000000000000,0x228242220202000200000000000000)):=⟨k 9 5 8 0xf913c80c89c2bc86e6ab24e4880a72189907ca51f701a340ccd21411b034851c81ce0b⟩
+def b41:PLift (Impossible (0x208002110008000000000000000000000,0x228a42220202000200000000000000)):=⟨k 9 6 9 0x22dccc56e7e64c7f4aa675054c331971a30a62957f03cbad2bc406aa8f32e392470397568b2982c2627a322e1394c177c942e346c3⟩
+def b42:PLift (Impossible (0x308002100008000000000000000000000,0x228a52220202000200000000000000)):=⟨k 9 5 13 0x2920cecc551dc925a4249a218a64b488beca84ad102bacd3a9519a4c714c3⟩
+def b43:PLift (Impossible (0x20800210000c000000000000000000000,0x100228a52220202000200000000000000)):=⟨k 9 5 9 0x12945bae47652b34cb7425630dbbea48989b4df10b226b24d5705a0d74c1719b64d643⟩
+def b44:PLift (Impossible (0x208002100008000000000000000000000,0x100228a52224202000200000000000000)):=⟨k 9 7 11 0x471847224a01a0ce96eb85c8c2861f267334438512a775d93e4e2e9c2127d53443224c8244e34e5a0d106344a9dd7a99a25b779f37c8330e6a54e7544d2b6db9b48737890c6e5096ab3bad87c3⟩
+def b45:PLift (Impossible (0x2000008002900008000000002000000000000,0x200228242220202000200000000000000)):=⟨k 9 5 6 0x13922200360b850466906e149e4172368ec78ad023109723⟩
+def b46:PLift (Impossible (0x22000008002100008000000002000000000000,0x200228a42220202000200000000000000)):=⟨k 9 5 7 0x73194db849ac8645cb82ebdae133da440470b4fa6ad20723⟩
+def b47:PLift (Impossible (0x2800008002100008000000002000000000000,0x20000200228a42220202000200000000000000)):=⟨k 9 4 6 0x66f1fe81337857ab3df2927751292d8b⟩
+def b48:PLift (Impossible (0x802000008002100008000000002000000000000,0x20800200228a42220202000200000000000000)):=⟨k 9 5 7 0x1a9a90b266bc314be639fd6eb424b1408e2072794c822d8b⟩
+def b49:PLift (Impossible (0x2000008002100008000000002000000000000,0x820800200228a42220202000200000000000000)):=⟨k 9 7 9 0x23c18bb6ab3eb46c9c0d7eb2196de137825387505da92f0fe8b6c94062e46a37c86b24cd6e7614c96c999e19ae1c9325be606c5a8dfae09a964b14722a31e19ea91c32cd569417fac8b⟩
+def b50:PLift (Impossible (0x200000008002900008000000002000000000000,0x2000200228242220202000200000000000000)):=⟨k 9 4 6 0x1ab1e35099c892805364850918a4623⟩
+def b51:PLift (Impossible (0x200000008002110008000000002000000000000,0x2000200228a42220202000200000000000000)):=⟨k 9 6 9 0x1f3014f94a53a841a44f059165ca5aa7964c6d34678e56bfc0534cc96435c09d41120723⟩
+def b52:PLift (Impossible (0x200000008002100008000000002000000000000,0x2000200228a52220202000200000000000000)):=⟨k 9 6 9 0x8b54e5442a490067254bb264950846a2345212149f972b46f352e3e54b2211a170d9327120266b13a3e40c2242feb19a6a0ccd7cb65ae5c36c528701331caa8a05352d282b⟩
+def b53:PLift (Impossible (0x8002900008000000002000000000000,0x202000200228242220202000200000000000000)):=⟨k 9 4 8 0x65a4c01d42482901902902b498040a623⟩
+def b54:PLift (Impossible (0x8002110008000000002000000000000,0x202000200228a42220202000200000000000000)):=⟨k 9 6 11 0x8aa78ab4d4e28eac0384601d775ba925c4536dbd4a300ebfc0621417191191719004c105cd96c540a55a70c5146131db248c0a4006685ead4047015c4723⟩
+def b55:PLift (Impossible (0x108002100008000000002000000000000,0x202000200228a52220202000200000000000000)):=⟨k 9 6 10 0x3a608480099ea24a003569bf0f98315a834184351fa44f700493970d4486b7293590e724588d1540910b⟩
+def b56:PLift (Impossible (0x8002100008000000002000000000000,0x202000300228a52220202000200000000000000)):=⟨k 9 6 10 0x3207d2d80a3427c837052023452085d930488906ab5c127cd08d4479cfcbc515a35e1704910de740cc7320d48b01a5cd69ea54e4c3e6092242cd4b8f952c8847c3⟩
+def b57:PLift (Impossible (0x2000008002100008020000000000200000000,0x200228242220202000202000000000000)):=⟨k 9 5 7 0xcd81b05378164911358bc99e08e0ba1c644e75859274b⟩
+def b58:PLift (Impossible (0x2000008002100008000000000000200000000,0x200228242220222000202000000000000)):=⟨k 9 7 11 0x4af7956e4412916f42b52a8704c96af6195668a235eb9ae1334b35596af4dde6b4aea6ca6f8dc9ad4b3c95116c4c6681f412f526ef4ac774c51caa94b2e6394a61f3c02c553e86b5d2d022e0b⟩
+def b59:PLift (Impossible (0x2000008002100008020000000020000000000,0x200228242220202000202000200000000)):=⟨k 9 5 8 0x106af3d3237575d23e6bc21ae24784e3321d98cd7a3aa38cd9e6e93a91b13⟩
+def b60:PLift (Impossible (0x2000008002100008000200000020000000000,0x200228242220222000202000200000000)):=⟨k 9 6 9 0x86cd6a83319b3dc66e9604434b6cd72361a337810d28981e862c868d6a5d2f2cdf234af560e240455121a82ca88b⟩
+def b61:PLift (Impossible (0x2000008002100008000000000020000000000,0x200228242220222200202000200000000)):=⟨k 9 6 12 0x73d78cd1ae03786f5910e457eec5a4d157e340bc75e2912e26957e99ae466b0b540d1c101ca95cf12c48a5ba8d39f9494c57aa4556cb6180e5e5093c6ab279ae0b⟩
+def b62:PLift (Impossible (0x2000008002100008020000000000000000000,0x200228242220202000202020200000000)):=⟨k 9 6 10 0x16aabd2d05e82739566b96eebc3e4d63961745a03c46ad50dc1a605ee123b019c17035782713e680923⟩
+def b63:PLift (Impossible (0x2000008002100008000200000000000000000,0x200228242220222000202020200000000)):=⟨k 9 5 10 0xe466a56ddcb84ba425353c4780969293f481384b04a526e7235581b2355fa82c8b⟩
+def b64:PLift (Impossible (0x2000008002100008000002000000000000000,0x200228242220222200202020200000000)):=⟨k 9 6 8 0xcd14af314437352c570f025eec3b4a900839f0e385d1aa5a537391f251bd5292d63981e08b⟩
+def b65:PLift (Impossible (0x2000008002100008000000000000000000000,0x200228242220222202202020200000000)):=⟨k 9 6 11 0x391c9e46935bd7697a824d2aad623f5c215f8a54a2b74a9e058a4ab3563911f89a919e7c49c8b⟩
+def b66:PLift (Impossible (0x20000000008002100008020000000020000000000,0x2000200228242220202000202000000000000)):=⟨k 9 5 9 0xd4183354be8be6436160b7e6334eb19af504359ac1216034cf05b7bb44893099f3⟩
+def b67:PLift (Impossible (0x20000000008002100008000200000020000000000,0x2000200228242220222000202000000000000)):=⟨k 9 6 10 0x32b1e355c21ac78d1d6b324cd0d384f9314696992890d03382df2a79172646a326431493c1b94d567091e6c3⟩
+def b68:PLift (Impossible (0x20000000008002100008000002000020000000000,0x2000200228242220222200202000000000000)):=⟨k 9 6 12 0x22743b42bc92b18b1ac2eaa479714a12b58ad5ac3d8ad5af26b4f72896a22ef6ab16b3e6cb48fd591ad29033d569be08b42eb69aab3c62819b2dca6c3⟩
+def b69:PLift (Impossible (0x20000000008002100008000000000020000000000,0x2000200228242220222202202000000000000)):=⟨k 9 5 10 0x2150a586aa4e787c89ac108ab359af72a48403586f5c2933⟩
+def b70:PLift (Impossible (0x8002100009000000000020000000000,0x20002000200228242220202000202000000000000)):=⟨k 9 5 9 0xca6da1830ca104b930ebd485e0c51a6d61f25848539318b42⟩
+def b71:PLift (Impossible (0x8000008002100008000000000020000000000,0x20002000200228242221202000202000000000000)):=⟨k 9 4 7 0x2356bcbda4ab09ea419b042⟩
+def b72:PLift (Impossible (0x8002100008000040000020000000000,0x2000a000200228242221202000202000000000000)):=⟨k 9 5 8 0x5a50869730a8505d36e323921d5bd28c72578def9922a31644e32b92189304933⟩
+def b73:PLift (Impossible (0x8002100008000000000020000000000,0x2000a000200228242221202040202000000000000)):=⟨k 9 7 12 0x74b51564363348e358e66999825c6b95a1277b416c819c264ec342e263365375d0121a6832729ca2907dd66b358907b7a99a1cc1f43e2784e53cb00a364b952559b09a0c53b042faed4e9890b2988d063abf02b3a6242a1d13⟩
+def b74:PLift (Impossible (0x8002100008000002000000000000000,0x2000200228242220202000202020000000000)):=⟨k 9 6 12 0x6e4822d52c8856d33dccad2c88fc5d6aa74a0688644f4f33e2ef20440cf72a9259a328a6e59575f28d72446435522cc78be043714997c1168b44e43a1ee4892acb⟩
+def b75:PLift (Impossible (0x8002100008000000000000000000000,0x2000200228242220202002202020000000000)):=⟨k 9 6 10 0x166b015a2378f4ade17a9b731ca53779aed679336c80cd8bb711333589971b823bac927911a2dd68ac46e4d643⟩
+def b76:PLift (Impossible (0x8002900100200000000000000000000,0x228242208000000000000000000000)):=⟨k 9 6 9 0x2ae1dd50992daa0c95e15aae0df9faa13075016aaab8330b9b56065d0d8bd53201d52d4da9c20dd756a88b529896740ab54e17899387ac6b⟩
+def b77:PLift (Impossible (0x8002901000202000000000000000000,0x228242308000000000000000000000)):=⟨k 9 4 5 0x3103ca8c3d51322c783⟩
+def b78:PLift (Impossible (0x8002901000300000000000000000000,0x228242308002000000000000000000)):=⟨k 9 5 6 0x968eaa9c7055aad064c0cb254c1d8c97ab⟩
+def b79:PLift (Impossible (0x8002901000200000000000000000000,0x228242308102000000000000000000)):=⟨k 9 7 11 0x1aa25ebd5022afd4f235d832e958070976815ce69365cd72aa55a2538379ed6a7a30ba1a61a9d596414c390d92ccb26c1a2d3b1c96aafdd5387801ad52f4895a6a9967634af1c7064dc1918295993⟩
+def b80:PLift (Impossible (0x8002900020200000000000000000000,0x228243308000000000000000000000)):=⟨k 9 7 10 0x437c6aa13c70a0643539eae2c0df26009cba53bf076306db82744ce1027a3c4af7a25b6e3422b532f0ba5b18d7aa048903f09ab0da0cfa4ac14c396032cc53901e08d67414e3⟩
+def b81:PLift (Impossible (0x8002900040280000000000000000000,0x228243328000000000000000000000)):=⟨k 9 6 11 0x75457582f46eb4d9536dbb82ad8904649cd52d4c94c6354e5b98d753a700c656072e86815030d5e24de36a5168230cd85e619c282e4b418a710266c4532dc173⟩
+def b82:PLift (Impossible (0x8002900040200010000000000000000,0x228243328080000000000000000000)):=⟨k 9 6 8 0xc964d84ac942b050f0cc5254188c95a8ab2665929a3492d148f1a60d4b75a35da874ea5cccb⟩
+def b83:PLift (Impossible (0x8002900040200400000000000000000,0x228243328080010000000000000000)):=⟨k 9 5 7 0x34b91664a7863c51325e550d936dc6805b8⟩
+def b84:PLift (Impossible (0x8002900040200000000000000000000,0x228243328080410000000000000000)):=⟨k 9 6 10 0x3192aa35a21a868e18b04da9974355d2011a588c6e2d456996a5432acf681f4152637109a0671a6033db415235d3840c6a971813⟩
+def b85:PLift (Impossible (0x8002900010200000000000000000000,0x228243368000000000000000000000)):=⟨k 9 6 13 0x6a60d487542610615fad6bc03d417508e10643946361f291328eb34c83197d8fd74583a7226673405039ae5a2680031d8d0c5b8⟩
+def b86:PLift (Impossible (0x8002900000200000000000000000000,0x228243378000000000000000000000)):=⟨k 9 6 13 0x538705c18f122b571e21484f338ae06f3780b76a8a116960220b00cac043d62b6375357163156a71d5f65aa28ab22cd5090d0e558f10f5d0da1d580f19b3⟩
+def b87:PLift (Impossible (0x8002100120280000000000000000000,0x228a42208000000000000000000000)):=⟨k 9 4 5 0xe340e9c14b8d52e06b⟩
+def b88:PLift (Impossible (0x8002100100280020000000000000000,0x228a42228000000000000000000000)):=⟨k 9 6 9 0x11b4d6e1d9bb979649ce124c72139e0e99ed1ee542afa50f6d57e019d247b8a7c194732a01b424859eab9f24cc5e6c3⟩
+def b89:PLift (Impossible (0x8002100100280800000000000000000,0x228a42228000020000000000000000)):=⟨k 9 3 5 0x52a53f95cf55f8⟩
+def b90:PLift (Impossible (0x8002100100280000000000000000000,0x228a42228000820000000000000000)):=⟨k 9 6 9 0x62652345a6a3458546b652359d341a3dc59ca55a9724db2a71a71a04a21a296d9a09c9480cf6b531a61af341a9dcc41193044ae6495b2d41a9cd2a08a5973⟩
+def b91:PLift (Impossible (0x8002110100200800000000000000000,0x228a42208080000000000000000000)):=⟨k 9 5 10 0x1950216f71bc889546ccf74857c273cb3158346723415abe0d42a60ae96551c56e2ab⟩
+def b92:PLift (Impossible (0x8002100100200820000000000000000,0x228a52208080000000000000000000)):=⟨k 9 5 8 0xcb57cdea19ee356180a94e7980f3294aac2dd4ab⟩
+def b93:PLift (Impossible (0x8002100100200800000000000000000,0x228a52208080020000000000000000)):=⟨k 9 7 12 0x2d51ba94a70157463ae80a23aab50a9a33c146d0b91a5479d1ba40984ea55857abc5f051b2aacb3756aabe798171cd51910c2d9740a5c740abacd16fccf30e9dab58556cd944b088b148938d974ff50ce2a2d5538e1a8099f3⟩
+def b94:PLift (Impossible (0x8002100100200028000000000000000,0x228a42208080800000000000000000)):=⟨k 9 5 8 0x32d405dd6b5ed49adc6ee7a9f4e86a51aa79a4d6bf121cb309bbcc06ea8e776afab⟩
+def b95:PLift (Impossible (0x8002100100200008000000000000000,0x228a42208080820000000000000000)):=⟨k 9 7 12 0x14a8b68eac61a102e7724e08630fcb4cdde45b58e03ae9573bfe1f056a170e0310a8dc30d8b5dbb4c7c240b01a4462023e62b50b868ec3faea69a62894a58e4b9ce5c095d70c9f2c6aba61ed32e17501000910c2b⟩
+def b96:PLift (Impossible (0x8802100100200000000000000000000,0x228a42208080808000000000000000)):=⟨k 9 6 10 0xf2495145e9f87d0242b550a85e385233962270f25f415431515a2c68e248899566b5c9ab833068049ac5409570729f21ac8b⟩
+def b97:PLift (Impossible (0x8002100100a00000000000000000000,0xa28a42208080808000000000000000)):=⟨k 9 6 10 0x4a4b8978a5cfe28833c315660d6162bd4e1065b78afba64c7f94adab3e62ac47e0d057429dab0cb17115f4435af3⟩
+def b98:PLift (Impossible (0x8002100180200000000000000000000,0xa28a42208880808000000000000000)):=⟨k 9 5 8 0x306f91d255873350eacc558e8495c290d6620cd690cf9c2a094ed6402b⟩
+def b99:PLift (Impossible (0x8002100100200000000000000000000,0xa28a42288880808000000000000000)):=⟨k 9 7 11 0x94bc299649745c69be1062aa088433e7a9daccd061ead1561ad236a0f19925aa14b945b289333dca37aa20e33e62be5c48360894e66cb1088854fc104ac53e09690f1548ca16cc5234f32e30acab⟩
+def b100:PLift (Impossible (0x8012100000240000000000000000000,0x228a42308000000000000000000000)):=⟨k 9 5 11 0x5585f2f611266d9f29934cbde14c5158d78a098bc6b027699074c04b46c0d110eb6b⟩
+def b101:PLift (Impossible (0x8012100000200800000000000000000,0x228a42308040000000000000000000)):=⟨k 9 6 9 0x11b5af8044abb97201ed60b2f0d182459b3f5366825b03435604d1d6402ccb3390d1ec5b56434d86417a2a8e2d56b16fcd1514d9f0c4b⟩
+def b102:PLift (Impossible (0x8012100000200010000000000000000,0x228a42308040800000000000000000)):=⟨k 9 6 9 0x8553e88c91588e88b13f149baabd7ea65ed70b0750d5c030d322212e6b1ced20d43ca4b9ed5b3a261a65b29d151f7325222c6b⟩
+def b103:PLift (Impossible (0x8012100000200000000000000000000,0x228a42308040810000000000000000)):=⟨k 9 7 11 0x4a9708301bd1d004f1492c365e074439ad5225a2786d61364883556bd78a7432d065c54bd6d78a27dae81ad4b0a62a6dca681304e94f6025e29d7449d296426bf5e161ef749d197b58b3⟩
+def b104:PLift (Impossible (0xc002110400200000000000000000000,0x238a42308000000000000000000000)):=⟨k 9 5 11 0x1e781373236350ea5220cb6b11a645ccf204458207c540e123⟩
+def b105:PLift (Impossible (0xc002110000200000000000000000000,0x238a42708000000000000000000000)):=⟨k 9 7 11 0x256462f0eab045ce512d5ce4d9964ce0414b1e21401ed68be0e86940b3b94a136aa669c9b51a2b81b56a0972bc58c16bc0604c1aa0263c606734c5880bce5528342e00c13a49402ac6b⟩
+def b106:PLift (Impossible (0xc002100000280000000000000000000,0x238a52308000000000000000000000)):=⟨k 9 6 11 0xa681735aa4697a6069a032a4190d7a49605e663526e0ca8b98d78992f195eec349ac77ce118c4599d341e254b9af72336ebef30da3ce7337fad87262cca9d681c09d4bcf6b⟩
+def b107:PLift (Impossible (0x10c002100000200000000000000000000,0x238a52308080000000000000000000)):=⟨k 9 6 13 0x35b63a80f1cd8e1d262b443995b83513c0c4fec850eb8281296392191228495cd66b670ee0e0025a70941c264e85c2447b5faf5166c754d5c19b3⟩
+def b108:PLift (Impossible (0xc002100000201000000000000000000,0x100238a52308080000000000000000000)):=⟨k 9 6 10 0x537af016014d9828130ea1ad214b84459f3a526c946a5248b4ae949982a9735c349fa5eae920952119d3d35da4de42902872840f2f2bcc9803ce941aa1744c4b⟩
+def b109:PLift (Impossible (0x100000000c002100000200000000000000000000,0x100238a52308081000000000000000000)):=⟨k 9 6 10 0xf5b0196a78c4f56534060f8ea019cc12076a4339afb3399bd87393acd9d2e20796546c3642170cc4b⟩
+def b110:PLift (Impossible (0x2000000c002100000200020000000000000000,0x1000000100238a52308081000000000000000000)):=⟨k 9 6 8 0xa6bd0f38331a558de534132f6bc70ec0938e5715f4f1a154e6b2cc52b78059a1e00a1b3⟩
+def b111:PLift (Impossible (0x2000000c002100000200000000000000000000,0x1000000100238a52308081020000000000000000)):=⟨k 9 6 13 0x86d33f7acd4bd5c2e1e9c28732b2c89fec0db8304bd31ac9220099287760236b0c87710c26b853666a236f54b0d26635ba814542f4fb395896f9a155e6b2ce053cd9e73⟩
+def b112:PLift (Impossible (0xc002100000200000000000000000000,0x1020000100238a52308081000000000000000000)):=⟨k 9 6 9 0xa69901ec7aead8f6b6502660d2259803057a0150f1cd6cb67006cdf2f9eaf1cf14e2870f4c12679f2442af352ca6ca2099813⟩
+def b113:PLift (Impossible (0x1008002500000200000000000000000000,0x4238a42308000000000000000000000)):=⟨k 9 7 12 0xa897020916d21d8dec9f3fc9976956723121df723cd5854f5ba6ab856c35c82bd086bd064006b644b91f96ab4b6a736a171d323a4f970a5fac8695dada7c82809a3f7f00a12eeb09bf495aac7fd71202ac66f0c8b⟩
+def b114:PLift (Impossible (0x5008002100400200000000000000000000,0x4238e42308000000000000000000000)):=⟨k 9 6 9 0x9a550c3cb11a87a861f5c24e901c8fb4af0042898578b6058018b049b0aa690a470c269d08b8b⟩
+def b115:PLift (Impossible (0x5008002100000200000000000000000000,0x4238e42708000000000000000000000)):=⟨k 9 7 11 0x2c97da15b04201b240ea04984d4399e88d303cd76bc484d35ebc25ca50511371bb5e9b1108ac635b8d0044367a903ede0801ad8bc1a6a5c8e6a352979dd04d1e60eb1a9c40360b37581791ad39a281e14d9d646b21813⟩
+def b116:PLift (Impossible (0x1009002100000200000000000000000000,0x4004238e42308000000000000000000000)):=⟨k 9 6 10 0x7acd093d62b4709101d81ad8846ed4d06d4ab3893c1bed46055df698bf68acdf6e702be849fac57062a6d9ade60009a5452da744f884b⟩
+def b117:PLift (Impossible (0x10001008002100000200000000000000000000,0x4005238e42308000000000000000000000)):=⟨k 9 6 9 0x42a5453906f01a79aa2706bc180dfca730f1af547935f91ac06c4a3050e30f3c3685673547d60a75c37da8c62c4b⟩
+def b118:PLift (Impossible (0x1008002100000240000000000000000000,0x10004005238e42308000000000000000000000)):=⟨k 9 6 10 0x49846fda22708df85926c68de46b01b106dfa4a0ee852916025ab0ae1b0fb0c4b849699813⟩
+def b119:PLift (Impossible (0x1008002100000200800000000000000000,0x10004005238e42308040000000000000000000)):=⟨k 9 7 14 0x844bda401b3b4d77e8864a4c5625c30048099cd8ab5b3897c18e69bf24c90a429edaed139570ab542c39b4cd383450e214562580d025a870ab809703f5120e51825a8e99da401b7849d3123036a560d407182109761b⟩
+def b120:PLift (Impossible (0x1008002100000200000000000000000000,0x10004005238e42308040800000000000000000)):=⟨k 9 6 11 0x8809ada62f562367a9f3d8251a54b12e1802404d16ab03924e474b141f0576dd2c464e882ac427a88ac46a90d6644f1228c56a909f1588d520a12f83248104a074cf0b⟩
+def b121:PLift (Impossible (0x8000008002100000220000000000000000000,0x1004238a42308000000000000000000000)):=⟨k 9 6 14 0x1799fd0aacc56cd30424add2e97495f63088bd1c2448315bc311bc5e6516a3319a57967ce17cb890196b36e8aba0d8a406375023e0805067e5933d4e1e292a494b⟩
+def b122:PLift (Impossible (0x8000008802100000600000000000000000000,0x1004238a42308020000000000000000000)):=⟨k 9 3 4 0x46895d20⟩
+def b123:PLift (Impossible (0x8000008002100000600000000000000000000,0x1004a38a42308020000000000000000000)):=⟨k 9 7 12 0xe4a8d11872b7790646f123dec4bdd86b9058eef7b0d66d6e426095973657bca8b86424cc854ad0b6b5c84da5966335ab2670bd432d56bde645ce12c7062a49874e39b24e8c19999109076351559d252b649843e64af066099c464ceeb⟩
+def b124:PLift (Impossible (0x8000008002100000200000000000000000000,0x1004238a42308420000000000000000000)):=⟨k 9 7 14 0x2adebe8ad26c3381502ad5691789d7f26135af755ac24833506034d85cc32e0db9e684d6459f3d4ed30d22e166b61a85a57b912f340b60dbb851b5bd789648979a41e2a8dad16eb2674ac9518049829b38606012d4b⟩
+def b125:PLift (Impossible (0x2000000008002100080600000000000000000000,0x8001004238a42308000000000000000000000)):=⟨k 9 5 8 0xc572bdd86899f033212bdd870badd61518ce9a0e1498941443⟩
+def b126:PLift (Impossible (0x2000000008002100000600000000000000000000,0x8001004238a42388000000000000000000000)):=⟨k 9 7 13 0x9512e352a25c09277aa5439338266b34e548bb304b812546bb1c2a1c6f8543893354212ccb54b315283b025e94b6ab77a7446609d4096041a2192d12e35e3b488452e6435598838509817263619b3⟩
+def b127:PLift (Impossible (0x8002100000600000000000000000000,0x2008001004238a42308000000000000000000000)):=⟨k 9 6 12 0x39a07a204e446e747a15109d28d1139cbd04b8d7839be4a49405e0dd46a889285c29032649e17598ef28441552f02cc695109de60be0e2b⟩
+def b128:PLift (Impossible (0x8002100000200000000000000000000,0x8001004238a42308400000000000000000000)):=⟨k 9 6 11 0x14d29ae0ab949330b756a06da5c1b52c6a9a189325a6155c457400982e36b05435317850e6bb58a06032339b8028c6e116866ce96c8ea0543cbd1881380ac6b⟩
+def b129:PLift (Impossible (0x8002101180000000000000000000000,0x228242208200000000000000000000)):=⟨k 9 6 11 0x26567b00eb26a2ce1507abb5b290ec6b921438a5cd0958ee94640198ef28703f8a516e3c7ac1680021a1335c4e252b8e3d7234c9abab20a3⟩
+def b130:PLift (Impossible (0x8002101080020000000000000000000,0x228242308200000000000000000000)):=⟨k 9 6 11 0x565c689d062c955088b305448c92a1e9a35912c0b45ebed0886331b14c7f24aa1e572bc42c2481eab459d03ac323525d652bc5999922994df3e12f4c3c64ad60958f3⟩
+def b131:PLift (Impossible (0x8002101080000000000000000000000,0x228242308220000000000000000000)):=⟨k 9 7 11 0x46a16de4a84bc98d072b47f39a983ad56eded4f0749ce5413adaf86c3586b57c1ef25f1a224758b3caf1275d86254b850e4d7327a693f58b391e24c884cc09b873645503195d283838a0db1484cc698e39de58e3cd0603⟩
+def b132:PLift (Impossible (0x8002901020000000000000000000000,0x228242288200000000000000000000)):=⟨k 9 6 11 0x3a8d19e28d3d4e0ef348d70354f5104592e94cf1a1d744d96ac1139d0d68b47e8f070957648732b6498d0acc68a643445a2f060b67fac4b⟩
+def b133:PLift (Impossible (0x8002101120000000000000000000000,0x228a42288200000000000000000000)):=⟨k 9 5 10 0x7a5a859c3c19027c586cf56a305ef21e109ae7a81285ec6e334d8200b8c6b⟩
+def b134:PLift (Impossible (0x88002101020008000000000000000000,0x228a42388200000000000000000000)):=⟨k 9 6 13 0x392ec2513fcb56f8fd03299e913fcb919e54f604b4104e154217fe18ac8e0996dca81c913cc7824b8b0da27c9053⟩
+def b135:PLift (Impossible (0x88002101020000000000000000000000,0x228a42388208000000000000000000)):=⟨k 9 6 15 0x68da27d70467105795642bcae9dad73c5e02ccafa485051b214855cd6919abc145ae842cdebe4f0424679051174a842c598aad39182a97fae0b47acda0a05c5780accb⟩
+def b136:PLift (Impossible (0x8002101020000000000000000000000,0x80228a42388200000000000000000000)):=⟨k 9 6 10 0x8a348b63a4ab74a4540a183832dd601850f5d64cfa51bd4587ac863ce924a6c2261b64bc543d3d553d8c19e44e4a642791a731459dada99720876a090ce8ab12f2b⟩
+def b137:PLift (Impossible (0x8002101000080020000000000000000,0x2282422a8200000000000000000000)):=⟨k 9 7 11 0x54d121786603e30fab15988e7593a181e66b67fcb8ff26324f82ad76f816795bcdaee642c21e2b558c659e280c97c6b5836c04a51f9fe5c60b5c6946fea8101676be324e77304186247874dd56b32f4b⟩
+def b138:PLift (Impossible (0x8002101000082000000000000000000,0x2282422a8200020000000000000000)):=⟨k 9 6 10 0xa8b3f294fc12649a79d369a2c32c49d32e60b50697be9fb901b0f1367f1a7ee6ce0391e2a9c1c05aff6e2a81afe68bf0eb723583335a347cf6699127898b18643⟩
+def b139:PLift (Impossible (0x8002101100080000200000000000000,0x2282422a8202020000000000000000)):=⟨k 9 6 11 0x15321caac5185054d6992d3167512cc170843203d4173d5b065872a3092d46a92ce01a9876666a97865c284230d0b⟩
+def b140:PLift (Impossible (0x8002101000080000200000000000000,0x2282423a8202020000000000000000)):=⟨k 9 6 9 0x6a40f315e948959a0785ac959822cbd1f64a9b95ae05a8d61c2c8c3a119982b3711aae1dc9b34c684a0759a971821603⟩
+def b141:PLift (Impossible (0x8002101000080000000000000000000,0x2282422a8202020200000000000000)):=⟨k 9 6 13 0x5ac91e780a4bd4968469d16839d73fcf02ab25a9272932f1643c4bce94be042d7c58ed11b25c78716b82ed506aa5d9c93152ef055dd964bc330e68361b9971643⟩
+def b142:PLift (Impossible (0x8002901000020000000000000000000,0x2282422a8280000000000000000000)):=⟨k 9 6 11 0x635cbe1d15970e75bf00894c0158f475912325e5076153873ac07ebe354e2e1d686559646b9951ec8c56601871896f3468e2c6006b⟩
+def b143:PLift (Impossible (0x8002101000020000000000000000000,0x228a422a8280000000000000000000)):=⟨k 9 6 10 0x2b2ea8341a821995e5b780548f54d4280623aca01bfc1274b32de6d84ca64a987079a2d9789e2acd8ed688321620c076b4c8587c7e627861ec7a592d7ee23c6abc3d507c475933⟩
+def b144:PLift (Impossible (0x8002121000000000000000000000000,0x2282422a82a0000000000000000000)):=⟨k 9 7 11 0x24d9e493e60ac34ec9b380cb203c6744cf33eb0cf14599562a3782e7d2fc1976bc2d4ef42052a654710760060b8d2d3680f1c8f1d58e6086d42714607981dd255c054544b3add4c00fc65623⟩
+def b145:PLift (Impossible (0x8002101000000000000000000000000,0x2282622a82a0000000000000000000)):=⟨k 9 7 11 0x75a879566f874258c0f89e055ece81868c17d587e31571e0eb54f9e4a74d80d70aa57983c94c4b3b0b7d90d69916f44b78244f29165e8c15bfc779e225a60ef320ed66734c59b96145de55bb8d9e6b378a59a0c0623⟩
+def b146:PLift (Impossible (0x80021000c0020000000000000000000,0x228243208200000000000000000000)):=⟨k 9 6 9 0x172152bc58cd2846c17b59eeecf88c86304c71f44abd615c40588d7a76e135492839a4d3e3d20cc943⟩
+def b147:PLift (Impossible (0x80121000c0000000000000000000000,0x228243208220000000000000000000)):=⟨k 9 6 10 0x15a83416649ca04ac574cd66f1070c9e4c992d014f4c3bca567362a32f4830b22de9e2a1cc875d2915e988a5853⟩
+def b148:PLift (Impossible (0xc0021000c0000000000000000000000,0x238243208220000000000000000000)):=⟨k 9 6 12 0x54810521263c24502725612682d832d4ac98282a1e4874ee9294bd6c6022f8773655e9980543853f2d66c9749af5f020deb⟩
+def b149:PLift (Impossible (0x80021000c0400000000000000000000,0x4238243208220000000000000000000)):=⟨k 9 6 12 0x36d0ee1378054d315a64c56dd71779c3ef34302c5ba3218dc6f8028a3245309ae4a3c5608502e942688028a3265634bcbd331c733cc242981181e683⟩
+def b150:PLift (Impossible (0x80021000c0000000000000000000000,0x4238243208620000000000000000000)):=⟨k 9 6 11 0x15b35d889930831c865078e1116b963a274e1f2d2a544f85ae4c6b9a1a73044b148b0b954c9d6446395f045432af2b⟩
+def b151:PLift (Impossible (0xa0021000400a0000000000000000000,0x228243288200000000000000000000)):=⟨k 9 5 9 0x2332de4a8998d56a946219da997881d4313⟩
+def b152:PLift (Impossible (0xa002100040080000000000000000000,0x228243288220000000000000000000)):=⟨k 9 7 12 0x2fe6a854cc051f23dc19c66c8b25401a81da6322c5269b2cb21b64b1e7b5864c2f32faa14e947331a6971aab91469740799d314faed03079d92567352b9958361530f8b95c039aca6c4acc6f9b27a6578d231ba46392d6b⟩
+def b153:PLift (Impossible (0x8002500040080000000000000000000,0x2228243288200000000000000000000)):=⟨k 9 7 12 0x5a4206c13290e32ece49ee53997e936d8201c656b65cbe4b010c39838780f37c4966010ee9c2acad94e806a9b1e34b8c90c36853cacb41a4d5222cad5b1a580b28ce1e161baf14990e8b⟩
+def b154:PLift (Impossible (0x48002100040080000000000000000000,0x2228643288200000000000000000000)):=⟨k 9 7 11 0x1695bdc8d214cb62baacd2e7c355ad432557b930d5ac19e17f93afe5b557b2c96deb5f65cb0a6595a7231caed5155ee5c0a969c60949a2028f9f282d060a43811e0be0a80cc56f9745e2d9272daecb⟩
+def b155:PLift (Impossible (0x808002100040080000000000000000000,0x42228643288200000000000000000000)):=⟨k 9 6 11 0x94b77822ca57d0dcd582c39c4d627814baad65423f5aa7ae736c05330d5dad51e2ab4629f105a0cd2cc5aaac6a995e882e55a6af6bc50351529cf681f00b55e8e0a8b⟩
+def b156:PLift (Impossible (0x8002100044080000000000000000000,0x842228643288200000000000000000000)):=⟨k 9 7 12 0x5ad62264988cf10a852d851693582841c23c30050a822696436daec23a65411e8b854417aee21881441a2058046d765b0d4593f6f31812d70972050881b6576829e0f560f9526620f2e36b92eab⟩
+def b157:PLift (Impossible (0x8002100040080000000000000000000,0x84222864328c200000000000000000000)):=⟨k 9 6 11 0x1b23b415cbaa2218418ab92d72d97b583541da9cc1698cb2e5f5e576acfd202dc2d39d518690725a31b882e4b⟩
+def b158:PLift (Impossible (0x8002100060008000000000000000000,0x228243288280000000000000000000)):=⟨k 9 6 12 0x7cccd42027162b2bce7f7a96a13e8ac02de26a4a5d616accf3949c722a20b4d7a50cb04a882ad85ac2b34ba64ac717ca14d2949e22bec0a48960b945e8ecb⟩
+def b159:PLift (Impossible (0x8002100060000008000000000000000,0x228243288288000000000000000000)):=⟨k 9 6 11 0x1368d38150edd202b3f8d16639110b295e08e9a3878118b2e2c0669d3ec8a936d91d20b8807458ac1e0b70f6aceb14e9576b5224560565a911bc58f3a5e3d6b7190⟩
+def b160:PLift (Impossible (0x8002100060800000000000000000000,0x228243288288008000000000000000)):=⟨k 9 5 6 0x56752bc9fdb678bab3c1a3c5aacd70ab4adb2b5ecb⟩
+def b161:PLift (Impossible (0x8002100060000000000000000000000,0x228243288a88008000000000000000)):=⟨k 9 7 12 0x750a92d0abc4ae2f218cae341d173d4c0d1c45cfcaf219d169378bc320b26693618eb0dd078ae0b9905ada69d781c4992ae8c953aeebc5b3658168e542acf5aaad3c01db944a0ae2ce95cfd494870ccab⟩
+def b162:PLift (Impossible (0x8002900040020000000000000000000,0x2282432a8280000000000000000000)):=⟨k 9 6 11 0x8d40640e61d96c68718193eca579598bcd93a51363eca5417433125e6684158d1865c207640ec6c1f8c90d38499ca82331a67c00311a1cf8b⟩
+def b163:PLift (Impossible (0x8002100040820000000000000000000,0x228a432a8280000000000000000000)):=⟨k 9 6 9 0xc68fd9a240cb4771036cbb2ebf2c96ea8fe1de48b87040ed92f7455de6cfaa82d06af14926a95730789d17a3649856e8a7cf132f133ef2234562765f240ff92261c4af8b⟩
+def b164:PLift (Impossible (0x8002100040020000000000000000000,0x228a432a8a80000000000000000000)):=⟨k 9 6 11 0x2cd43fd50f59410cd8855acd767a648ecf2f8051938ab3e9e20268332c328154c9b272f1e71623⟩
+def b165:PLift (Impossible (0x8a002100040800000000000000000000,0x2282432a82a0000000000000000000)):=⟨k 9 6 9 0x4a4555282b7634db367c3cab5e643180ecfadb4089595780fb4abbd0c6a3451e07505eb715351b5bf067af0826636cf9623⟩
+def b166:PLift (Impossible (0xa002100040800000000000000000000,0x802282432a82a0000000000000000000)):=⟨k 9 6 11 0x5ed0626d5a81ba7ad7e74faa5ae278ccf9aed0e15078c98e0f0064b87b8aaf1d2cb2c913cc6b5ab35dbe4136398f00e797155ad197d902a1873124b7ead1ec4d2eab92d93e63cd2b⟩
+def b167:PLift (Impossible (0x8002900040800000000000000000000,0x22282432a82a0000000000000000000)):=⟨k 9 6 13 0xed3065e57b214dab060f114c0e20c3b289256568b4c76070141c970913bb74063a1a2444266905a2c120e1689dd9c0db68a4cbc17a3⟩
+def b168:PLift (Impossible (0x8002100044800000000000000000000,0x2228a432a82a0000000000000000000)):=⟨k 9 6 11 0x99a3c149b6762799f4f8d76d8e152e8b84a0f4b256ca0826261689128f84b13d2dc55719118bb732313152aaa4489550e97c219b101aae023a2c1e01486086220ecb⟩
+def b169:PLift (Impossible (0x20000008002100040800000000000000000000,0x2228a432ac2a0000000000000000000)):=⟨k 9 6 12 0xadb25c96841081cc076734c3302ea19198154bcff3c7aad23e6a41949a02eb51aa472aa819288e1d97a92ae8b0e0df6383c8cc1e85965483⟩
+def b170:PLift (Impossible (0x8002100040801000000000000000000,0x20000002228a432ac2a0000000000000000000)):=⟨k 9 6 8 0xd9c6eba50e9c22372bc12b448aece9374cc743466b8345e2e4eccf39901d822193068fba775ca8eda2c525422313b31daa5479e4a90774c3903⟩
+def b171:PLift (Impossible (0x8002100040800000000000000000000,0x20000002228a432ac2a1000000000000000000)):=⟨k 9 6 10 0xc5cb960fa23a6eaea03b2d5b115f32dccc39775b6da2d3f101d950eb6d9ee5550306818db0e5d50ed3a0eda180c33a59512a6db2a1b1683⟩
+def b172:PLift (Impossible (0x8002180040002000000000000000000,0x2282432a8aa0000000000000000000)):=⟨k 9 6 12 0x8aa48679ea9b083d51afea926e498be596582270fd4689c6a206ae00a6ca0b3498c7cf0620d36f83a7c582a9fe016c7a782c158bc95089d5608375f9597a3⟩
+def b173:PLift (Impossible (0x8002100040002000000000000000000,0x2282c32a8aa0000000000000000000)):=⟨k 9 6 10 0x49a392e62ac4838b442d8670aa7b132af953bf02ad232c555255e5fabc2c3961953c0623⟩
+def b174:PLift (Impossible (0x8002100040000000000000000000000,0x2282432a8aa2000000000000000000)):=⟨k 9 7 12 0x42a9371002d82e3214c72c1b935c38cb0c8241c0f41ad83d884a5430b7a0c16b73e2ff3c7991a6e1f0483aca973e2082c2e18e50e55e5ea35d54ff094418264ff3c580c1e065da6e1e55048372eeb⟩
+def b175:PLift (Impossible (0x8002100020048000000000000000000,0x228243248200000000000000000000)):=⟨k 9 6 9 0xb339c2b2f52e5e993d962cdb224b9ebc191b967555ce6c7176cb93d764640856b5f2c9cc8d5a84bdca51aac78443⟩
+def b176:PLift (Impossible (0x8002100020040008000000000000000,0x228243248208000000000000000000)):=⟨k 9 6 12 0x9b4881b6464370ac353e489c0ee813c5a9dd26c16e034956c0f115659074c1d6b0af956b9412e4e4609d3902aeb4c8571605ea752a5ce8599006ef1e6c3⟩
+def b177:PLift (Impossible (0x8002100020040000200000000000000,0x228243248208008000000000000000)):=⟨k 9 6 11 0x5b33412044612e558c1726442e64cd76a375da3ccd902ab72e485d7965abb1bd749b3f29c8d3a087e0d315f2ac9c9199b11b3e075523⟩
+def b178:PLift (Impossible (0x8002100020040000008000000000000,0x228243248208008200000000000000)):=⟨k 9 5 9 0x6af484154903d25cbd2aade6caa702427bc983cde69aa164395b502d6b⟩
+def b179:PLift (Impossible (0x8002100020040000000200000000000,0x228243248208008208000000000000)):=⟨k 9 6 12 0x14bde144bc74e65ee5a555bcd36d549f140899916337db55950228e97215aad42c0acbecd25bba07ac52f79735c9163ced56b⟩
+def b180:PLift (Impossible (0x8002100020040000000000000000000,0x228243248208008208200000000000)):=⟨k 9 6 10 0x16af9b3eb2432ee4ce94e8bba05ac76ad5137016c16f5d24e90f342e1172a0772e1550a15741bd8397e93a7fbb9755bcf92059942c2acbb5b3bf08723⟩
+def b181:PLift (Impossible (0x8002100100840000000000000000000,0x228243268200000000000000000000)):=⟨k 9 6 9 0xd5cf423a5aa57abe2d005de79507d7ce50ed5e865e2d47ea67519991a22b62f3265e10f399a6410b⟩
+def b182:PLift (Impossible (0x8002100000840000000000000000000,0x228243368200000000000000000000)):=⟨k 9 6 11 0x29ba71a45c16f05a6cb04c4cf287320243988c94e989d0b9c2de24ac53259918b952bf81d66973d0b36689822bed204840345024221be43bad68911d95ae94874a03e2c4b⟩
+def b183:PLift (Impossible (0x80021000000c0000000000000000000,0x228243268a00000000000000000000)):=⟨k 9 7 12 0x4b64693a41eab34b1c5bb9f540169131018b0270b95aa37f0e4e192c529416f45d96014b5ab23419d3c4a374a2978aad1d4d84bba1390b3a4aa5cb41f568f17a582d72ac80cb6912afd19b3⟩
+def b184:PLift (Impossible (0x8002120000040000000000000000000,0x228243268a80000000000000000000)):=⟨k 9 6 11 0x445be542a1397cbe7bca33b0a4033da028bf55114179d2110c76b95110108a0312c185620a467e14857e98876e513702d0a8b0410ad0887a5ca4984711a3⟩
+def b185:PLift (Impossible (0x8002100000040000000000000000000,0x228263268a80000000000000000000)):=⟨k 9 6 9 0x5ba7f55ae55bd80b30262439621c816f93a7158c161e9f8a25d176b0791a31e2cd9eb59a0758976bc7e9643⟩
+def b186:PLift (Impossible (0x20c002100081000000000000000000000,0x228243248240000000000000000000)):=⟨k 9 4 6 0x5bbce844942341a26c3⟩
+def b187:PLift (Impossible (0xc002100081000000200000000000000,0x200228243248240000000000000000000)):=⟨k 9 6 12 0x1f3e43990f4bb645d2960d080ae9ae7e94e1350b02a674a871067a28523dae93b4959ed3af2153e12bd674f6a425073⟩
+def b188:PLift (Impossible (0xc0021000a1000000000000000000000,0x200228243248240000200000000000000)):=⟨k 9 4 6 0x119e03a5aa440530204cf1123⟩
+def b189:PLift (Impossible (0xc002100081000000000000000000000,0x200228243268240000200000000000000)):=⟨k 9 6 14 0x8b68e395619053906ba5b6d3a31b404754c268510b39ba7d0357a0a7832ce0fa8a02e13a7814861a1c26b084a522ef72a91c139a639860e446879a417e589952536d2a91873⟩
+def b190:PLift (Impossible (0x8012100081000000000000000000000,0x4228243248240000000000000000000)):=⟨k 9 5 9 0x34cab57893acc8ca643aa666b7e94e73529c817a138a7a7793af0a976a95e2ed614c174b⟩
+def b191:PLift (Impossible (0x1008002100081000000000000000000000,0x4238243248240000000000000000000)):=⟨k 9 5 10 0x1141c1d2e905f218cac6051fa503d7942a50574ddb1c3a1c0⟩
+def b192:PLift (Impossible (0x8002100081000000000000000000000,0x1004238243248240000000000000000000)):=⟨k 9 6 14 0x25a1376aea062b6861b40a96fd749c1d2a54560b14e10ae05407980d5264426630d6ada9a30ecb6701c502c550c154749dbe682a2cd05ab040851ce56f2c31e684f4b⟩
+def b193:PLift (Impossible (0x8002100101080000000000000000000,0x2282432c8240000000000000000000)):=⟨k 9 5 10 0x3d419192d51c59cdc3a240292c396845da3492e2a872b2de890999a3⟩
+def b194:PLift (Impossible (0x8002100101000000000000000000000,0x2282432c82c0000000000000000000)):=⟨k 9 6 10 0x1553aaa12c6093784cb44d072b3c8eeb29a433573d09595182d2615715d02a1c28cf1648ec7b5866568e55865499af12842397650aa997c960a1b8dd1d8c8b⟩
+def b195:PLift (Impossible (0x8002100021000800000000000000000,0x2282433c8240000000000000000000)):=⟨k 9 6 12 0xdb878a03d642acf15a0d81b7032c56a36cc0ecb057229e02302c795aac9515560bd577cadc4a0c382029c29d3929c9540dc85b5cb81e2cb233e058dcb⟩
+def b196:PLift (Impossible (0x88002100021000000000000000000000,0x2282433c8240800000000000000000)):=⟨k 9 6 11 0xd926f49d3c9364ab8540e542b8b2ac8b1545f792e2e581dd52e0ba4a20f164ae82b32c1362501a3d0b4623⟩
+def b197:PLift (Impossible (0x8002100021000000000000000000000,0x802282433c8240800000000000000000)):=⟨k 9 6 11 0x1caa108295ad1a282dd260b459833f5aa15003cf56a0166144ce5118a917cba002d614f97956829f172dd7a00b⟩
+def b198:PLift (Impossible (0x8002104001000000000000000000000,0x2282433e8240000000000000000000)):=⟨k 9 7 12 0x40d010a8041d2d64a2dd05250053ecc1e4fc1439591b972b2b43cae06e27881bad20ecb7beb3491123acd972af7d0c86db444283e12a74216bcac5424120ab200b1962d550b3a21a23b2c8b⟩
+def b199:PLift (Impossible (0x8002100001000000000000000000000,0x2282473e8240000000000000000000)):=⟨k 9 6 10 0x2e6c8956b149165348ed926e2a45d97759292a73220c99e4725200328b6a9ec3972322bad104c0c99813⟩
+def b200:PLift (Impossible (0x8003100100000000000000000000000,0x228243249240000000000000000000)):=⟨k 9 6 13 0x3db599a9044430f6315a04b3b962b44b6a0cdd62710f601538879bccb01824781086b96d43da87723ccb1d6b976301b56c942e60a699dabe1a3⟩
+def b201:PLift (Impossible (0x8003100020000000000000000000000,0x228243349240000000000000000000)):=⟨k 9 6 9 0x2ab24dbe84512f86a90da0591006ab6150b99e038a6ca27238289df9c313cd8ca03cac57a9f8434030fd40bc4a1e54cbe075aad0208dcb⟩
+def b202:PLift (Impossible (0x8003100400000000000000000000000,0x228243369240000000000000000000)):=⟨k 9 5 8 0x86d644e03fcd279bbd0c06dc08403cae6b4523951ad9012100c8b⟩
+def b203:PLift (Impossible (0x8003104000000000000000000000000,0x228243769240000000000000000000)):=⟨k 9 5 8 0x39728d502900f964e0a146321cde092cb9356c41079e1caaaf0cd74313551180c8b⟩
+def b204:PLift (Impossible (0x8003100000000000000000000000000,0x228247769240000000000000000000)):=⟨k 9 7 10 0x7ab8e3dc9680ec812634210022dd39604c95c84b8c0e18f3049171f060b95b24290b88d43e55ebb194bb5c8943cf06037cbe6e9e28882664c382f377a050398aa0c5ab3abca500c0b72e6b⟩
+def b205:PLift (Impossible (0x8002100080000000000000000000000,0x229243249240000000000000000000)):=⟨k 9 6 10 0x10b796af14c8e09953230d480639039d6a5829097b59582414c051062c853270a1cdeb69cb⟩
+def b206:PLift (Impossible (0x8002100000000000000000000000000,0x2292432c9240000000000000000000)):=⟨k 9 6 11 0x1217798dc197ddf43a8068551ef595501d97a972d5486458964b796c63b78f0a0960b4868f6b⟩
 set_option maxRecDepth 30000 in
 set_option maxHeartbeats 0 in
 private theorem closed_root : Impossible (initR, initB) :=
-  (s 107 (s 90 (s 106 (k 6 9 26 0x1aae14adb22c2cae9cb1602d5d1052fa1180d53804671698985d2928e82e768a99b5c4f6d848a2470922a83e0463d32787d78c1eabba85b0b65ba104e54a04b72a198e56ad32ad15294b3866b81a54a16919349cf04ae53ebbaa5ae380526923ea0e548cbac0c4e5c337c71399492091e756af312ba21d558cf2a581c59e54fcb26170a9a25b950f4788901e659fe94271a9084935b6d8268e1a94374105567a872e13475b6cf425d550d1612231a2528618170dcd2a1209641b0973003513dc6cd2005c3b4cb37185cbfcb59c11034e72a61088c1513c008eabeb4a35aac670c28e2106894e1929405d0cc6df26855649107a0c4e5a0e1334874490b248ca30d13f9961c8855093d18e6c882e805825e988060af56d8c5ad1292b9cc18948498128c799ad4ee892a81cc2007a1e3e4de7994782553268f04222e6a67b4caa04add75208b56443d1f27eb04cdf26ae0a5f27fbe51aa86e1b28c122e6c97b8bcc48741c096630a073 (by decide +kernel)) (s 88 (k 6 7 16 0x59af5589808469729aed955d6981093cd80840494a2482b8742d5091222982525c3281c9085c0b50a5dad5ac3e95cbc8858716b83138a096d73ea54076c0e2802d8679f22d157e0e5f40132a00b0ac7e848c44e6790bc0869fe51814958ad4605254d793e8e49cbdab5a16a99ac27242e0a4b341bff3096bea860b7a8c5840af4683 (by decide +kernel)) (s 70 (k 6 8 17 0x8564a5ef4a1c010c76048ab647025d4041e62a0411a361ab4cf295650216e853ad805b0d36f6c1188960544cd20c0271a96634d528c6a5150e8d545ff3b1bf4f4a99acc6a578fd315568c2b59ab4622cdd1c712819e8d31b34c4b7502d0789d1081c5a6224ee8cec43b768b454d93176c3dbf5339e88bd540026267046a106142a97dd3189c1ca704016c48142d7e37da34f1801295aa5680b50c3 (by decide +kernel)) (s 64 (k 6 8 20 0x212e119a7ba7802611cf5117d944b20071142a8afb0700b81b8980c4ea8098253d380aae64a1c8e7740385a075afe406dac4aa3601ee885c2d10a41242d1f258a41555380b642ec2fb0700b5a6893aec48e38a62e61165c95cc1ce499606a25bf24976b18857c0d424d04b0542026bcca6e0f00157c015f10839bb0e9b31219a1cf870a579313eb99257598d32e30809731aa339925342a35aae98cae34317f5f248fe33aa9ea88004e548d30093388492e6124718b46a02b41b24e867b20642d901c5ab0c030a4109c2365a684d918880d04b19a433977a58a18807a335623a305a6f740058f3 (by decide +kernel)) (k 6 9 24 0x10e972a920e62a5d02ad9358467ae790f1837306e0f2b15c611cc069b1c22dd15016af1c5d153498f0c6c253e1282a52556394951c6335c2d079833bcae65a31c0975e4e2b9cd3e05b648480974dc43c38d9703425965512969c0d05b3f2e8c6b9b250067f18289379a74e094916879fe42928cff94e5be2a6ad182d5a1e382a4730083a2c1347a93923b82b0889ac05a041dfc0ca83c319a6e8a8a8948c9128085cc2878334780b343bb8949778b9a802d19d3456a6cc02a2ef6525742431814a7c624696e0177389443ba389c420af2786a41b8d3004d43cc19b6540f186d944d3ccb675364089534fe874e48b9a29c91258147930eb9d93d4b7792791734242880d2435404e0f7026efe46cd76127d20d73517cb4897402e1c349b365563d7101217021e85013d2e6c440c1254e1020f331c645ba9cb054e64d72cb20538fcad76e774d5e1b38483f52e0b1018926a021e60cc16d85cedf1ea4a42d387cb479d9316c7189c76acc6cd1eac40718157305a3ce61a5e8840d201e4010d2b9ad7861d56a37aa4a0151775cc07f54a839b206809a42e6b872556aa8946c31b4781388e383871736636e2e5698ba507028160eb9bf9c28814c423f1ae45819206c4ccb12a06e485ad3a1a1c33906e4ad425a7c7020975b4d8e55def825337c1b08392d21e1c5a6c3455cc01a97205df9e4a223085316933e74211cd384e62ae2afa62a58bfad2a15c5131ee5e205f98e589dfe38d08c415a0c8b (by decide +kernel)))))) (s 92 (k 6 9 21 0x2dadb5b7c647dd72b0fa0a11f84a5741ca6317010a52db51bf140cae89c52589c5454ca260b0421578ac7a54128fa53200338ad96c0de22a124ac11c0675dd520b3d88c7afa1005780cd2986a5455cf400d9545506905a3b954b5241cfdff48e037cda9442a9f8342ac8bd4b302895955442037c261a0eefb6385bbd63304a58981d04642b472792a4c95168521cb10076146341da232cc14803b50e907afd01f79547423f562518d3c6ece1344aa0e210102ca4d774e11807440ea358b00526bd1a03a359a36111d07702718252e08ac6c4a38aeca90d0e9c02c5fa104b1eb094cdb689166a1108074c56ff52141d2081833dad46fd0d0ebc06696d5e0c7e1d53195e8440feb508e9fc073ae7172b5f85ce4e1148b52ca602607f5c10e71925c703e0c3ce94a29f92c0e6a0ab6b0a06afa25202f04198a0a22687e073515cbadd2fc36e548956075127d3d41e0959871478c8b65bf7e7309f6812d616d7b322e69412c926d1541699ca0928f3397ed2c8482a494603a5296451107365ea0ae080b8a3c2d1540dc663 (by decide +kernel)) (s 96 (s 130 (k 6 9 20 0x3ac17f178cc6a10040971abb9e5f11d7e801966a942128b910a2a919ba881228419d7a904fd012f14840150883d7d211898884a5625ad567c4b1294875be72b352e0f7fe2916bcbdad151e4d43c753a604d488e2f2dc08dcc21e192968bf5216994b8b5a37a118555f2c8510752126e1d65b68823cf0261657c5fe5b8940216d82497940108c5ec8148a75f2a4a09c92b104582d9a2f10255787a130daa21a30a8a09abf2f0cb6a83988948017823c41712965775da7eb2b6a0808e5134e9020b29d489ec7a506bb40472ea939032ad35df321ed6c52aa02650c6ba11d17fcdb3744a7d5372a9a2cdfad1b32b2a3c15797949569d4a1244d427442312f1a6686a32e2eb9505453a0eb5e5a51d623558044cff7328e7963441957447eb422518d52ba3d7d2c9c581f421908e2b460873b0595f4d925d20839c466e6c5a5e7978ab169ca092b0acd54947d6aa811e384bd6316f503c426d74a8b7c66454d5a14981743 (by decide +kernel)) (k 6 9 23 0x2370308beaac7f30b442dad15853d92d42b4e784d374e6aa4c1a10c6913711bc0d42112937a0af168876b096784a38ac49aa344a0a02cb854e422df117972ef81bb48e45ec5d284116042469e1dc90c5c41d349942494c301b4dee5132833d4a22d69194d8b4bca25174345b35ebccad295728e9c84645d2e5e202f5144e49cbaf08f365a08241dcc242f10824c5d28a9ba68bce14048413c805b442405232b4aa1fafd08a22af84b5a341e29b2883401140449b140bbd9604cce02b1234210660adee651c8efba822af9415c1005afd7a3074e648248e98273f5d00517c12c11cd7ea0428163415a15d0fd4b9b2c119ba83afcb1e6ea05446163289443c384b6118c7b95910866d0e068ef2bc122d49f19a1a3614a95b2743104783204a45f88942a6bc061412c22410938c24b050ba804bc6a09e3dac1516956cb5a6fe0161613a89cb1016918428704d1c64008d4709ca6e2f0b88c4768b424b210aa614401872d64978c1476b95000a38a562a95df966280c476358895f8df2d4f788c0c53432c0c549de2fba585ac52bca91046572aae8b51895c3fa5a051bad2548aedf4ccc143d1c25aac9a72104660f3f2f6b (by decide +kernel))) (s 98 (s 84 (k 6 7 24 0x76400900886af0892808812448484404a32ad684936092f009a4a60505b232096800934e9c05b8ccc767670ab275af3063c5a60441abb6ecde9c2da4368dc3a5a774496a05698b079d2d96311d00352700b066037492b55c2daec64d27199a548dd40023402d12216aeb99cab4b21210e087c5a3dac16f113304c25a38dafcb (by decide +kernel)) (k 6 9 23 0x18ed2030247a06f82454d7a71e475f69ab21a6b5a9cfc008c499d4424d188351104cdcc70b548418011a8340f73c80e2bb5bc4ee0b16a4571862b538d476486114999ac3daa400f46d643f574e07389019c35cda6aeab557dbe482a20117bd10338a22c86884e3702f554a0620c16f95577008dc6abe18f44550f95182186a7071156301860cea6ad01984942b52845120dd95c31e9826aae0b6d1eac5709c03432627054f50c178494e941817aa2780f40c3a19e6cbe1f4dfd81cbe377da55803cf4452af114ec271b03ac93b46c32f27cc505660d65934d5c2bb9a4a2d489ea3bb08738f0655cac20205a68700321d9623705ce4ab2f585ac49c222a85b879d51270896b0a51c87660c2db24b6eb5484a82744491ed4382e681df4414aa0cdc759c0bcc8a6b4a6ca8c063575a0af5a1a84e01494f69b535d112b728a6f3a6e71268f1921d2d4eb365148dad52eeecdac2e6f5a70ac7e30292a68e987c1705a53daa5d29825e4c2a2918895a2518538c89075b518822b95ca2d0908a26ed6518be0c2f44a76848ccc28e092d103572ac51c10158242a47e9aa491b048a4229502115d048bce1dabae56e7352918bc1029082242d2389483066033cb83ae34d10885a63a3a3d570755a7d2d9a2552969a18a99f0a3d5497924905a9391c9d26d7821a0936b6573891682818996a3d280a102400c5c50d1290605853 (by decide +kernel))) (s 89 (k 6 9 23 0x3659874049205005846c0500127c6b4d18b9406b64a99f5b95940a54014ec027444d2ac42b3d7d841495820e95475b90acd0ee16c5dfb86514e443c2979761d9a311274d9a60cd5025c0020161b99ad80a5faa0c79b8e69b9b2aa2004e27aa0e89ce253435b1d2d5101a354d2891cc62b04935e344d8e79a42dca26a433448e9894e8973f2c79ee4576e59992d8abe38cb6a82e7f0e84949c07378fcf3180dd02aa5a3841060b99add0c20f1b192d10b9c1ed0c78d69d0e26b9e6961dbe1031f6db0e8ec35b245cff69d77af29251b50f33ca10c884d108f24019a0c11249210375181d80384e1e0b35a12d79266838cebb518cd6da8d0d9d84278eeb9db44021d12604d6b4ba2ae0b4a489214371b64153a605143200c9271b278286e58f9608e474410e02e8176502af23cd2074f08e5db5ea0735824eac00725a7990258448916ac512b286e40b0311a65280288b97ade0011a8fc645f0dae79f6c7da94f588b6cc202d18db71d62d6b4418f2f22007537ca48e93b9ad1e74146c3 (by decide +kernel)) (k 6 8 20 0x215ef055c9a15e254292e10fc46be69c0881cae50c1758130f23cea68ac904815c72429ad180102d3b18942400712a0b9b211e738881b49bc484b66f02d1434084b4f17a51058cd75148419471118bdf46b44a5278ba7354a0f6b74a0503483d0f2618ac1259949c70a484b90228d1846ad44245624954208467dff450a44e20f6a08068b21a994c0aca104964109369478c16f8e601058a0e814e2c6c3a6bd730859417ae6594e45351b2269d3167aa964b5b9a2ef310b9c0d41faa0522e596f95e3130ad9f52434e6456520b25261aa766e5350c40950a4a4622e313d0031e775833 (by decide +kernel))))))) (s 92 (s 110 (s 79 (k 6 8 22 0x1e90e18020661efc8e11312b8742b588b4ea59ab5a010c3f49974943c91907114e8c8b4df2449242070c9b805d242bae3531c894b3d2206861d95cc2cea3849460130b49883d998dde0975d48029f988dc2d2752b9d52099041cd108f06610168236d73480969b0c13b460082ba8cbfadf6933b96cc2c628813369040c8914d12ae1bb5856384f421ca02816c8cac586376573d2624864ec825a76381b658c98919d2792a6e909645a6543b33a5a78e1227c60a58a4bb1dcb23a98e77993b83dac4516998d9279509da20c39b4934f5956106a32c2d342f122446110092cea4704f62eb28c68b545a40be93b853883535aae739210463865092c6325eedd23d4d0f663d8528a2d57362603 (by decide +kernel)) (s 119 (k 6 8 21 0x1f27cc389158079043680b5203c30c62b7e11dd303acdae5663082300fe048e5f52016c1386de2c223a80ac3181455b37afd768422a9ef58c66654820e01faf4807e952aa7908a29f863bac95c6bb3fe41014c6047cd3de6e534a0927893912e90f58c822184075a3670aa90492603a5299d6463dac13a61159975970a7910524599303dbe041d67c7221235a983348cc64ce221512762c761336d8e99d21182584719f36b91a45fc8a0a6a3 (by decide +kernel)) (s 135 (k 6 8 19 0xadabc52baaa2d0b368c874f464e9c02ce1846210d3214d2820118ae453c007db078a191d0a486026bdc90627b525d8f5523a43eb80b07c03420c406633446d73720598e5d47ad8915ba408c68c96d6e38cad6d4149190508c56cd73270ea9491e9270e79d230c98b30b9f1cc9064744002334bda05a23ab576b498905b70299f3c5b1dbc6293cc96cb040c75fb45c9cad08e0133 (by decide +kernel)) (s 63 (k 6 8 18 0xa6f56d7c58b82c5caaa1b296bd1b9916b029ed4d33840c6993188001d57246d34b924b42671b449848a586e109ad28ae194e0b3e006674b60d40a4d5f77291bd6fb45844305c738930bc0e6d2426a9242962cb8242522552490ac6911283b47702d638fc6330cd80afa6a7896e6f445d25a6c96012ab8b47a0a60ab443d298a46280d612ec66f424e075956c9228e303a11b23324b98fea20059cd7a5969005a5b8c18e201cc5cb23a12dae10a8ad938505e591424318afd0ce16f2c1262528b9b5b51e84629df05d5aca5ae7735e9587cd8b01833 (by decide +kernel)) (k 6 9 23 0x73707512768abcab658b3f84891b95147162f362b834c2b6011688dc4b2b80b0ab73b5a5231dab4523ad70c2371af04b1192ae39f2c89a72b449946ce1b5cad408cfa7e2578d2f0990f925cb6e495ae830b18493638cab1a090c991325aec47818a5742dca88e4c1c9d5532a53947cc2ce6b0e491b4cbb0b415f23124847f56f245444aa6d203a1a195871d96e930043611e4864523a321a3d4a5001cc01191f372f96e9c6dec432033e69d65050f97485390a309a6a5d31309933c53a0a4264ec5d65317237a7d96005cc5da9b4683b8cb623d6153321b74167551169a88434b63a569c752b1a804f59744315562d455d133fbdb2ec8a9a004c34dd3d30b4875b4263537a5611c280b548da6342628a8a38b2c2b39a4a4c31c50cb688e47d22f9963b4ba48ecc9a05392a5f514cc7a5b37ac94488b98a4148a1a64c32623d4bd082915f4c707c06190ed323e1001d6dca31ba88fcf8349114a46575234c7237b81401b971b41b1cd4062f3151a6115451b77182db0730103008647cf8113cd202228684cba66551cf85c32b6da04220a615f640fe318e073ac1687b402967c32fb2c3b203927822848949792442dac2775e56a448b36e9800c19e9759e06c32262d058e25395f2e91176321ba78d1a8e9b2cc42cd6a09085661c6af2c529f172c424e30670d89229157c0075ce0b (by decide +kernel)))))) (s 90 (s 79 (k 6 8 21 0x3d32ccc810aab85cd27a0518d00e643ed5a72cda7da5c7e712d210518c56a0ebb68a2dc0a2f223a4d9a24109955cd22605012b278b5e2c11eab82de940b5a7b5436d88b439cc9668c51570c72f442b7dbcc1c26bba74852d1b331ba769ef266520cd2c386d4d68febe5eaba71b99cad80730231293f4e2520219f6b581c90214626288728dad6086264206d92a0271fa824ea21692268d6ab980f9569d522880e148008416b960f7cfbe8843889cccaba0e18c69e305a45ca770468fe3913700bb804da5a15763 (by decide +kernel)) (k 6 9 25 0x5e5c077624240c42a55b45698a123180da62f095ac14d70886246e366b82f2a84b889d4f4681492a8bc6e3d631dfa7a4218e044b620cafd262d21e972c301181248d64530da6278bb5ac11a8c994c81b2497f2045f3aa0f25ccb60129d2b12dc73893496cb3e45d654a5d2965e903b1a447db0ca3d4acb9a13245d645958edae6b7223d18552cf502aa12949048accbd532f921c9a45ee2401ed6365a3cacdb74c6112382dd416dbe70ae1ea184ca63d04764f37ab9ac164824c345a54c341a5e9a841c0c19eafdf7402ce573096059d4818390d365a820488e58ae6380588207d2b915a4daed04427a3937239d441b5ad2ad2da45c2b9546e1132adc3ed36e047e0932b2ad653a9d4038a0ad1f835bda14a4d0013666815630208c99aa8189b525aed14de9366e351c281e807805916ce202d01a41cb2df84c31b0d56121795cf95c8e53424f6ef5ef22315c67de1ce2be4cd30b6b5175d2dbaeac0536e846c311591c3206a0146b0525371c48baf02da8b261a8904985d4568d1008e302623a28a2b16ca1070bd158539a6c829c82077454a36b066e951e08a128ca64511290970a209fa9418c9546d6c3d294e90ad075c1a643 (by decide +kernel))) (s 100 (s 106 (k 6 7 15 0x1c95ae2490c941a5008a025db145388f80b691e8b992c5a0968cabac165ca5eaabfad26972cb380b67b421252535115092296451812850188c480ba2675102a1351a4bde465b5d5c8217b80f096691096a10703 (by decide +kernel)) (k 6 9 25 0x1ea95f48088f52c2d1820fd9b85f5071ac7465d5c2639c404c0237a0b2ca568b485b8903078a62aa12ae1d756e4148f6d25117142525bc05ef05da52a0e55a6dd291a4db1dacc649471e692ff2b8b0aaa49b8c4e42110c62b354516674c5f5e074d90b24b4b51c92a927ae9445cc3a8040491e2771e92471d7361aed53d8113d558f4b221f10670bb96509066181691951417ebb4ca11fd4293d48fea047f48ba4f596dbe3d3819f37489de8a9c4934a4391a82c8668428252250497580d135c802c521b791cc3a2a6db0790e3923719244a584a0733720f555c9248e2ec8cb9305d5eb7e976a961517035cf334b507cc33242406cbe282525528ae5d66324994101d08a076b51086209dc52492eb1264a20424842003515461b67c805cc55ea0ea99cc5e0ad56551530218a4db8a579953082d720ab3b4ed323fbac8d73f44ccb68978a221c74f455ea4f8a38191683d513bd392432d83af3ae41193cd5ee14d0604b2a0f34e568ea21c91f2bdc4bc03a3ab90dc659601684272a6345a142020885cda7508fef47a90dc2a01c0dc66983e48a8734c81cdefb768752447f2a7a91072014aad2019640e2494d4d23042478d1619070218d202c8bb4eff083510a981483d12f88af5f5e91841aa91e390c2e31490eb4816d9705a389f6ea68b6991fde85374b2640cf9ad3 (by decide +kernel))) (s 115 (k 6 9 26 0x47dc14a41c2872df895c4804faf0b362bd284f5e64a1e909325115b1e1748431e525c11e3463b95ee344a802cd9f445a0d942b28839209c88fb119822045f419eaed4361d05714c40c90c6611d60b6e752d6bb58ea46c9e20ec8ab45ab584a49220e2c64105220023508b52b1759244453a5079465865a8444201714804fa84c5789a3208ec5578d8bc856a37668b56a7955042419a47faa11052cdd8a40cf0f1829af8f46c257f50266702e657104409082abbcc96928c8bb214a91c79d126504945c6228523f38ab2f510dcb1dd66369ae7210b31c98664497677452b13b5c8ef525e7d983feaf2c3eae3307c014b5320b457e2d8aad16e4930722532cb9645ad371b5d8490459a8423090774b36eb46293228d28bdeaaa6e97d289245b04e46590962d0904bd25e64ba8f420eb33a465530c8f4c0c44129be5a9a87021b9f4f9aad1394e465caf124980db825c765817aadc9ad3892aafbb7412c26e5532b898caa02d458cc2274f745a2e108249230c4b3726411ded4a861896230825350fcf6b14fd1942e93872c08ec90648da2fb59444a62b2ee866971ebea42846537c01595d0f682d44edda929cfd017a4a349e0cc2085d24a307120c8e58b7482da6ad208e20645ced10dc9cd8e206146c4e5f5d59f3 (by decide +kernel)) (s 120 (k 6 9 25 0x116df1e9000424025186a4505b74aab8b45a6565d5895aa61920465911efbe0384a01fa986e41424426349da004984461658944e12dc3ad231f070a9e156e3679a582586928c53699189ea5a21301a0aad56a886082abac6823d71a2545b8024f2e9cb31a412bd532a1701a80e645f2b1298e4e1f23b5c9eb10a1870b9281a11f5c283202342ac8b7220c14384575c57391ec55020b29e88e525068b53464c03274429a27e416a36abe2c52a4cae271c423d844a283212708a3af56251b98240948a048dc01c0090755ae0c9956e41c22df21ccbd4291c15611c88b0946d577598c5234406463503d4d511910f0b97005965117c02b6a8818829c94905aa8112b81708f3aeac2e3923d8b2bc840df2553415c503e9895b8d1eb39290ae2c260b23323d384811abef228c12a90cb9ccd18b8a082869c6449c46c60a472c2bac47792124c5c4300ad2518adcab0f7f10242a46a19609460b023aadd9b299348288728026a0d0d2a1d9c073513120f1a495137215a218708280941551b97570bc5c172d450c5a41cc76dd1494505b90560e1408c053d365a64e2e0e2732c4015c20ba9ca6862c76cb80e8524380f58ed65a61c708014f4d29e305375a8019f3 (by decide +kernel)) (s 130 (k 6 9 25 0x292ecd2023223d252b8140eeab2438651edaa1081d16a409dd12d10958eab0456e5190919089c5b87e12a0b13539da697d01650cb8ee403dafaac9f30a1cd2328216759e22b084f781d5ed06db27101468019f365b19c4d1059a404b2c3843859a3114bdabae144e347da648025c5bf0d40efc0ef05636b349b7bafaaabc2e2bd26c6e0d0c9caebd26c326e5d613d9aa402be75395d2051ca9b3808d8449b5443670c2644d28c9ab236e10d27805b54a64c4025708960d9b31c417641b4086c5024c27e1ed002476f544a02e02c404b2554719176348a8858a06739c08ec3ae067b64998a481c7d7384100974b42229b25c00b9cb655985a4ee5f28919c340049e7e9baa20212b1d56559ed33eaba90eb3264ccf134a694b75a6e28827ee2ca2c2760a6df61148947e60ea394f3448b69bdd9247e197625408c86bf2cb124a2c9ba38a7e390e807c5ee72fc1d344294171576ea104a4f3b1c321bb469823919689ca51ae4d03db20fcc76810dbd910e5bb595c55e4086580eb869429bc071392c7c2ebe4aade044e52653481f78b38224f065b0465c72008d82e08c51a50067ce525cd13ce0344a514d0e813c386dde94d24241385da1b2eb4bea96a139aec2aa912b88625cab065c8d240553cc59bed4ae546ce2280daa5345084e2695d60344d9a932e2c08a482ea2b71bd3 (by decide +kernel)) (s 125 (k 6 9 21 0x55a945e436c32219908829e34f8a75648d53fd316ab7eac72b2c5569b646a270a8aeb57089e9179c59d2248bb015ba8ed321f2eaab5449a8c41dcc894754cea21ca4db9a26e8877176346ecd5548f8f35890a433a802dc48c8e3f54bd09a4ab9c821976628720ad271d57d116839db07aaa2252f02bb971765825144e7e996bf0e87b211840ea8ab22f402452452252eb4dbb44234af20191c9e874a58ae404b144432aedba15a4a30618759465aae9052ad821a15d7aaf48577d5647049e3f5d8ec6556ecc769add10cc965d7af6603ab0da1dba312804147a67cc0749ba165f361c9795c3a6040a6d822da9db3957a025702bb9e3204d286292f08b3a200bd18655964f98a61865e79619804c2ca825276e753936011f332c935cb49d1ad73619158aad69c6669ea1bd76b1d44624670b58eb6d5d9477582ab2a16c7218c4ba4df5daa9699f016a1744a8838db1d74126318885a80a2f3aa72b80a5519611410a4a17359f00becbb2eac703e6518d714544a6692ab8577c4b45b54fcf46099357425ee85ea9747c4a7b9366165407a091abe81ec89a219108640495f4a1f9cd20d96a91f0cf4a630a988a216f00efa2e989335e9a47c70a34a0edb175357b80beae823218244c4b07cca22ee904b82f1ca621558ec64a66b49a3aadd4af0e28aabcf0b6e3daa84694fa8180f6b (by decide +kernel)) (k 6 8 20 0x8d1cc95810949f9622a0f45ae3d41ce92b0107211e6c01d29024bf06842a88b4186d9eebc328aea22dcdd59492aac6b37a9c97594c0033a766cb5ce6a41c986a5257ca2aee24038146daa4d1cf07820aaa20fc7211ec107890ab0005b82bd623629b9252c626e481d9828c8a124a312a90129b2ff0be327b49281b59a90815dc08c80992e3eb7872b91cea4e50633588c963b40e45988d5aebbe51c823a8067cec1edb1a53382ae8f58ae424fc83c42d6807239ae73920f791e6263962589a5a0a1180dd9f660410f97984fa7363d5d192a4327002ebbb81298e4ab18c4e4464e518c4e6b4806836bc2d46b4 (by decide +kernel))))))))) (s 112 (s 78 (k 6 8 21 0x8ab5c384437b80250e5e4a3528ca29c43a08fe5db2059e244400a9c849a758189c96be9345119927d659452a4c919449be4fa184b41adf294d6512a9158b5aecc01d67cbeac1ea4a3e648d83dbe9c593a839a247a916fc433fab47970276e1f26c04a50f2166a361a03223e6892e1b318347adda9c1a3d328d592d1481cd104fbed3785dd3cd5e5b2ab2a6a54d9b925457cb247c4ab6016036e9e946392bc7355f97e2a52057e51abd009a4aacf91cc2f540b8a50038a639224a29ca3d9e58036b52e8aa0b3a091b2c43ee24f2322e150b37caf1b39453948e8bcbae283cd16f10b79db07d90f980c46a5218942454c1532388955130532389c12493e61d61191001d97cb72bc882f14a553894c48943589033 (by decide +kernel)) (s 71 (k 6 9 22 0x42d4e11214558a2024a0015e554892e61f4208b46c6a5822f2790d7754b649c22cda4520dbb3216859622664de1494f4214938c19bb0c8d694c331a829758910db3d1e04d00c1aa190d36e1400628bd822e33446c0ae24f460c9ab8eb4d499a6c0a2d29090022e1694e925646a89c831456172d4f450d69f57c489a2629bd2829a0174bc733215a102b9d178e35a15fd98a0005c1abe21221b14a7ea0e0b1a96815f8b0bd4af3cb94aab54933088e3e2066399bea6a930e185045d30f4024deb9822d36a4a5185dd7910d9a5a4130818e3355e7432a6aaec455bf00d4889bc5072a051afa02962601ae449302ed408178158635ba95520cc526bcee6b5f106d067a16985ced0a756045bc4ccd540a0899662b018b49185b8d5e6d58f3c485701b3402d4b92902b42ba51721e6870b9ac83d12f9b5e04cad4c128f90bc440af9d0e66e548c2e52ede40142f5302531ac36bd349843c29d020869a21ccd735f4aa854f003371c2d41a9a0aea7a25162730a882f7a20e038045a32d4a654ccb2daa41b7a88b8c2894cc91ce2702895ccb49086b1da405bc3039a5826969280a318b7bbd02b51fe5abcd052d3d733518a4f4ccd1716b95612e6a7a06dd2cad89a35e86f40f038c36d13080865833019f3 (by decide +kernel)) (s 64 (k 6 9 20 0xeab4f20a61b44321ef2342e3e14c8d9220590102aa9c68df3cf5a00b23605237ca20126920d954e31aef26dea84869c4022f12e7122171595d6ec255623303845b34555103d292c5b84d0a5e19792237ad30792168c72f73fc855a02dcbe9b395b9e1b561b482d0cb0b25ca8143f20e7eb2c21b945a624b10a6816df7764b1082b6af46e112bdd610d06b205986252ef6f108070a218019ad006e85a79765e4dc2a1a48cd03c5a5d1b706056548cf9b65e969a207935490f7420a9499764034c8f9e248451f08b35b25c08aca8b42648a89f52301f302ef2f507aa12228a01f5783742d00b2a890a043e3d387e40c4a0780d5d1b781258b781ab4b601586d0a41a9a0a03b52554d9abe35281bd2442a814628aa9670cd995789abee8db813130391e24031696b09755fab441e0298862d3c9ba302796b0e99f1b20c92040703eae06813160b6492d341f1b69f073ed5b871b6f9ef6afa2871247cd1891abacd98e6aa68838d2adc681049a386030e71b42b40f2e8180434a65b3a856ad003d152a9f0010cd408830071f2c97ee10e71e5bd311a6c623d0f00683381c3a0d6eb6a864b47525801aa06f30e765c53 (by decide +kernel)) (s 83 (l0 0 (by decide +kernel)) (s 57 (k 6 9 27 0x1769f0a9091fde8a3809452fc562ea81295378446c23fc0b7d9c32fc42f88974a7f5028aa2362832f492a7c555957952971245e70b05c1a0ae75e495383fde4de256da815fc1e86894b4f2874554515f2575953ecd0923e68cdd469684b408c8d9c72bca7226c8b51c5235396cb4538c6bd56a2d7a210f2cc9e536419f1494a5c6e68605b930ec7af2c19c454c59d0daa8ae9a01aac9547a0171058848a2aee41444b4a9b543598dcb50c69731245182af0c0aaa70f2cc9f140ca05a15a4cae1a2e9af7099fa326021746404e435ea6866b02e969e59f30e76ad5e88588cd2300c4254cce623911129c5243c221a3e6741412816246cb759c109afaa115a8022a48104a890be15401a02a9e54912a00cf69c0f9429c288e87985a066d0eeaab05ba709a85a38185a674fab (by decide +kernel)) (k 6 9 25 0x1297124f20a4a02859a23f81012f86457fae80291c214149a7271ae7e20a48c4835b8d0af2cc990920642c10025224a9e96ccab0d9c658ed211fe8834b6496555717e5457b609f5758b331a049a4671604a5a2b2e9cb0da47b091c86233a944b5ebb5d226e8e804b471e5793d7eaacaeda1458e6cc9556940cba94fd7238a653666fd0506b06232ea8864535cf6ac1ba16710324a47b9f2cf98329026d5448bd3b068a70ce0a19238bdec7d9926a3b0681964f2cd6b5495519625d5d2593cc02052898489b068a188e31ac26c70c6502a59e599785f20eeeab4f20a654c19cbc1a8caeb71b14002bc97f95615ff9e1d9122d0a80059ab1abe614e81a242285a2de4b87a2ab85be445ed874fb325178539f36e11e9c3b045749374b2bf2d0b40e714c26b9f12647a19645c23995140a0efcc29c0b6c91c7a40fd5083be84a29de5830f9e64e97514ccb57247c649140c86ad114720052ebe8258555f57b9d576053d2812e640475c0a028a9c6629644a761d7b3d8c1e19329a96984f2c8984d220115cb373ac74528fa055de224a180064eea92b4318128d6985a453065d7d000b3462b2d7411556c9065d28c2195908816582547b55b308cac8448cd2b01532acf889c16411d7465259a5afb2114508b9d0f9f35a9a0a845c8808004859f481c96262bbb028d4d0030b1265897d2abeae69973 (by decide +kernel))))))) (s 122 (s 100 (s 94 (k 6 8 20 0x337c09c8e745c52ca6a054a43268f5fa88b008d1a525b3055090c36e9487ba576008583c5a7078a2a0d5e9113e25db14420592f94d461073b440b32861ebf551ea586d99c948600d2c70317e33cbd7d2a6290a9e5d5ccc05cecba5a09cf21dc0475fab3e6854a1d4d5e44322e2a1be4d7803ad231eb5c97c3a42c89fe4d85ca1c46bc67131e9c4ccf929c22372871082254916908eafc70341a3c32351e252e90c01c40464e4f73e50339a4f46341006898bc60fab6a3a7f9bda850cd25e6b96a5005b414a069683c65357bc948c0d4d4e234a97a1e840a8035552ee5f00940732f74e0f334a7008c1575232e0b (by decide +kernel)) (s 90 (k 6 8 22 0xb344b47f1486172e43024a63739994bb69923a8459113122a5edb1e0a8c10d4816c1cc6d91e9250c1060098cd2a764a5c554d09d2db4d80536198bc749a1a559e7ab11645cc96c7218bcc0d54c1220a59525996d11c5a5d599c0c423a85225cc7932e6d900e238bca6351052ca935d289702d04287a35c8bca208b6532c9e423e49cc2005fa876b9058c54af442feb06a8a9e92e40bc9080b3494a860d8636e85a51b5aaa9e943ebf268d06eb68f90a7f5430c68041a24b2dcf2ba90b0b98f3 (by decide +kernel)) (k 6 9 24 0x666088466037339a22a8851410303b0e3400d90b9936f8e06908d9649212d2ec3e484939c684a0645e6413e2c8a7370f30cace8d294ce075904a900879a049990ce0baad5d023141fb05904430ca03a743f4c31aae6c003fab98345c61bd401b9638e116a4f212d08e0e20ee524a62b94a2b339e5e883b352958eacd24505f94d6e314ec93c949ce8166d97d491480b35b1d0f52a481f5b4de7b2e8748e492c969f2ba48822e68667b54513472ac910cec84b7aa0b465c71c6738ac365d243d00c7985349b9c9154f4ac3655742ea41201dab880be5dc9ae4829405c861a95e811b9d3957a16606aacbd0b2a9c163cd968644234485b51be9d3805a50c3040ab65a935588429d3410f4dc0117b9082ec69b66926e92ad821a316083105f11868f2a8e8c657ccb1253105ccf267a6d22f4301a759031a048420fab35a6c7a591a6a738967da51765d9629109b42cde270c197e93cc9368a8084b9e8658b6aa1d6d368f80f42db54dac863bd2a025d0819e943cd125017a28765953e2 (by decide +kernel)))) (s 128 (k 6 9 19 0x2d548c2694abb3d014991c4e0d63c0e3ac334217925539878d674c4564ef3a1054c700671ea542887f66cf6d79cc1b57134b9642192d45dd39a16b050f935db0177ce7b2c7b463152200b02b040a586afdae10fc05cc00b3c4a94acb721ad868d09ecf6a266d9054ac864adc88cc12d93838b720ef02ca57684948006b08c411f8cc992d7226553307819aa1e2719874e18d1df4bcb9c925629313511078e3720a7195232ce467c6c5934cac1d0d64c7222e9588eb52d4d10c30a4d136fb79339c8d41099fa7e37c88d0c4acaa3a2e74344aaa8e8788932b2a1b0fab19b049e7a74311d30e6aaba8e90539de7d12ad32b18905457da68b998d8538044ad4b3814f08b32d142d51ba73a8ebc9abcf270dac860dab19b1c325aa10eb28d537973d1b4632a789626cb97d599b2e08297340bfc9d1859413574a25b04df37360b6b02e874932752104f59366df4702c01335cc100fe57632412970e05a12706b24f90a989e0d7c119663eda741dd469d4ce2222396a9da82ec98755a9d286c1664b21aea6104cb21cc1fad320df44e54076ab0a6b53c1f508d16ab76164c1aa441ccc965d45cf1825d098f4e4465c74401f04ea31603f19f3 (by decide +kernel)) (s 79 (k 6 9 21 0x920445a35e9a1cf7c3633089ab0e4128d20015242e33b36a6b02f4bb247e931c158d802c0c3c8a488424d437b8d080e9f1133c5064cd043d01296d06de02df6839ac2480e2d660dabccad17095b847bd14a54ebca2938ac0b389a24543a0e6638dab5679a90043d38126d59ce86bf04c09a2a3db8716447464c9b1a1f1961b442a02f46d67962a1d90262645ec883b5a4d9ea1a5a0820801e391993551e413f9a4044b5188301ab40404d8232ce21710551831fa40420579a64b22d768d5ab1ca82cc0113c5ad41c73857394c5809d14883abf1490d9858130a16346b921d242163ab8b7f1c5c75a8585f79268806ce1ae2c510b71bda176d5119eb3864b6249a2c92325fa0b746493420d32432ac9649ac16c424b8daddfc71d6a4809c444d0b5cff0c9242a093421308d3dc2124b0aa6cf08afe26cc9734fc07155aac80432497136497513d5867a01386a598e29c22b85b5452834da21184c1999cd99cc43cfac28a350cbc30ecd148d2304c9a50811461c4f2992dc20ae25e1a88360edc55f19508ba02fd32e37a4b08eb6055d2499e042110e93844049a8b9007941566a0e5cc124a03cc28a6f9fa31827543c6b59650b0514d1f2cca21e68c284eb9188fcc8a2d02308c7e006c5305a200b46917032cc3a718463a191341b745ac542e82b3c4e4efc201a247b5190798405981afab (by decide +kernel)) (s 72 (k 6 9 20 0x10d21a059431f03a061805b56ca3d8d60f1d4672e5e9c2726b6bd81d6b9ea2518c05967435a63088fe0b8a43c07f239b82f0699844dc8e875ae618e462104c151ac8bf1bbcf163017198608ba9300cb52c90c62a212eec712430a474e87d5ea4e88459c20b158c42eee53c02401b50b6af96cf673875093952d0f8bcb07997a50861d000480c486900561167485e514a469b54888ea813324aad120110881a83845cadb2eaf0086cbe073ca5921a9e5287e3a53a56f6487bad93120980478e69036db9c45f58c4c2e4c9a105ccc62b7fb08a4c58b54973988c90cd09a1ddc3322f85f32a5818b91b9325cb8f2608f169129840c1537238bdd01ad2a12d4acbd57212e174d3c446579049a31bb039ed664dd6e543180abd6223ba5173150130c5a6829138624191cbc759302c2e6d302641325b793a30826f59d7d425a6c1619d722c1a2600fd2c20879e53f229a5cda0e3179c58eb78ae9649c80e4e5c7c98f81d038f93a193883823c6f4d96f5390e8094a31b4e5fa439c1356f972dbd88e9d42c2e08d0e7e5a16eb72a819079c0a82a6dcb34c1ac084ca163563c226c0b3e78227300b0a83c3074f15984c90620b81a9c301ceb26026e53eacb18665d6e85e608a9b5e0d51e6f5a5016236833179ec3a69070b822f204ea2c021703943e21104ea438771704017978325a87ef1099cc26a816337cb88e4ea43f4b7cf90107b19107e3ccc100c1459049c1ad146681088c9e4830105a44cda99f3 (by decide +kernel)) (s 156 (k 6 9 24 0x39488406ac565cea4c0ebe5607421ca883da99537078f169331a22dd68d2d3529188b8496c913b05c2aeca87336a83c02f1e4c9726e1decbdc401c561de6c2aec9c6ca57864afa2350f636113e2c13e0d9e7811d8842e12e665b395c79d9875d8a1ae52b4a99992be464c61a1c42681e472c0f6a23550a6407a1b38b40a4596e09ed5c4220590d797b584d1224d1278d4e540e969121aed9e0dce373ab4804841e08bc33ca103022f14b536c7a76411025003a65591664d46e0320f6b2f21cee1724c36ff48124918c376918d5d979303ae09b6b82e15f679aa78942059850587908ca1e29d2dbc102c7348ea46f0e8818157248c22ca9ea686b1a88889b5872e001a807940bcea474b2e78e94840eab2c8416110082f92e5c505596040e9045c52a1aa74f726ac5ca861c0b29a2209dad940d202292304315ce7241f8f52bc00741b5d85cc2d3835de7ab48b6b1e039350d315082c99952d99f3 (by decide +kernel)) (s 149 (s 65 (k 6 9 19 0xc5c21e294df079650b00b001d311b206996c92d37b148046736551850c78c503a5b34994c8175416003aec9819022e56f95765bd49a56a24043af8441fb2122404a4a075efbad565a38a4f20e6a5970c62ab4e3c6e9675ec9c8885cb1010b1e4534c91617d0062600e3d393f400090f60b8c204333ad5464101edf391a5e9c2c61c42e13aba5d14310010080d4a936ee00354d78b1cfe091d350d674c29ed424550875aa1c667f4de0129390db5480715a60a0110d96432dfeb484020154d0bb02ac45cc96fd7d15969804df3c55a84d4636241b2508b3400b4cf94108172e8147658d86312e89c76489ad0ac7b59939cce4e9fc9bc49f50cd76d9048e8c18a3bfd3ea78448324913b20980db0ccf65aed7143a01661b687048c45cc0153 (by decide +kernel)) (k 6 9 24 0x96ad21119c401d82cf67a4891893608200ac50f06f93ef03a9154ac71032723b4c10b88c107c8c972d300c36db6360500e0a2c92112136b8ac6c04217498c91216c3e80b1ad3284079f72a715a5781cda025271193249500965c41c7a19036c16d79541c88cb198e97e869c9aac874234817135d105ed0185d2e94020ab01c9e844aa6c10be481119a567846090c3a8e875c2d63d59fcc12c02cf9f8c3293441700390110213aa42618e444408c5a0a7a9522d02ad2300971b2e20fe210f9864420c28e663672a5b90136df1e1582e2d18c32f43a39118b5d563f44c39619522d2308623568e8d5e645b10c08bd0810ef8ac685c53b5a212b07504b922d1d6483a61da4f274e0583aa3b0e00332d475c462873c035c80a7b5e91a11d45cc1e765c201a369f1e60370b78cc6143e9078da02f57ceb43c2e21028005845059f379a2581c854787cb2c142274af4d0ac8eb7aaf285c1b80461f5a43c3e6e176f002394831aed903c52e07a93e517f0092c0085a41460e38eb5e5d56484a300110b268288444c48e9c5351b743afe29e3404a5e42cd8218424f1062a5cc56c7b4cbf425a3b5346639c288599334f923368b98a7c4e690002301cfa8a9df3 (by decide +kernel))) (k 6 9 22 0x43458920bcfa12f045d82c8d0140c96a12c8841587143acd109ee712294355d48635111208241a13cb9e329bf583d8a405ea57bb80e64ae0b94379ecf13cd56b3431cde006ed73c76796c9c1ec020708f760f3428d664d36b51b45c90e173a1f0b1993464678309cb5614ad21f061b5ea63801093c9a3b04aa8c08b850921193ca1953050934be39158f5daaa86916c39908643a70943d762a070b947aed4202d487352f46c961820805cc6b8a2326443ae59601cda68918550890322c96ae507d774713c21628714da6bb06a84d0160aa70c2352a35016082d4aca48d501114d9a2e3100c08c68f77620e034c088d6392102911309ab4c0302627ace087952c3e5508c47a0071915075b222982589f40580d5cf0e2963687630e3086799fa090b98345b0cbf71c8090176f73049415a4890346011c73c34d8c38ab596c7640e70e97812e0b1a9039b43592dbe7286233029591e81c61a168b74c2f2224776e01332c98bdc1e4578600d06e13578b42c8cc6e38ce9853 (by decide +kernel)))))))) (s 132 (s 106 (s 143 (k 6 7 22 0x1321f1c90414b22a725c905ab04426e513c4506904d051c964c3ead9bd73982b164dcb5ea19d0153721978912fbec508a4d4650702a64a45e0310c9d567b49bd9003d2ab0066e9d130a45ef64f0cc064ca894e46995d761d97e20228a9054c36e8326a38ca12e941b8c4b3e3335679534a11ed7059e65f10d033 (by decide +kernel)) (k 6 9 23 0x478833455d8cb0004a63c52ca40fdec1818e8e680010b286b1db875a4ae7cd26988390823e2ed09a7cc28194e21601a26784644a61952123105364f61564c5be727c1ae724c1a2a253c26e5a6d523e31105bc98e01864734c818144184d122055bcb3d80c8a80c4a765a4dfa628ae60f8191e43152444debb251107814d2999393151a26556097a0f02b84dd23e664a3c51a2a065965391178300a694313834123f32a1e2b01472784c76e5390f88018143c89328c8c711f06a6b14bf2c22d31a11f2d770e49f307ecc89f26e72d60d327e5e4f98d60c0a602a31679de4ad42d2c2763aff1b05f19720fc60e43e28eb281b9840a6292026bca51f1425c98a1271f06140a9a97895bdc206482f8fcf29c9aadce2ca7e29112c80053b3e14ac9ab3e7059ede2c2e1f9be49281b068c093073bf08157f555bd75b429f7a53022bf1eb720ed32efc92ca72450289414b8525deb1decc0f5830898a758359525f49a724aa560e3140ab0da0cd290314ecdc195189a3eb168d29654939181960c7a62c76a05661108c72bd6643b4afc25541630819a90935491c8299082c948a4a6b893bab3ef9c937d2f60c879659b68f14864e273acd92d58c4e6b072a34ac2a4e3d64bf7c13d317f99233f80322863e51232e5c17f8c9bd5842ed5b8fdf805108c8acc3a72698b4642ab2cacd4ef741ab1a64d89ed15315d48fce23dbc332323310b41a24bfc57a533834e24980320886a32cd9ebe600db9524e47220c208cb04a9004a6299bdf89442d0a33e723 (by decide +kernel))) (s 94 (s 100 (k 6 8 21 0x372c349383cdcf71ab6272eeb7297834a4842ce122ecdc58f56c4516080a9a38a2f0135282cd1435613086abc442b0c84d03401885854563570a936833322160d046ef719c85fd696810c503eac1438d0540d239aac5280010f80b294f4bab35f035a580048c76cd60564ad0aca00845621d08cf6ad56062cc26dd14844f085f52cd0604725ee4a8441650a291c5c0d5ef59429a41f0487a1045e8dc2195b8fcb89003859e78a86a4035c1960374845061d24574430690198aaccc1e9113a1a94ca9c1609f1ab05e28b5482b53c04cce691029ea19d435820bc50ecb (by decide +kernel)) (s 72 (k 6 8 22 0x13b788a8d7bf03f524a863ab61247b64614358ba49c7268ad7db380d1b717f8b3538015cafc434844272251c08c068b10a4ff633268f5ea84f0e5fe5871634e47a6eac401b490e1c83422f340898fe19ddc8947a6bdd6a91284006a056aad79131f2355f20d62a35f647e1128c69066b7833301842f4a722105036fc0c78c899292bd32a3dfea941a6242f26134ead52d5f5e7420f19814c087939345220b33a62afc3a110d4d7070296a28caa10ad4a2e20829352c5365f3a28c2c66550e1e44b45f494615021e49cff84463c7db74a6f00fc30ac42c58540c80226187385af01a9cd5f1984ad2f54ad2c29a62c3a6a293e77a3f149e4f2e2c2920f1860af3668d5b82a6291ae0b (by decide +kernel)) (s 121 (k 6 7 15 0x106d250883fa4a2a788c78e96c6a1d4935e030594e78cf2745a0bd333dca92c31b0858586b3c9cc1ddf7c705bd68360a26a06aed879c1ec4a15386450b826863c699fafab0db1404f0fe980b34ccd412a973bea49c4bc30f4c30152cb (by decide +kernel)) (s 128 (k 6 8 16 0x329044998d151860d927a33078a4142054856107be48983b24a10c5439cd95d661aac4c0d9649cf14064ced6fbdab31c92565014b1af79c384820518f5495153c3ba5a7850d4621090bbc825935f699a6917d4200133ac8f14a83f1c210048ed6b518f663f1b9406b41c2a45b78511162388e6889181b9c2f4e27e576b2fb706b42cb2aaaaaceaf8081ac08b0cb4a8b49d34e782f9b8f1ea529161a198cc17ddcec1f80325bcb7039d4643669b7a8c8c10ba9769a2dc116a3646541594070c28717e3 (by decide +kernel)) (k 6 9 24 0x46c308750516953c415de78b07641b4a98417e8b2362d6930c02c52a1a2f1e9c2cb920e59e3a4f50d6bb58916d77840c5f4232664a218bebd8b417d66841e20a8b5f463d23cab10ba56a710843feb486b6139160842fa4079528262e4623478e49c62600a44c38a0bc1a2e95a6d60b7220fcc884b60b4a58d4df275f8f03d6b96a584c18bf1fe66839543114d25e053d965fe704d2d0d0a70310596540b2071e373ca83516b012bd34ccd6a4d4b01ad7e1331a9bc0af2ba3148d2c1654af4c25a62c165a5200705fd12c14f14ae76318ffe4d0b242d0d20e26ad608a002290c38779f40021498c33b091e4d462257a793306b42d5283e82888a940a4dee15a4e4e95030826a764e54152c4a0f4b0ca94272d8bf1df37acb33357934227e41ef5d278073d18b140a7927716620b3052c90540a6ab3311ba3d55ad4688960d2d2678858e46125218888a835c1396cfc82abb62342a92e58139ff258206b10e7f06859e5faa96b4d4d4984d32710af926df2aa6f59ad0e72ad5f46f1f82395f2620a58e1678adcebc281cc582f88479692d685be468c93382a584ba09d41473b32e959c2b1dbcb4c9c160f381afcf76a771ac2b4d33f1608267d26b38c4b5a642967b099c4e293603b46899bcce316177384c1a72da9a0e1690be487ef0f93e7296cf221b971292a48b6a7eb6f33de858cc25254df362fc6a3 (by decide +kernel)))))) (s 98 (k 6 8 20 0xe468b7dacd273012c1e00df25a10002992a6d0e08a1e8c73ecc3f1251d004566a0cf11253218345a0aea701b64b415806aa1b15dc5e4d1a85788aa1163b5a869a0393cb24ee95990e089e592f344d70d14d254f2cbc949d0cc8d6cf0e8358a21af34e52dd021c611aa9362a188d221d2c949d4d5141462d03cc19c164b66868c4aca8f43125085251f8635404e08354715b2916e9b3c8ea38aa8e8e198440cd87099e2ad626ac48fc59ac451ad7aa708b10035abf89c6a52682d0d2c842500935d65329cc428ea84a4267f98dde895f5e55dae70871c5029a4dda2b188b234aa32d8595ac52c8f34c32d89f925080660acc622a50345a8ad060bc2a8946aa34cb471350f3de663 (by decide +kernel)) (s 90 (k 6 9 26 0xd42b87149591c0f735629250240a0a35ee12869d535831d659b246b09a2c2638b2ed224c480f565c42c060d00d32cb6434ac2bd2b10134060c52789857269031092c1135e0121a6a9af3a9b8a4246b4c9d5158318a2aadb589bc4848b5cb63c849448e144846eb4419deb21f14a890406dca1a3d297c329bd45bc43d3964a4472a4b959357c9fac03adc0dcd2b2c2490d59555c2c635a16e9c67965078144e2d5332b4130680ca08b69aac99240c15ddb196881cc64318a56c339594318b0088a7af06f332b49aa04e1a243aac980c01828d08648ea63406084ad430cd37b559b4264810a5aca639248288b72b22c8d10847a701ba45764e581b6daab66a6710e2fe21cd22ed364a1f289267292e8842605355a844c8d3132639749ca42393b26ae938ca114995661e9bc2a43d6207204bfcac10c555933eb6572218ddea956908157faab86088a2600c5685130425669eaa19489d2a9a8aa494b3402742d2e46a1e6a0860cd066b5b9c1c192f965453346f1c9539190420d6a2be4e0dca10b5d0dd6e8870a853a2d61c2bed823288bc5efc6257949593823cb7cae0446351a47b9229d5898cd09e2516b893fc8f54542d68bab22ec5f0d3452ca194e1f15566b58393df790acdae3eaecb2869e28d21981458a047e2067e3 (by decide +kernel)) (s 88 (k 6 8 22 0x8ae4245a0eeb73289821c81c90bcd17878ed34a76e0da3371ac0cc95ca461c619ad1a3d2a8e8a186c50373a2a54673609e857d912955231a33385eee20025592439699da311977395ed504e524e453a10b2a2c857af1c8cbc967298dc721b24621137982ba43006dc80d54099da4e894a97261596deaa2a0735889474da393eb2a022d722f30260cc8bb2419ad2a5607129a32a0816a12160bfa0e3d0e98112f7a13696d82bc86924ccda9c759e124a77a5507187ab60f9273b562a93400ce4590f3 (by decide +kernel)) (s 100 (k 6 7 16 0x96955525136d84240dc05a898e362aaee0d74be78f7d143f144eb4c431889824fa10bdfc01dd3a42483f89244da845660a2631c091b885fd181ae80333858e411f50ca10a9c5619693499a0c8b (by decide +kernel)) (k 6 9 25 0xe4910a812bdc86b9a191cd66e24d65b30b44f2afb292f2106401c826a51145894c6089054a4f28613199f032d04b600d2500764a5b0ec30d81e4343243a77b210c76ab1a032b5e7811aaa8c743a284a9670af6e0b218c485d0a2958db7c7795610a614d9ac4228e708b49cdb8a30a723ad4ee24e5f523068a19ac504cd072b3c5bcb6a114814e4c01918ef34201d7b210d2b1e0993b558c3e896e91cec3eac317a484c1d64b20157d5545689b3ebd3088e77235148ac118289f485981ac8b458ae39955553c62f4d127627a8a4e2a64f72263904253c6c305d26d044b1445fe732727510a442768a2a8479cca12e487fd1448dd539941591683c5fab2d179d128a2c39109a2465050f3444392b0c8995595a4825e0ad7222b563c070ab25ae5a851aa1cbe9abdca10d905917e5ea24c55814444ad08482d26890ca2942935a29a535eb0e5b21894232bc74331e3f4a450e5090e70ae427a9fe5432aa8c8c635bf399b64534c840d2cbc7c0542ba96b7325cc5e54f71f976079a100a54221ed429a43840b22be2b4a0d709b10fb20e0ad5678cce3ca5b252872c86935a10786732f79cb543cd1c3a281c5a2489345e194064fd2a855d4dea12f188652672a210ff159ea7073e907331a2241c7261a55f073a29b762b1e09588e3a208f889835c2910583540292bd5942aff51695e0af1a114098a503b20662986b9c6ba0c34998966483e59e645993 (by decide +kernel)))))))) (s 82 (s 157 (s 71 (k 6 8 26 0x4b54f248023144d5171b2aa238da6a43a5492e9e6c08408f3559dd0480cee806e94a1add6cb08ca1bd692bd8e78ec0afe0e6b1d28326cce8d5942bfcd25a6a24e605e78ab497897855c881ca784f369cb0c9839ab5899c9894cd37587b28fb86de0304aca8ae56b71d8553ce860aeccab1bf354b31b9948b6f9ee538859a4eb881a37139458ad5a302f9b8f78b1583b9af2640cf242186544164f311aac83d3080333e679a02b5a915b01042787c92120532b0c019953 (by decide +kernel)) (s 101 (k 6 7 23 0x316c85a5624db11901fa64662125d4443b847268f4947e483a2a4191746292cdd61f198a5240c90a36ac8532533ca60bfc8921e819141211a4d01b451144676411acae63533aa144fc2c8205d0b9aca8a7cb48033419d3 (by decide +kernel)) (s 77 (k 6 8 19 0xe4694c661ed2a23ccd26496c48c39acc2a8a39a20e829258bed47f3568c0855a7c320866723536bf0048c0823c60aede288c8abe0d21f094ee86b6b2489450524a1123649516834f9a0c898e647e50456d051298d008491dea1f6813e3125173c7eee0ab2608f4c577103162ed250d315b14214714e06934668d38671f80417ccc4da2fa6b1dc83b0d7b0fc8930a1825fb9045007cfc708f6a0c2e829606b9e1d3 (by decide +kernel)) (k 6 9 24 0x94c51527867c1f95ab07b48455d010caf82431b8a1a6d067b931b9667c2286b8a20d2003fc8521a1890d00444b8f14d0683341c654e251423ab106f81226505e514d0c986d818aa819a0316f0c82351895294d1334700201939c89191e40b953663f1a90018834dafc01e3ec8312bd8faaecec4a122041a8c9cd5153862401cd6d644e46437859c085b4084361d99e1812aac1448aa15ed48800818d4af5914fc3abf341bb0e9e2c5776251992a63868950cc7e383a4190d41b3c31c3ada84602515ce9f8831664cda45824577e21ceac1ed01bb27863d335c8e070a254158ea8790a074149193373b7930b9626929a94235c511295442618cb6ed111b9f4820d552f88817ce3b308357ca0e7526a664cb60332a8e717c404b2c991d6fc7501f50493b2dbed610e51d16893341a0d824f3f9a44b1d5547a92f06a89e3326ab2a0ccb955612b8906698d13db45895520e288304497049ec9e654cabd52e002a22e6013c460c8325431868c9968b48fcf1629813e025558908f56d121a51029ab7c9145a4ca7ee24e018140274c058a62364b55105298a365610c7615283e0972d3088a22985016395d90e9450536492b6299891cb106cb1408c19c0e46dd60938b12b92449443441ad18c58ac5446083154409b3019d1930e20662454e4b (by decide +kernel))))) (s 128 (l0 0 (by decide +kernel)) (s 147 (s 119 (k 6 6 14 0x1cd5631591c5204d9a7a2a2b0598876fe9120504ac605aaa9a1003950a95327210245403f1e374548af11242cac490565de22684a28e4d33028f3e663 (by decide +kernel)) (k 6 9 23 0x7b738ac1a1a55ff90ac0c5bc7641006ad86c26722937ef0c6347c05760306b17e24858a539658fbdd02915557366b42124a4191316e9b42a2bc3de39ce2b0ebb032b1005986628741515659ef42166ed566648319b8068c0a98adc0c5ca4ca08d4408cf095badf2590c25318a9539e655932c68905003d14d8a41caf5808199013e06980e9931cb9cd9ec0e3970386a0d0570ceaac5f310a8a832cf1d38a748d0c31556acc03544c8673a6f2c932a781a18abe4ba5a578ee3653212bea81945cd1890867a0cc5a2221574c92e064ae081956d7144d8b3875e4a01f31c95e8c15b5dbd91439aed55f516bce19d8a79ca42834c25980730032133eafc6f505228356590f46784da94fc8a050ea884992c5a0e7fa148e6d6024683322f391aea7a0a3002281350f004c60aaf4e001d3f106ab7c655e642bd88e4b0a9d5c4346019c0eebf31419a2c1adaba208306482b6da639bf124cc86cf3aae4773785d0d36bb4d23caca223d4cae1443514ca8e930dc21c4647c4a800cc6925ca58094b380d0e6ce00abff6e720643ab7205050a328ada3a06731a925b91337ad5af4edd397414ea85989188cf6bb7000c4cb724030c6934c92b4806d5021a00a117466648f003675512782462282a0cde8460a9cd24c95e8bc26aebb1ccd5a449aea4b0dbde59a4249a7a0666324d01ce308987b6975f98c4159ed60d4ed4eb98c44019a0ce9b93 (by decide +kernel))) (k 6 9 24 0x3ad621a150569076660e8534cbe5072057ea3a210460730806788320982358bc2a663938a42c5d34c36624343a3a0a55875c41aca82b539e42a1b73a060920d08c756e9da9009519cc4091310b1ce1173a204acc9870cbaca806e9c8a8e21f808420e6d3b026a02a272f9cb15f567441867346942d5b341cbb70c6a5755002b5a6ca8d07436f92454ac325bfd6944a48112828821d356497208504cff6b72ef0d04256637e6a36865397b2c4c45724560ce1ae4c369031406e655e5af61436af98a5b81c1a69a409964fa456090ad478b0da42ca69a44eab367aa3515a5d48602588837019884ae29c2f11e8c9c91c42c700b32a6a552ac7390813328486a288ceeba8598f6ac7b992822ada554d05e899a8a7797afa41f5534752379ae5d6946597280a099fe4e9f8d4fb3551c4232252b2e9cac728dfa7b493b1124c81588463842f223aa266ecf95a8a844b1da5d4a098835c9a33126152eb9a31a0d32b4af78a104e491f242eb3a3241f103381afcb180dd468e4f4a232e414237ee24348909a815923d24a304c7204ab3a4539ab5721a454701862c008c805ad81d5d1024989aba763524472180252ec6a43002d623edbc43a5bec00267d5eac8204c124a7250340a430353af23d4a2ff22470039635bc119933da140186f2186329a8ca68a839f8d162a6ba968b8645c8826679324d6948720afd5c842d75e7462a1c434f1bb72a4f3 (by decide +kernel))))) (s 77 (s 128 (l0 0 (by decide +kernel)) (s 152 (s 106 (k 6 7 22 0x34c9aa0a8708a601412dcd061e5dadb248ecaa6842a200d56268c232093a1ac29b9324c9c6980f3c389006904a3f0313d2b5e0c34a0a07960ab55d846082d4e677d2100d1bf399a14ecf9388afa2c99e068f3c3cb0ce946df2f8130cb326ab7c8a30737488e558038c45387b532d8c40a632f8e49a2f7b1eadd241e419ea689a50b21564c12e0453 (by decide +kernel)) (k 6 9 21 0x19d24a9e793f782720ad0a7193ab224f923965ac0521624e8069414d17e78722546d46215882924a1a053e18d6f950b441a8143dc44d59253a99721d464747a76f656920e44e59194975a420f35266a343ab239b3c1a0cd0aea26493d1649cd2a54e8489904a16b41f804ff0cb85683a1ed6cc26a827260d3243c15ad519d14d8621128431b07b412d78df9d918e866a80435129d90240d6a8d611d79014df3250ab5be5d93c927d5f875ba41221e00764c3a5a35246cd233a9e9c225b0969d6953c55b643a086a1d50f72a5d4ff1be3e2f89d16bcef484d0ecc687864f8b2dba003666a0b667959229862a958f00141821c4d1e331868e66bd57a899a26bc4166cdf33ce86090ab0640178c5e7f2210adf219e47aea5b0b2e9649e7d01e285bde9d345e4c2762920d1581b1d9d5641aeb2e5fe88560c6c37400ce990d40eb42879d929257acd1312b40890030a775e300abd98c4e3d288a8200dcba4e988923a466db7c9638450af910e78ab5a8634550ed629eb3282ed6c13e8cad68a28283c6a68b29e0adc2e9585600d6787465359afd12a48ea2ac8c63b406259b9d714d451a0f9274b651cc8030ca99174383c4a13f0b84a708789525e5a5c2838679e628f342080a22b3565a2453bb83b959ece01c2aee8794590c1517bd9384462d28f86841a34cb230d2829c29aa50eefa30261cd51a0ed6c529ee8292a79e3a1c53 (by decide +kernel))) (k 6 9 22 0xf58af1c4cbb4008e14baf81945068f4ccb1b2515d403679d574e492667642b6b9eb48c80b74c5c578c6698428a00e90054f00e6466b686168f6bb4bcdb233c684a2874142a326137a418ad429233e8b67500ba209408032466f40bb7b33c48c4644ff2ccf0038899141ab14ac029b2ab1d2231a260244311f324c972afc5e0ab6a62a5490a4a235b236ba0cc0a2902f93cfa079b4bc4da3ca2417c7e296cce07ceeb91a7922617928a002303b32ca1c087dc68d9b0b23af495491d59124f86106c0a9996134cb85bec220d9a1502b46eeb179f3d9347608d886984d46413d3c0c7a5d936784273c6034156bd80d119a58fb1494d6221278630a1a7b3c3e88deb7a68370b802de0c30afc50980db6344d0d4515ee199933c1d619c74ad8f58ce3e6caa5b295344578dac2690a2f6213d6d61741a7cdae84426bd823ea6a1a70301b45043e69f2346f01cf1d69f34fb1c01588dec19088631a0a80d1e0425529a8ad5f3341f3b0143a628af276750d153724400f4e4f0056e909a55e4b4e452e786069e3ccd86e10cc62b109e029d2049e35e8c12962138110c66a55c8999f143ccb8cab5da4aa44651411d87c42f2d981404953e6831dd7d93035a0ce9cad4db4028f57370796b43cdc9d9725042760d4502becf1e5646b527b9007e99af3d13ae120f9a1226ed3de858c72663104bc474624fb2d1873 (by decide +kernel)))) (s 119 (k 6 7 16 0xa43440500e27e76a54ed6bf149a941c83df2846d66b78096de55c29c652918c6bc6aab0b82c521efe2e92c10341372bdd35697300d473e22a6edb0c8580c32ca031a0aff39cdbc0834747e0f02858633e7ea622b (by decide +kernel)) (k 6 9 24 0xfcc9f634a882595e018e429c093bd486acb8a3dae9219d067aa87c44352ad32cb2c2f8128c7e1d47862464a24852189290664c184348e5c6269b0c2185d8a55d9456584814c7b3106758aa91050ca9aad73f10d18b879c2a4800c0f0a869921678970d7f07e512ad9a4a52050b35498c6a1a2e0d7b16833e739c29a09230a8940c7e606cf812b1408090c8001923dac89ecd22f94a48ad41a308a1cd9f243466157426025e2286a89d8ea21cd316b8005c42f2dab4b314b29b544cc9a2988cb501825b5aa95086f801b59939184de1e4bcdae23174e94380127e183da25b590cc95b5c9acf289988e96ef3aa672cf7caa19cda630ed58ef4440a1af6b88b68016081a1a16405170a1276bc899f3b143579e7931f9e001d15ea4ca3c7a8a76e35a6ba971653ddaf8193c51e29054d068690c93e817388198cd62761f395d92475393188d9045cf983107c4094a1000c5d49c6904063d6d6c0a9e3d5fd8f4671e20f2064058ec1b590d3049338062ca43068ecc1b595349a846221c68207698c198d596f4c668938b53a3ce0a219ca9913ca6034c9d60d10ca71440499da839b29e30a88e8cbcf2d769f990ca1a2272369aec263034a00a3a1ae4b0632669407b88659a2ae63529e6121782600d1a152830c6babaaff373549837863626538917cb060d1f057297ce2001b7c880b796650c995128183455f81542f0c304df3c1c9f3f291a63c9a8ac1afab21a8443558c444a62100e19db7c3d795f018348c0adc99d3 (by decide +kernel))))))))))
+  (s 87 (s 89 (s 126 (s 90 b0.down (s 110 b1.down (s 80 b2.down (s 100 b3.down b4.down)))) (s 86 (s 112 b5.down (s 84 b6.down b7.down)) (s 101 b8.down (s 96 b9.down (s 136 b10.down (s 81 (s 146 b11.down b12.down) (s 141 (s 71 b13.down b14.down) b15.down))))))) (s 73 (s 125 b16.down (s 71 b17.down (s 77 b18.down (s 107 b19.down (s 119 b20.down b21.down))))) (s 81 (s 107 b22.down (s 100 (s 83 b23.down b24.down) (s 79 b25.down (s 72 b26.down (s 86 b27.down (s 128 b28.down (s 135 b29.down b30.down))))))) (s 57 (s 101 (s 129 b31.down (s 169 b32.down (s 153 b33.down b34.down))) (s 91 b35.down (s 71 b36.down (s 61 b37.down (s 141 b38.down b39.down))))) (s 129 (s 107 b40.down (s 100 b41.down (s 128 b42.down (s 86 b43.down b44.down)))) (s 49 (s 145 (s 107 b45.down (s 149 b46.down (s 143 b47.down (s 155 b48.down b49.down)))) (s 153 (s 107 b50.down (s 100 b51.down b52.down)) (s 107 b53.down (s 100 b54.down (s 128 b55.down b56.down))))) (s 145 (s 33 (s 77 b57.down b58.down) (s 41 (s 77 b59.down (s 69 b60.down b61.down)) (s 77 b62.down (s 69 b63.down (s 61 b64.down b65.down))))) (s 41 (s 161 (s 77 b66.down (s 69 b67.down (s 61 b68.down b69.down))) (s 84 b70.down (s 147 b71.down (s 66 b72.down b73.down)))) (s 61 b74.down b75.down))))))))) (s 81 (s 107 (s 92 b76.down (s 96 (s 73 b77.down (s 80 b78.down b79.down)) (s 89 b80.down (s 90 (s 79 b81.down (s 64 b82.down (s 70 b83.down b84.down))) (s 88 b85.down b86.down))))) (s 92 (s 79 (s 89 b87.down (s 65 b88.down (s 71 b89.down b90.down))) (s 71 (s 100 b91.down (s 65 b92.down b93.down)) (s 63 (s 65 b94.down b95.down) (s 119 b96.down (s 83 b97.down (s 91 b98.down b99.down)))))) (s 112 (s 78 b100.down (s 71 b101.down (s 64 b102.down b103.down))) (s 122 (s 100 (s 94 b104.down b105.down) (s 79 b106.down (s 128 b107.down (s 72 b108.down (s 156 b109.down (s 149 (s 65 b110.down b111.down) b112.down)))))) (s 132 (s 106 b113.down (s 134 (s 94 b114.down b115.down) (s 120 b116.down (s 148 b117.down (s 78 b118.down (s 71 b119.down b120.down)))))) (s 147 (s 77 b121.down (s 82 (s 119 b122.down b123.down) b124.down)) (s 82 (s 157 (s 91 b125.down b126.down) b127.down) b128.down))))))) (s 96 (s 91 (s 92 b129.down (s 77 b130.down b131.down)) (s 89 (s 107 b132.down (s 92 b133.down (s 127 (s 75 b134.down b135.down) b136.down))) (s 79 (s 65 b137.down (s 73 b138.down (s 57 (s 92 b139.down b140.down) b141.down))) (s 77 (s 107 b142.down b143.down) (s 101 b144.down b145.down))))) (s 90 (s 91 (s 77 b146.down (s 112 b147.down (s 122 b148.down (s 82 b149.down b150.down)))) (s 79 (s 121 (s 77 b151.down b152.down) (s 106 b153.down (s 126 b154.down (s 131 b155.down (s 86 b156.down b157.down))))) (s 89 (s 75 b158.down (s 63 b159.down (s 83 b160.down b161.down))) (s 77 (s 107 b162.down (s 83 b163.down b164.down)) (s 83 (s 121 (s 127 b165.down b166.down) (s 107 b167.down (s 86 b168.down (s 149 b169.down (s 72 b170.down b171.down))))) (s 73 (s 103 b172.down b173.down) b174.down)))))) (s 78 (s 89 (s 75 b175.down (s 63 b176.down (s 57 b177.down (s 51 b178.down (s 45 b179.down b180.down))))) (s 83 (s 92 b181.down b182.down) (s 79 b183.down (s 101 b184.down b185.down)))) (s 84 (s 91 (s 122 (s 129 b186.down (s 57 b187.down (s 89 b188.down b189.down))) (s 112 b190.down (s 132 b191.down b192.down))) (s 92 (s 79 b193.down b194.down) (s 89 (s 71 b195.down (s 127 b196.down b197.down)) (s 98 b198.down b199.down)))) (s 108 (s 92 b200.down (s 89 b201.down (s 94 b202.down (s 98 b203.down b204.down)))) (s 91 b205.down b206.down))))))))
 
-end OMA.W315R2H2R2H2R9H1R9H3R9H3R9H3
+end OMA.AP216
 
-theorem OMA.solution : OMA.R_Green14_W_3_15_R2_H2_R2_H2_R9_H1_R9_H3_R9_H3_R9.H3 :=
-  OMA.W315R2H2R2H2R9H1R9H3R9H3R9H3.closed_to_case OMA.W315R2H2R2H2R9H1R9H3R9H3R9H3.closed_root
+theorem oma_aux_441f16ad3c : OMA.R_Green14_W_3_15_R2_H2_R2_H2_R9_H1_R9_H3_R9.H3 :=
+  OMA.AP216.finish OMA.AP216.closed_root
+
+theorem OMA.solution : OMA.R_Green14_W_3_15_R2_H2_R2_H2_R9_H1_R9_H3_R9_H3_R9.H3 := by
+  dsimp only [OMA.R_Green14_W_3_15_R2_H2_R2_H2_R9_H1_R9_H3_R9_H3_R9.H3]
+  intros
+  have aux2 := oma_aux_441f16ad3c
+  dsimp only [OMA.R_Green14_W_3_15_R2_H2_R2_H2_R9_H1_R9_H3_R9.H3] at aux2
+  apply aux2
+  all_goals assumption
