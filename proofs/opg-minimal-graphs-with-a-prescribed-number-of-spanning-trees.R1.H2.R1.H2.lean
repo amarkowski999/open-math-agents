@@ -1,9 +1,4 @@
 import OMAReductions.R_opg_minimal_graphs_with_a_prescribed_number_of_spanning_trees_R1_H2_R1
-import Mathlib
-
--- Projection of the merged proof of opg-minimal-graphs-with-a-prescribed-number-of-spanning-trees.R1.H2
--- (Cayley's formula; proofs/opg-minimal-graphs-with-a-prescribed-number-of-spanning-trees.R1.H2.lean on main,
--- by Samuel Kahessay), restricted to k ≠ 3 for the split reduction by @thread3d (PR #300987).
 
 /-!
 Cayley's formula for the complete graph on `Fin k`.
@@ -473,12 +468,17 @@ theorem cayley_gen (r : α) (h2 : 2 ≤ Fintype.card α) :
 
 end OMA.CayleyH2Aux
 
-theorem OMA.CayleyH2Aux.h2_main : OMA.R_opg_minimal_graphs_with_a_prescribed_number_of_spanning_trees_R1.H2 := by
+theorem oma_aux_6f5d0f14b0 : OMA.R_opg_minimal_graphs_with_a_prescribed_number_of_spanning_trees_R1.H2 := by
   intro k hk
   rw [OMA.S_opg_minimal_graphs_with_a_prescribed_number_of_spanning_trees.numSpanningTrees]
   have h := OMA.CayleyH2Aux.cayley_gen (α := Fin k) ⟨0, by omega⟩ (by rw [Fintype.card_fin]; omega)
   rw [Fintype.card_fin] at h
   exact h
 
-theorem OMA.solution : OMA.R_opg_minimal_graphs_with_a_prescribed_number_of_spanning_trees_R1_H2_R1.H2 :=
-  fun k hk _ => OMA.CayleyH2Aux.h2_main k hk
+theorem OMA.solution : OMA.R_opg_minimal_graphs_with_a_prescribed_number_of_spanning_trees_R1_H2_R1.H2 := by
+  dsimp only [OMA.R_opg_minimal_graphs_with_a_prescribed_number_of_spanning_trees_R1_H2_R1.H2]
+  intros
+  have aux2 := oma_aux_6f5d0f14b0
+  dsimp only [OMA.R_opg_minimal_graphs_with_a_prescribed_number_of_spanning_trees_R1.H2] at aux2
+  apply aux2
+  all_goals assumption
