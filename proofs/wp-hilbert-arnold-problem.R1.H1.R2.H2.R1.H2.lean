@@ -1,5 +1,9 @@
 import OMAReductions.R_wp_hilbert_arnold_problem_R1_H1_R2_H2_R1
 
+-- Reused by lts-wiki: OMA.R_wp_hilbert_arnold_problem_R1_H1_R2_H2_R1.H2 states the same proposition as OMA.R_wp_hilbert_arnold_problem_R1_H1_R1_H2_R1.H1,
+-- solved in proofs/wp-hilbert-arnold-problem.R1.H1.R1.H2.R1.H1.lean (LTS e442839). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e442839760842552ed34ae2e6acabcc394fa6e5c/proofs/wp-hilbert-arnold-problem.R1.H1.R1.H2.R1.H1.lean (via LTS Wiki)
+
 namespace WP_HA_R1_H1
 
 open Set Filter Topology Metric
