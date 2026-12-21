@@ -7,3 +7,4 @@ theorem OMA.solution : OMA.R_Erdos1052_erdos_1052_R2_H1_R1_H1_R1_H2_R1_H2_R2_H2_
   intro n hn
   subst n
   norm_num [Erdos1052.IsUnitaryPerfect, Erdos1052.properUnitaryDivisors]
+
