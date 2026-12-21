@@ -1,0 +1,4 @@
+import OMAReductions.R_Erdos46_erdos_46_variants_infinitely_many_disjoint_R2_H1_R1
+
+theorem OMA.solution : OMA.R_Erdos46_erdos_46_variants_infinitely_many_disjoint_R2_H1_R1.H2 := by
+  exact OMA.R_Erdos46_erdos_46_variants_infinitely_many_disjoint_R2_H1_R1.H2_holds
