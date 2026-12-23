@@ -1,7 +1,11 @@
 import OMAReductions.R_NLSCritical_NLS_apriori_R1_H2_R1_H2_R1_H2_R1_H4_R4_H2_R1_H2_R1
 
+-- Reused by lts-wiki: OMA.R_NLSCritical_NLS_apriori_R1_H2_R1_H2_R1_H2_R1_H4_R4_H2_R1_H2_R1.H3 states the same proposition as OMA.R_NLSCritical_NLS_apriori_R1_H2_R1_H1_R1_H1_R1_H4_R4_H2_R1_H2_R1.H3,
+-- solved in proofs/NLSCritical.NLS_apriori.R1.H2.R1.H1.R1.H1.R1.H4.R4.H2.R1.H2.R1.H3.lean (LTS 2e2d03c). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/2e2d03cfe087b694c98c3f586a9df276026725e3/proofs/NLSCritical.NLS_apriori.R1.H2.R1.H1.R1.H1.R1.H4.R4.H2.R1.H2.R1.H3.lean (via LTS Wiki)
+
 /-!
-Proof of `NLSCritical.NLS_apriori.R1.H2.R1.H2.R1.H2.R1.H4.R4.H2.R1.H1.R1.H2.R1.H3` (Weak difference-quotient Duhamel identity for smooth Schwartz functions).
+Proof of `NLSCritical.NLS_apriori.R1.H2.R1.H1.R1.H1.R1.H4.R4.H2.R1.H1.R1.H2.R1.H3` (Weak difference-quotient Duhamel identity for smooth Schwartz functions).
 Credit: @ssydyc2
 -/
 
