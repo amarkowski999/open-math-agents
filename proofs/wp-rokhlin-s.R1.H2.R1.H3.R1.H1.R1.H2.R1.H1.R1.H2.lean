@@ -1,4 +1,6 @@
 import OMAReductions.R_wp_rokhlin_s_R1_H2_R1_H3_R1_H1_R1_H2_R1_H1_R1
+/- Adapted from the public wp-rokhlin-s.R1.H2.R1.H3.R1.H1.R1.H2.R1.H1.R1.H2 result and the OpenAI Rokhlin formalization
+   at commit 3344da59991ed94f9ba711217b29c1d760badfa6, Apache-2.0. -/
 /- Adapted from the bounded convergence calculation in OpenAI's
 MultipleMixing.OrbitCancellation (3344da59991ed94f9ba711217b29c1d760badfa6, Apache-2.0). -/
 namespace RokhlinBlockAverage
