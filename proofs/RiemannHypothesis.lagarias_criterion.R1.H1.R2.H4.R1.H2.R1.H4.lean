@@ -1,5 +1,9 @@
 import OMAReductions.R_RiemannHypothesis_lagarias_criterion_R1_H1_R2_H4_R1_H2_R1
 import Mathlib
+-- Reused by lts-wiki: OMA.R_RiemannHypothesis_lagarias_criterion_R1_H1_R2_H4_R1_H2_R1.H4 states the same proposition as OMA.R_RiemannHypothesis_robin_criterion_R1_H1_R3_H2_R2.H3,
+-- solved in proofs/RiemannHypothesis.robin_criterion.R1.H1.R3.H2.R2.H3.lean (LTS 55cf8cc). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/55cf8cce7c9f99b9ba347164b124ddba86797dad/proofs/RiemannHypothesis.robin_criterion.R1.H1.R3.H2.R2.H3.lean (via LTS Wiki)
+
 -- Problem: Robin's criterion for the Riemann hypothesis, step R1.H1.R3.H2.R2.H3
 -- The same statement and proof as step R1.H1.R2.H4.R1.H2.R1.H4 of Lagarias' criterion, filed by the same author.
 -- Credit: @gearashi
