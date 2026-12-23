@@ -1,7 +1,7 @@
 import OMAReductions.R_NLSCritical_NLS_apriori_R1_H2_R1_H1_R1_H1_R1_H4_R4_H2_R1_H1_R1
 
 /-!
-Proof of `NLSCritical.NLS_apriori.R1.H2.R1.H1.R1.H1.R1.H4.R4.H2.R1.H1.R1.H1.R1.H2` (Quintic nonlinear Duhamel `B8` estimate on `[c, d]` and `[-l, l]`).
+Proof of `NLSCritical.NLS_apriori.R1.H2.R1.H2.R1.H2.R1.H4.R4.H2.R1.H1.R1.H1.R1.H2` (Quintic nonlinear Duhamel `B8` estimate on `[c, d]` and `[-l, l]`).
 Credit: @ssydyc2
 -/
 
