@@ -1,11 +1,15 @@
 import OMAReductions.R_Erdos67_erdos_67_R2_H2_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1
 import Mathlib
 
+-- Reused by lts-wiki: OMA.R_Erdos67_erdos_67_R2_H2_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1.H2 states the same proposition as OMA.R_Erdos67_erdos_67_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1.H2,
+-- solved in proofs/Erdos67.erdos_67.R1.H1.R1.H1.R1.H1.R1.H1.R1.H2.R1.H3.R1.H2.R1.H2.R1.H2.lean (LTS 2e2d03c). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/2e2d03cfe087b694c98c3f586a9df276026725e3/proofs/Erdos67.erdos_67.R1.H1.R1.H1.R1.H1.R1.H1.R1.H2.R1.H3.R1.H2.R1.H2.R1.H2.lean (via LTS Wiki)
+
 open Finset Real MeasureTheory Set Complex
 open scoped Classical FourierTransform ArithmeticFunction.vonMangoldt
 
 /-!
-# Proof of `Erdos67.erdos_67.R2.H2.R1.H1.R1.H1.R1.H1.R1.H1.R1.H2.R1.H3.R1.H2.R1.H2.R1.H2`
+# Proof of `Erdos67.erdos_67.R1.H1.R1.H1.R1.H1.R1.H1.R1.H2.R1.H3.R1.H2.R1.H2.R1.H2`
 (Integral Halász Bound for 1-Bounded Multiplicative Functions Vanishing on Multiples of 2 or 3)
 -/
 
@@ -5872,8 +5876,7 @@ private lemma alpha_integral_scond (L M₀ : ℝ) (hL : 10000 ≤ L) :
 end IntegralHalasz
 
 set_option maxHeartbeats 4000000 in
-theorem OMA.solution :
-    OMA.R_Erdos67_erdos_67_R2_H2_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1.H2 := by
+theorem OMA.solution : OMA.R_Erdos67_erdos_67_R2_H2_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1.H2 := by
   refine ⟨10 ^ 40, Real.exp 100, Real.exp 10000, by positivity, ?_⟩
   intro X P₁ Q₁ u hX hP₁ hlogQ hP₁Q₁ hQ₁ hu_lo hu_hi Y Scond h hh1 hhmul hhbnd C₁ hC₁ hSmooth M₀ hM₀_lt hM₀_min
   set L := Real.log X
