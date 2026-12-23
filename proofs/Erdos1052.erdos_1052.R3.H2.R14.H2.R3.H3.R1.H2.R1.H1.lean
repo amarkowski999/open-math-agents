@@ -1,5 +1,9 @@
 import OMAReductions.R_Erdos1052_erdos_1052_R3_H2_R14_H2_R3_H3_R1_H2_R1
 
+-- Reused by lts-wiki: OMA.R_Erdos1052_erdos_1052_R3_H2_R14_H2_R3_H3_R1_H2_R1.H1 states the same proposition as OMA.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H1_R1_H3_R1_H1_R1_H1_R1_H2_R1_H2_R2_H1_R1.H1,
+-- solved in proofs/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H1.R1.H3.R1.H1.R1.H1.R1.H2.R1.H2.R2.H1.R1.H1.lean (LTS 59e7b76). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/59e7b76cdc7c911437eb29a9ac23798f416351a1/proofs/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H1.R1.H3.R1.H1.R1.H1.R1.H2.R1.H2.R2.H1.R1.H1.lean (via LTS Wiki)
+
 -- Step Erdos1052.erdos_1052.R13.H2.R1.H1: hypothesis H1 of reduction Erdos1052.erdos_1052.R13.H2.R1
 -- Credit: @dogaozden
 
