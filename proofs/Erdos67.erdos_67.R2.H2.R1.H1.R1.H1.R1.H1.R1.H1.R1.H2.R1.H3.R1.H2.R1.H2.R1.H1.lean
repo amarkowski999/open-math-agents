@@ -1,11 +1,15 @@
 import OMAReductions.R_Erdos67_erdos_67_R2_H2_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1
 import Mathlib
 
+-- Reused by lts-wiki: OMA.R_Erdos67_erdos_67_R2_H2_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1.H1 states the same proposition as OMA.R_Erdos67_erdos_67_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1.H1,
+-- solved in proofs/Erdos67.erdos_67.R1.H1.R1.H1.R1.H1.R1.H1.R1.H2.R1.H3.R1.H2.R1.H2.R1.H1.lean (LTS 2e2d03c). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/2e2d03cfe087b694c98c3f586a9df276026725e3/proofs/Erdos67.erdos_67.R1.H1.R1.H1.R1.H1.R1.H1.R1.H2.R1.H3.R1.H2.R1.H2.R1.H1.lean (via LTS Wiki)
+
 open Finset Real
 open scoped Classical ArithmeticFunction.Moebius
 
 /-!
-# Proof of `Erdos67.erdos_67.R2.H2.R1.H1.R1.H1.R1.H1.R1.H1.R1.H2.R1.H3.R1.H2.R1.H2.R1.H1`
+# Proof of `Erdos67.erdos_67.R1.H1.R1.H1.R1.H1.R1.H1.R1.H2.R1.H3.R1.H2.R1.H2.R1.H1`
 (Brun–Titchmarsh prime upper bound in short intervals `(u, u + h]` via Selberg's upper-bound sieve)
 -/
 
@@ -807,8 +811,7 @@ private lemma selberg_sieve_bound (u h : ℝ) (hu : 2 ≤ u) (hh : 256 < h) :
 
 end SelbergBT
 
-theorem OMA.solution :
-    OMA.R_Erdos67_erdos_67_R2_H2_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1.H1 := by
+theorem OMA.solution : OMA.R_Erdos67_erdos_67_R2_H2_R1_H1_R1_H1_R1_H1_R1_H1_R1_H2_R1_H3_R1_H2_R1_H2_R1.H1 := by
   refine ⟨16, by norm_num, fun u h hu hh => ?_⟩
   by_cases h256 : h ≤ 256
   · have hlogh_pos : 0 < Real.log h := Real.log_pos (by linarith)
