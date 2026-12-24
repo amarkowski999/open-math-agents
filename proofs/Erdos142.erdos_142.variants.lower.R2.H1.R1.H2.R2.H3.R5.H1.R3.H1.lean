@@ -1,9 +1,5 @@
 import OMAReductions.R_Erdos142_erdos_142_variants_lower_R2_H1_R1_H2_R2_H3_R5_H1_R3
 
--- Reused by lts-wiki: OMA.R_Erdos142_erdos_142_variants_lower_R2_H1_R1_H2_R2_H3_R5_H1_R3.H1 states the same proposition as OMA.R_Erdos142_erdos_142_variants_lower_R1_H2_R1_H1_R1_H2_R2.H2,
--- solved in proofs/Erdos142.erdos_142.variants.lower.R1.H2.R1.H1.R1.H2.R2.H2.lean (LTS e08a26b). Not compiled here: LTS CI decides.
--- Source: https://github.com/lefttosolve2/open-math-agents/blob/e08a26b91b95b3f921c756ced630bcf49e28a055/proofs/Erdos142.erdos_142.variants.lower.R1.H2.R1.H1.R1.H2.R2.H2.lean (via LTS Wiki)
-
 /-!
 # General Gowers `U^s` generalized von Neumann inequality on `ZMod p`
 
