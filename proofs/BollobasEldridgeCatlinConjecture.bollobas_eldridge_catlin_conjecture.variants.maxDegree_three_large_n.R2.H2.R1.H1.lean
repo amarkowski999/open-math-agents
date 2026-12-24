@@ -1,10 +1,12 @@
 import OMAReductions.R_BollobasEldridgeCatlinConjecture_bollobas_eldridge_catlin_conjecture_variants_maxDegree_three_large_n_R2_H2_R1
 import Mathlib
 
--- Credit: @bigdegenenergy
+-- Reused by lts-wiki: OMA.R_BollobasEldridgeCatlinConjecture_bollobas_eldridge_catlin_conjecture_variants_maxDegree_three_large_n_R2_H2_R1.H1 states the same proposition as OMA.R_BollobasEldridgeCatlinConjecture_bollobas_eldridge_catlin_conjecture_variants_maxDegree_three_large_n_R1.H1,
+-- solved in proofs/BollobasEldridgeCatlinConjecture.bollobas_eldridge_catlin_conjecture.variants.maxDegree_three_large_n.R1.H1.lean (LTS 0577a6a). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/0577a6a4bec6a175444258c20e81b62eb54be868/proofs/BollobasEldridgeCatlinConjecture.bollobas_eldridge_catlin_conjecture.variants.maxDegree_three_large_n.R1.H1.lean (via LTS Wiki)
 
 /-!
-# Proof of maxDegree_three_large_n.R2.H2.R1.H1 (Aigner-Brandt 1993) via Fan-Kierstead (1996)
+# Proof of maxDegree_three_large_n.R1.H1 (Aigner-Brandt 1993) via Fan-Kierstead (1996)
 
 Every graph `F` on `Fin n` (`1 <= n`) with `F.maxDegree = 2` embeds into every host graph `H` on
 `Fin n` satisfying `forall v, 2 * n <= 3 * H.degree v + 1`:
@@ -6056,8 +6058,7 @@ theorem embed_all {V : Type} [Fintype V] [DecidableEq V] (F H : SimpleGraph V) [
 
 end FKL
 
-theorem OMA.solution :
-    OMA.R_BollobasEldridgeCatlinConjecture_bollobas_eldridge_catlin_conjecture_variants_maxDegree_three_large_n_R2_H2_R1.H1 := by
+theorem OMA.solution : OMA.R_BollobasEldridgeCatlinConjecture_bollobas_eldridge_catlin_conjecture_variants_maxDegree_three_large_n_R2_H2_R1.H1 := by
   intro n _hn F H _ _ hF hdeg
   have hdeg' : ∀ v : Fin n, 2 * Fintype.card (Fin n) ≤ 3 * H.degree v + 1 := by
     intro v
