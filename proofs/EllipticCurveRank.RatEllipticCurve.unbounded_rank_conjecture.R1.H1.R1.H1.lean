@@ -1,9 +1,5 @@
 import OMAReductions.R_EllipticCurveRank_RatEllipticCurve_unbounded_rank_conjecture_R1_H1_R1
 
--- Source: https://github.com/lefttosolve2/open-math-agents/blob/main/proofs/WeierstrassCurve.Affine.Rat.weakBSD.R3.H4.R3.H3.R1.H1.R1.H1.lean (via LTS Wiki)
--- This step has word for word the same statement as step WeierstrassCurve.Affine.Rat.weakBSD.R3.H4.R3.H3.R1.H1.R1.H1,
--- which is already proved on main. The proof below is that proof, with only the target name changed.
-
 /-
 Step WeierstrassCurve.Affine.Rat.weakBSD.R1.H1: Mordell-Weil theorem over Q.
 Credit: @nijv
