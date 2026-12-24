@@ -1,6 +1,10 @@
 import OMAReductions.R_Erdos19_erdos_19_R2_H2_R1_H2_R1_H1_R1_H3_R1_H1_R2_H2_R1_H2_R1_H2_R1_H2_R1_H2_R1
 
-/-! Proof of `Erdos19.erdos_19.R2.H2.R1.H2.R1.H1.R1.H3.R1.H1.R2.H2.R1.H2.R1.H2.R1.H2.R1.H2.R1.H1` (`R2.H2` `n ≥ 42` Wave 12):
+-- Reused by lts-wiki: OMA.R_Erdos19_erdos_19_R2_H2_R1_H2_R1_H1_R1_H3_R1_H1_R2_H2_R1_H2_R1_H2_R1_H2_R1_H2_R1.H1 states the same proposition as OMA.R_Erdos19_erdos_19_R2_H2_R1_H1_R1_H3_R1_H1_R2_H2_R1_H2_R1_H2_R1_H2_R1_H2_R1.H1,
+-- solved in proofs/Erdos19.erdos_19.R2.H2.R1.H1.R1.H3.R1.H1.R2.H2.R1.H2.R1.H2.R1.H2.R1.H2.R1.H1.lean (LTS 83ae052). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/83ae052688cd7e85f79d3a049ac5d0c7271702d5/proofs/Erdos19.erdos_19.R2.H2.R1.H1.R1.H3.R1.H1.R2.H2.R1.H2.R1.H2.R1.H2.R1.H2.R1.H1.lean (via LTS Wiki)
+
+/-! Proof of `Erdos19.erdos_19.R2.H2.R1.H1.R1.H3.R1.H1.R2.H2.R1.H2.R1.H2.R1.H2.R1.H2.R1.H1` (`R2.H2` `n ≥ 42` Wave 12):
 Proves 6-Color Extended Precoloring outside `LU` + Exact-`c` Peeling + Pair-or-Singleton Hall SDR + Full ERT + Alon-Tarsi. -/
 
 open Finset
