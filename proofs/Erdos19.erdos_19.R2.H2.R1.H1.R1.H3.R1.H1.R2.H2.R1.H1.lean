@@ -1,6 +1,10 @@
 import OMAReductions.R_Erdos19_erdos_19_R2_H2_R1_H1_R1_H3_R1_H1_R2_H2_R1
 
-/-! Full unconditional proof of `Erdos19.erdos_19.R2.H2.R1.H1.R1.H3.R1.H1.R2.H2.R1.H1` (all `n >= 20`)
+-- Reused by lts-wiki: OMA.R_Erdos19_erdos_19_R2_H2_R1_H1_R1_H3_R1_H1_R2_H2_R1.H1 states the same proposition as OMA.R_Erdos19_erdos_19_R1_H1_R1_H3_R1_H1_R2_H2_R1.H1,
+-- solved in proofs/Erdos19.erdos_19.R1.H1.R1.H3.R1.H1.R2.H2.R1.H1.lean (LTS 66c55d5). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/66c55d573d4c87fe345adf4ae3d09792e974e607/proofs/Erdos19.erdos_19.R1.H1.R1.H3.R1.H1.R2.H2.R1.H1.lean (via LTS Wiki)
+
+/-! Full unconditional proof of `Erdos19.erdos_19.R1.H1.R1.H3.R1.H1.R2.H2.R1.H1` (all `n >= 20`)
 via the 1-shared-color star extension and 3-tier Galvin kernel orientation. -/
 
 
@@ -1605,7 +1609,7 @@ private lemma deg_H2_of_T_eq_u_sub_one {n : ℕ} {L : Finset (Finset (Fin n))} {
 end E19PairwiseBCollision
 
 
-/- Full unconditional proof of `Erdos19.erdos_19.R2.H2.R1.H1.R1.H3.R1.H1.R2.H2.R1.H1` (all `n ≥ 20`)
+/- Full unconditional proof of `Erdos19.erdos_19.R1.H1.R1.H3.R1.H1.R2.H2.R1.H1` (all `n ≥ 20`)
 via the 1-shared-color star extension + 3-tier Galvin kernel orientation! -/
 
 open Finset
