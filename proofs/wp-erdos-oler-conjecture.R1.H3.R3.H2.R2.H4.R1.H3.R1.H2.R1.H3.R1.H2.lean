@@ -5,7 +5,7 @@ import Mathlib
 
 From drdedge's Claude Code-assisted formalization based on Wang, Yue and Zeng, arXiv:2612.21789v1 (withdrawn).
 Prepared with AI assistance (Claude Code).
-Used for the step wp-erdos-oler-conjecture.R1.H3.R3.H2.R2.H4.R1.H3.R1.H2.R1.H3.
+Used for the step wp-erdos-oler-conjecture.R1.H3.R3.H2.R2.H4.R1.H1.R1.H2.R1.H3.R1.H2.
 -/
 namespace ErdosOler.Close1
 end ErdosOler.Close1
