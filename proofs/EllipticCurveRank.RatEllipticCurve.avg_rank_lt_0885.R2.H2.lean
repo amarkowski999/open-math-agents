@@ -1,9 +1,8 @@
 import OMAReductions.R_EllipticCurveRank_RatEllipticCurve_avg_rank_lt_0885_R2
-import Mathlib
 
--- Step EllipticCurveRank.RatEllipticCurve.avg_rank_lt_0885.R2.H2: Mordell-Weil theorem over Q
--- Reused from merged proof proofs/WeierstrassCurve.Affine.Rat.weakBSD.R1.H1.lean (credit @nijv, @palvimaki, Michael Stoll, Apache-2.0)
--- Credit: @bigdegenenergy
+-- Reused by lts-wiki: OMA.R_EllipticCurveRank_RatEllipticCurve_avg_rank_lt_0885_R2.H2 states the same proposition as OMA.R_EllipticCurveRank_RatEllipticCurve_avg_rank_lt_0885_R1_H2_R2.H1,
+-- solved in proofs/EllipticCurveRank.RatEllipticCurve.avg_rank_lt_0885.R1.H2.R2.H1.lean (LTS bec7055). Not compiled here: LTS CI decides.
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/bec7055aab47fb8234f214ec46630f4b2abe05c3/proofs/EllipticCurveRank.RatEllipticCurve.avg_rank_lt_0885.R1.H2.R2.H1.lean (via LTS Wiki)
 
 /-
 Step WeierstrassCurve.Affine.Rat.weakBSD.R1.H1: Mordell-Weil theorem over Q.
@@ -3292,7 +3291,6 @@ end WeierstrassCurve.Affine
 
 end
 end M6
-
 
 theorem OMA.solution : OMA.R_EllipticCurveRank_RatEllipticCurve_avg_rank_lt_0885_R2.H2 := by
   intro E
